@@ -1,12 +1,14 @@
 import { z } from 'zod'
 import { chatProposalSchema } from '../api'
 
+export const textDocumentTypeSchema = z.enum(['text/markdown', 'text/html'])
+
 export const documentSchema = z.object({
   document_id: z.string(),
   title: z.string(),
   path: z.string().nullable(),
   current_revision_id: z.string(),
-  content_type: z.enum(['text/markdown', 'application/pdf']),
+  content_type: textDocumentTypeSchema.or(z.literal('application/pdf')),
   pdf_page_count: z.number().int().nullable().optional(),
   pdf_extraction_status: z.string().nullable().optional(),
   annotation_version: z.number().int().optional(),
@@ -128,6 +130,7 @@ export type CreationAction = {
   workspace_id: string
   title: string
   content: string
+  content_type: z.infer<typeof textDocumentTypeSchema>
   path: string | null
   operation_key: string
 }

@@ -48,7 +48,7 @@ class AssistantApp:
                 raise ValidationError(
                     "Save or discard the document draft before sending a selected passage."
                 )
-            if document.content_type == "text/markdown":
+            if document.content_type != "application/pdf":
                 revision = self.services.workspace_access.get_revision(
                     principal, document.document_id, action.revision_id
                 )

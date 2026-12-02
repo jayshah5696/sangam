@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { App } from '@modelcontextprotocol/ext-apps'
 import { StateMessage } from '../components/ui/StateMessage'
-import { creationResultSchema, type CreationAction, type CreationResult, type Workspace } from './contracts'
+import {
+  creationResultSchema,
+  textDocumentTypeSchema,
+  type CreationAction,
+  type CreationResult,
+  type Workspace,
+} from './contracts'
 import { AppActionError, callAppTool } from './tool-client'
 
 export function NewDocument({
@@ -20,6 +26,7 @@ export function NewDocument({
   const [title, setTitle] = useState('')
   const [path, setPath] = useState(workspace.create_prefixes?.[0] ?? '')
   const [content, setContent] = useState('')
+  const [contentType, setContentType] = useState<CreationAction['content_type']>('text/markdown')
   const [attempt, setAttempt] = useState<CreationAction | null>(null)
   const [created, setCreated] = useState<CreationResult | null>(null)
   const [busy, setBusy] = useState(false)
@@ -27,7 +34,11 @@ export function NewDocument({
   const titleInput = useRef<HTMLInputElement>(null)
   const dirty =
     created === null &&
-    (attempt !== null || title !== '' || content !== '' || path !== (workspace.create_prefixes?.[0] ?? ''))
+    (attempt !== null ||
+      title !== '' ||
+      content !== '' ||
+      contentType !== 'text/markdown' ||
+      path !== (workspace.create_prefixes?.[0] ?? ''))
   useEffect(() => {
     onUnsavedChange(dirty)
   }, [dirty, onUnsavedChange])
@@ -45,6 +56,7 @@ export function NewDocument({
         workspace_id: workspace.workspace_id,
         title: title.trim(),
         content,
+        content_type: contentType,
         path: path.trim() || null,
         operation_key: crypto.randomUUID(),
       } satisfies CreationAction)
@@ -125,13 +137,24 @@ export function NewDocument({
               />
             </label>
             <label className="mcp-review-field">
+              Document format
+              <select
+                value={contentType}
+                disabled={busy || attempt !== null}
+                onChange={(event) => setContentType(textDocumentTypeSchema.parse(event.target.value))}
+              >
+                <option value="text/markdown">Markdown</option>
+                <option value="text/html">HTML</option>
+              </select>
+            </label>
+            <label className="mcp-review-field">
               Document path
               <input
                 value={path}
                 maxLength={1000}
                 disabled={busy || attempt !== null}
                 onChange={(event) => setPath(event.target.value)}
-                placeholder="notes/document.md"
+                placeholder={contentType === 'text/html' ? 'notes/document.html' : 'notes/document.md'}
               />
             </label>
             <label className="mcp-review-field">

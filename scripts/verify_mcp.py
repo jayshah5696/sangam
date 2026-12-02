@@ -141,6 +141,62 @@ async def verify_skill_events(base: str, token: str, rest: httpx.AsyncClient, sk
             assert old == source["content"]
 
 
+async def verify_html_publication(base: str, rest: httpx.AsyncClient) -> dict:
+    issued = await rest.post(
+        "/api/v1/agent-tokens",
+        json={
+            "actor_id": "agent:mcp-html-proof",
+            "display_name": "MCP HTML verification",
+            "label": "Disposable HTML key",
+            "scopes": [
+                {"capability": capability, "path_prefix": "mcp-demo/"}
+                for capability in ("read", "create", "update", "publish")
+            ],
+        },
+    )
+    issued.raise_for_status()
+    identity = issued.json()
+    try:
+        async with (
+            httpx2.AsyncClient(headers={"Authorization": f"Bearer {identity['token']}"}) as http,
+            streamable_http_client(base + "/mcp", http_client=http) as streams,
+            ClientSession(streams[0], streams[1]) as session,
+        ):
+            await session.initialize()
+
+            async def run(code: str) -> dict:
+                reply = await session.call_tool(
+                    "execute", {"code": code, "execution_key": str(uuid4())}
+                )
+                assert not reply.is_error and reply.structured_content is not None, reply
+                return reply.structured_content["output"]
+
+            document = await run(
+                "await documents_create(title='HTML proof', content_type='text/html', "
+                "path='mcp-demo/proof.html', content='<h1>Draft</h1>', operation_key='html-create')"
+            )
+            document_id = document["document_id"]
+            current = await run(
+                f"await documents_update(document_id={document_id!r}, "
+                f"expected_revision_id={document['created_revision_id']!r}, "
+                "content='<h1>MCP HTML published</h1>', operation_key='html-edit')"
+            )
+            publication = await run(
+                f"await publications_create(document_id={document_id!r}, "
+                f"revision_id={current['current_revision_id']!r}, slug='mcp-html-proof', "
+                "access_policy='public', operation_key='html-publish')"
+            )
+            response = await rest.get("/api/v1/publications/mcp-html-proof/content")
+            response.raise_for_status()
+            published = response.json()
+            assert published["content_type"] == "text/html"
+            assert published["revision_id"] == current["current_revision_id"]
+            assert "<h1>MCP HTML published</h1>" in published["content"]
+        return publication
+    finally:
+        (await rest.delete(f"/api/v1/agent-tokens/{identity['token_id']}")).raise_for_status()
+
+
 async def verify_proposals(base: str, token: str, rest: httpx.AsyncClient) -> dict:
     """Prove canonical proposals, document commits and native resource invalidations."""
     created = await rest.post(
@@ -482,6 +538,7 @@ async def verify() -> None:
             assert resource.contents and "<html" in str(resource.contents)
             assert len(resource.contents[0].text.encode()) < 6_000_000
         proposal_proof = await verify_proposals(base, issued.token, rest)
+        html_proof = await verify_html_publication(base, rest)
         assert (await rest.delete(f"/api/v1/agent-tokens/{issued.token_id}")).status_code == 200
         assert (
             await rest.post("/mcp/", headers={"Authorization": f"Bearer {issued.token}"}, json={})
@@ -499,6 +556,7 @@ async def verify() -> None:
         "document_id": document.document_id,
         "committed_revision_id": revision["current_revision_id"],
         "proposals": proposal_proof,
+        "html_publication": html_proof,
         "verified": [
             "explicit authentication",
             "bare and slash endpoints with built frontend",

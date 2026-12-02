@@ -857,6 +857,7 @@ function DocumentApp() {
               <MarkdownEditor
                 key={workspace.workspace_id}
                 value={text}
+                contentType={workspace.document.content_type === 'text/html' ? 'text/html' : 'text/markdown'}
                 initialViewState={{
                   anchor: workspace.location.anchor,
                   head: workspace.location.head,

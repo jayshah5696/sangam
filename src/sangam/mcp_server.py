@@ -43,6 +43,7 @@ from sangam.mcp_errors import McpMutationError
 from sangam.mcp_events import ResourceSubscriptions
 from sangam.mcp_inspection import DiffPassage, InspectionReads, ProposalPage, ProposalPassage
 from sangam.mcp_models import (
+    WORKSPACE_DOCUMENT_TYPES,
     ActivateDocument,
     AppAction,
     ApplyProposal,
@@ -55,6 +56,7 @@ from sangam.mcp_models import (
     CompareDocument,
     CreateDocument,
     CreateProposal,
+    CreatePublication,
     CreationResult,
     DismissProposal,
     DocumentCreateApp,
@@ -65,6 +67,7 @@ from sangam.mcp_models import (
     ExecutionStatus,
     GetAssistant,
     GetProposal,
+    GetPublication,
     GetSkill,
     ListProposals,
     ListSkills,
@@ -83,6 +86,7 @@ from sangam.mcp_models import (
     ProposalDismissApp,
     ProposalListApp,
     ProposalReadApp,
+    PublicationState,
     ReadConversation,
     ReadDiff,
     ReadDocument,
@@ -95,7 +99,9 @@ from sangam.mcp_models import (
     SearchHit,
     SearchResults,
     SubmitAssistant,
+    Unpublish,
     UpdateDocument,
+    UpdatePublication,
     UpdateView,
     WaitAssistant,
     WorkspaceOperation,
@@ -110,6 +116,7 @@ from sangam.mcp_pdf import (
     PdfStatusResult,
 )
 from sangam.mcp_proposals import ProposalOperations, ProposalWriteResult
+from sangam.mcp_publications import PublicationOperations
 from sangam.mcp_skills import SkillCatalog, SkillEntry, SkillExports, SkillPassage, SkillsExtension
 from sangam.mcp_state import McpState
 from sangam.schemas import RevisionPage
@@ -125,8 +132,9 @@ OPERATIONS: dict[str, tuple[type[OperationInput], str, str, str, str]] = {
         "documents_create",
         "write",
         "create",
-        "Create a Markdown document under current destination permissions. Retain operation_key "
-        "and exact arguments for retries. created_revision_id identifies the original creation; "
+        "Create a Markdown or HTML document under current destination permissions. "
+        "Retain operation_key and exact arguments for retries. "
+        "created_revision_id identifies the original creation; "
         "current_revision_id can be newer. Creation does not start inference.",
     ),
     "proposals.create": (
@@ -272,8 +280,39 @@ OPERATIONS: dict[str, tuple[type[OperationInput], str, str, str, str]] = {
         "documents_update",
         "write",
         "update",
-        "Update a Markdown document using expected_revision_id and a stable operation_key. "
+        "Update Markdown or HTML source using expected_revision_id and a stable operation_key. "
         "Reuse the original key and exact arguments after a lost response.",
+    ),
+    "publications.get": (
+        GetPublication,
+        "publications_get",
+        "read",
+        "publish",
+        "Read the publication of a document, including active state and version. "
+        "Returns null if absent.",
+    ),
+    "publications.create": (
+        CreatePublication,
+        "publications_create",
+        "write",
+        "publish",
+        "Publish an exact saved Markdown or HTML revision with an explicit slug and access policy. "
+        "Public makes content externally readable. Use a stable operation_key.",
+    ),
+    "publications.update": (
+        UpdatePublication,
+        "publications_update",
+        "write",
+        "publish",
+        "Change or reactivate a publication with an exact revision and expected_version. "
+        "Public makes content externally readable. Use a stable operation_key.",
+    ),
+    "publications.unpublish": (
+        Unpublish,
+        "publications_unpublish",
+        "write",
+        "publish",
+        "Withdraw a publication using expected_version and a stable operation_key.",
     ),
     "executions.get": (
         ExecutionStatus,
@@ -339,6 +378,10 @@ OUTPUT_SCHEMAS = {
     "documents.search": SearchResults.model_json_schema(),
     "documents.read": DocumentPassage.model_json_schema(),
     "documents.update": WriteResult.model_json_schema(),
+    "publications.get": TypeAdapter(PublicationState | None).json_schema(),
+    "publications.create": PublicationState.model_json_schema(),
+    "publications.update": PublicationState.model_json_schema(),
+    "publications.unpublish": PublicationState.model_json_schema(),
     "pdf.status": PdfStatusResult.model_json_schema(),
     "pdf.pages.read": PdfPageResult.model_json_schema(),
     "pdf.search": PdfSearchResult.model_json_schema(),
@@ -422,6 +465,7 @@ class SangamMcp:
         self.skills = SkillExports(services, self.state)
         self.inspection = InspectionReads(services, self.state)
         self.document_creates = DocumentCreates(services, self.state)
+        self.publications = PublicationOperations(services, self.state)
         self.assistant_app = AssistantApp(services, self.state)
         self.proposals = ProposalOperations(services, self.state, self.inspection)
         skills_extension = SkillsExtension(self.skills, self.principal)
@@ -797,7 +841,7 @@ class SangamMcp:
                     content_type=document.content_type,
                 )
                 for document in documents
-                if document.content_type in {"text/markdown", "application/pdf"}
+                if document.content_type in WORKSPACE_DOCUMENT_TYPES
             ],
             next_offset=query.offset + len(documents) if len(documents) == query.limit else None,
         )
@@ -968,6 +1012,8 @@ class SangamMcp:
             )
         if isinstance(operation, (CreateProposal, ApplyProposal, DismissProposal)):
             return self.proposals.invoke(principal, operation, execution_key)
+        if isinstance(operation, (GetPublication, CreatePublication, UpdatePublication, Unpublish)):
+            return self.publications.invoke(principal, operation, execution_key)
         if isinstance(operation, ExecutionStatus):
             response = self.state.status(principal, operation.execution_key)
             self.state.inherit_dependencies(principal, execution_key, operation.execution_key)
@@ -985,7 +1031,7 @@ class SangamMcp:
             return search_response.model_dump(mode="json")
         document = self.services.documents.get_document(operation.document_id)
         self.services.authorization.require(principal, Capability.UPDATE, document.path)
-        self.state.require_markdown(document)
+        self.state.require_text(document)
         self.state.dependency(principal, execution_key, document.document_id, Capability.UPDATE)
         self.state.before_write(
             principal, execution_key, operation.operation_key, document.document_id

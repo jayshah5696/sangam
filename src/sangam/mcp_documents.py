@@ -36,7 +36,7 @@ class DocumentCreates:
                 "title": query.title,
                 "content": query.content,
                 "path": path,
-                "content_type": "text/markdown",
+                "content_type": query.content_type,
             }
         )
         if execution_key:
@@ -87,6 +87,7 @@ class DocumentCreates:
                     title=query.title,
                     content=query.content,
                     path=query.path,
+                    content_type=query.content_type,
                     idempotency_key=query.operation_key,
                 )
             with self.state.database.transaction() as connection:
