@@ -8,6 +8,8 @@ from sangam.chat_capabilities import ProposalCitationInput
 from sangam.schemas import AnnotationFields, AnnotationType
 
 Identifier = Annotated[str, Field(min_length=1, max_length=200)]
+TEXT_DOCUMENT_TYPES = {"text/markdown", "text/html"}
+WORKSPACE_DOCUMENT_TYPES = TEXT_DOCUMENT_TYPES | {"application/pdf"}
 
 
 class Input(BaseModel):
@@ -100,7 +102,51 @@ class CreateDocument(Input):
     title: str = Field(min_length=1, max_length=500)
     content: str
     path: str | None = Field(default=None, max_length=1000)
+    content_type: Literal["text/markdown", "text/html"] = "text/markdown"
     operation_key: Identifier
+
+
+class GetPublication(Input):
+    document_id: Identifier
+
+
+class PublicationFields(Input):
+    slug: str = Field(pattern=r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
+    access_policy: Literal["private", "public"]
+    revision_id: Identifier
+    operation_key: Identifier
+
+
+class CreatePublication(PublicationFields):
+    document_id: Identifier
+
+
+class UpdatePublication(PublicationFields):
+    publication_id: Identifier
+    expected_version: int = Field(ge=0)
+
+
+class Unpublish(Input):
+    publication_id: Identifier
+    expected_version: int = Field(ge=0)
+    operation_key: Identifier
+
+
+PublicationOperation = GetPublication | CreatePublication | UpdatePublication | Unpublish
+
+
+class PublicationState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    publication_id: str
+    document_id: str
+    slug: str
+    access_policy: Literal["private", "public", "unlisted"]
+    version: int
+    active: bool
+    revision_id: str
+    document_revision_id: str
+    url: str
 
 
 class AssistantSource(Input):
@@ -231,6 +277,7 @@ WorkspaceOperation = (
     | PdfOperation
     | SkillOperation
     | ProposalMutation
+    | PublicationOperation
 )
 OperationInput = WorkspaceOperation | AssistantOperation
 

@@ -15,6 +15,8 @@ from sangam.db import utc_now
 from sangam.errors import AuthorizationError, ConflictError, NotFoundError, ValidationError
 from sangam.idempotency import IdempotencyStore
 from sangam.mcp_models import (
+    TEXT_DOCUMENT_TYPES,
+    WORKSPACE_DOCUMENT_TYPES,
     ActivateDocument,
     CheckpointDraft,
     CloseDocument,
@@ -189,7 +191,7 @@ class McpState:
         for tab in rows:
             if (
                 tab["deleted"]
-                or tab["content_type"] not in {"text/markdown", "application/pdf"}
+                or tab["content_type"] not in WORKSPACE_DOCUMENT_TYPES
                 or not self.services.authorization.allows(principal, Capability.READ, tab["path"])
             ):
                 continue
@@ -352,13 +354,13 @@ class McpState:
 
     @staticmethod
     def require_viewable(document: Document) -> None:
-        if document.content_type not in {"text/markdown", "application/pdf"}:
-            raise ValidationError("This App supports Markdown and PDF documents.")
+        if document.content_type not in WORKSPACE_DOCUMENT_TYPES:
+            raise ValidationError("This App supports Markdown, HTML, and PDF documents.")
 
     @staticmethod
-    def require_markdown(document: Document) -> None:
-        if document.content_type != "text/markdown":
-            raise ValidationError("This MCP slice edits Markdown documents only.")
+    def require_text(document: Document) -> None:
+        if document.content_type not in TEXT_DOCUMENT_TYPES:
+            raise ValidationError("Only Markdown and HTML source can be edited.")
 
     def _row(self, principal: Principal, workspace_id: str) -> sqlite3.Row:
         with self.database.connection() as connection:
@@ -426,7 +428,7 @@ class McpState:
                 "draft": row["draft"],
                 "conflict": row["draft"] is not None
                 and row["base_revision_id"] != document.current_revision_id,
-                "can_update": document.content_type == "text/markdown"
+                "can_update": document.content_type in TEXT_DOCUMENT_TYPES
                 and self.services.authorization.allows(principal, Capability.UPDATE, document.path),
                 "document": {
                     "annotation_version": self.annotation_version(document.document_id)
@@ -525,7 +527,7 @@ class McpState:
         with self.lock:
             row = self._row(principal, action.workspace_id)
             document = self.services.workspace_access.get_document(principal, row["document_id"])
-            self.require_markdown(document)
+            self.require_text(document)
             self.services.authorization.require(principal, Capability.UPDATE, document.path)
             if isinstance(action, SaveDraft):
                 with self.database.connection() as connection:

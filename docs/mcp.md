@@ -1,11 +1,11 @@
 # MCP document workspace
 
 Sangam includes an experimental MCP server, enabled by default, that lets
-external MCP clients search, read, annotate, propose changes to, and edit
-Markdown and PDF documents through restricted Python (**Code Mode**) and a
-sandboxed **MCP App**. Every operation runs through Sangam's canonical
-revision-aware services and enforces the connected bearer token's current
-grants.
+external MCP clients work with Markdown, HTML, and PDF documents through
+restricted Python (**Code Mode**) and a sandboxed **MCP App**. Clients can edit
+and publish text documents, and read and annotate PDFs. Sangam uses its
+revision-aware services and checks the connected bearer token's current grants
+for each operation.
 
 ## Surface overview
 
@@ -136,6 +136,8 @@ Available catalog functions:
 
 - **Documents:** `documents.search`, `documents.read`, `documents.history`,
   `documents.diff`, `documents.create`, `documents.update`
+- **Publications:** `publications.get`, `publications.create`,
+  `publications.update`, `publications.unpublish`
 - **Proposals:** `proposals.list`, `proposals.get`, `proposals.create`,
   `proposals.apply`, `proposals.dismiss`
 - **PDF research:** `pdf.status`, `pdf.pages.read`, `pdf.search`,
@@ -175,10 +177,44 @@ Key document-operation behaviors:
   returns bounded unified diff text (`next_offset` counts characters) plus full
   addition and deletion counts.
 - `present(document_id="first-id", additional_document_ids=["second-id"])` opens
-  permitted Markdown or PDF documents in the App; `present(layout_id="...")`
+  permitted Markdown, HTML, or PDF documents in the App. `present(layout_id="...")`
   restores a saved layout. For the legacy `document_id` and `workspace_id`
   pair, both IDs must refer to the same document. Layout and checkpoint IDs are explicit references,
   never credentials.
+
+### Create, edit, and publish HTML
+
+Set `content_type="text/html"` and use an `.html` path when creating a page.
+In the App, choose **HTML** under **Document format**. The App opens the page
+as editable source. Code Mode uses the same revision checks for HTML and Markdown.
+
+```python
+page = await documents_create(
+    title="Launch page",
+    path="pages/launch.html",
+    content_type="text/html",
+    content="<h1>Launch page</h1>",
+    operation_key="create-launch-page",
+)
+await publications_create(
+    document_id=page["document_id"],
+    revision_id=page["created_revision_id"],
+    slug="launch-page",
+    access_policy="public",
+    operation_key="publish-launch-page",
+)
+```
+
+Publication operations require `publish` on the document path. Choose
+`public` for external readers or `private` for administrators. Sangam applies
+the same publication rendering and trust settings as the REST API. Manage
+one-time unlisted link secrets in the main Sangam app.
+
+Saving a draft does not change the published revision. Read the current
+publication with `publications_get(document_id="...")`. Pass its `version` as
+`expected_version` to `publications_update` or `publications_unpublish`. An
+update also requires the saved `revision_id`, `slug`, and exposure policy.
+Retain each write's `operation_key` and exact arguments for recovery.
 
 ## PDF research in MCP
 
@@ -266,8 +302,8 @@ Skill bundle rules:
 ## Document creation
 
 `documents.create` calls `WorkspaceAccessService.create_document` to create
-Markdown with `title`, `content`, optional `path`, and a stable `operation_key`
-under existing `create` grants:
+Markdown or HTML with `title`, `content`, optional `path`, and a stable
+`operation_key` under existing `create` grants. Markdown is the default format.
 
 ```python
 created = await documents_create(
@@ -354,9 +390,9 @@ Request contract:
 `assistant_cancel`, and `assistant_messages` bridge actions over the same
 service. Context is explicit: the active document and any `context_documents`
 from readable open tabs carry exact saved revision IDs (and `selection_text` /
-`pdf_page_number` when a saved passage is selected; Markdown selection mode
+`pdf_page_number` when a saved passage is selected; text selection mode
 requires a clean document). Every included document is recorded as an access
-dependency before inference. A Markdown selection must occur in the supplied
+dependency before inference. A text selection must occur in the supplied
 revision. Saved-revision modes preserve unsaved edits.
 
 The composer displays included references before sending, retains input for
@@ -498,7 +534,7 @@ admission capacity until they settle. See [Configuration](configuration.md#mcp)
 for configurable byte caps, quotas, and retention periods. Document byte
 limits also govern writes and drafts.
 
-Outside current scope: simultaneous multi-pane editing, HTML/PDF source editing,
+Outside current scope: simultaneous multi-pane editing, editing PDF bytes,
 binary uploads, OAuth issuance, native MCP Tasks, and other workspace admin
 operations. See the
 [broader technical design](tasks/mcp-sota/02-tech-design-sangam-mcp.md) and

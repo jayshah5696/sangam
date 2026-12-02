@@ -138,6 +138,78 @@ test('App creates one document after a lost response and preserves the outgoing 
   await page.screenshot({ path: testInfo.outputPath('mcp-document-created.png'), fullPage: true })
 })
 
+test('App creates an HTML document and saves edits as source', async ({
+  page,
+  request,
+  browserName,
+}, testInfo) => {
+  const suffix = randomUUID()
+  const title = `HTML source ${suffix}`
+  const pathname = `mcp/${suffix}.html`
+  const source = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': suffix },
+    data: { title: `HTML starting tab ${suffix}`, path: `mcp/${suffix}.md`, content: '# Start here' },
+  })
+  expect(source.ok()).toBeTruthy()
+  const issued = await request.post('/api/v1/agent-tokens', {
+    data: {
+      actor_id: `agent:html-${suffix}`,
+      display_name: 'HTML author',
+      label: 'isolated e2e',
+      scopes: ['read', 'search', 'create', 'update'].map((capability) => ({
+        capability,
+        path_prefix: 'mcp/',
+      })),
+    },
+  })
+  expect(issued.ok()).toBeTruthy()
+  const { token } = tokenSchema.parse(await issued.json())
+  await page.goto('/mcp-host.html')
+  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await page.getByLabel('Find a document').fill(suffix)
+  await page.getByRole('button', { name: 'Search documents', exact: true }).click()
+  await page.getByRole('button', { name: `Open HTML starting tab ${suffix}`, exact: true }).click()
+  const app = page.frameLocator('iframe[title="Sangam document workspace"]')
+  await app.getByRole('button', { name: 'New document', exact: true }).click()
+  await app.getByLabel('Document title', { exact: true }).fill(title)
+  const format = app.getByRole('combobox', { name: 'Document format', exact: true })
+  await format.selectOption('text/html')
+  if (testInfo.project.use.hasTouch) {
+    expect((await format.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  }
+  await app.getByLabel('Document path', { exact: true }).fill(pathname)
+  await app.getByLabel('Initial content', { exact: true }).fill('<h1>HTML body</h1>')
+  await app.getByRole('button', { name: 'Create document', exact: true }).click()
+  const editor = app.getByRole('textbox', { name: 'Document content' })
+  await expect(editor).toHaveText('<h1>HTML body</h1>')
+  await expect(app.getByRole('heading', { name: 'HTML body', exact: true })).toHaveCount(0)
+  await editor.click()
+  await editor.press(browserName === 'webkit' ? 'Meta+A' : 'ControlOrMeta+A')
+  await expect
+    .poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString()))
+    .toBe('<h1>HTML body</h1>')
+  await page.keyboard.insertText('<h1>Revised HTML body</h1>')
+  await expect(editor).toHaveText('<h1>Revised HTML body</h1>')
+  await app.getByRole('button', { name: 'Save', exact: true }).click()
+  const search = await request.get(`/api/v1/search?q=${suffix}`)
+  const hit = z
+    .array(z.object({ document_id: z.string(), path: z.string().nullable(), content_type: z.string() }))
+    .parse(await search.json())
+    .find((entry) => entry.path === pathname)
+  expect(hit?.content_type).toBe('text/html')
+  await expect
+    .poll(async () => {
+      const saved = await request.get(`/api/v1/documents/${hit?.document_id}`)
+      return documentSchema.parse(await saved.json()).content
+    })
+    .toBe('<h1>Revised HTML body</h1>')
+  await page.locator('iframe[title="Sangam document workspace"]').screenshot({
+    path: testInfo.outputPath('mcp-html-editor.png'),
+    scale: 'css',
+  })
+})
+
 test('App assistant retains an accepted request, continues its conversation, and reviews the resulting proposal', async ({
   page,
   request,
