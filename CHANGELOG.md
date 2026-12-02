@@ -7,6 +7,16 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 See the generated notes attached to each GitHub Release.
 
+## [0.14.4] - 2026-12-02
+
+### Added
+
+- Create and publish HTML documents through MCP, with scoped authorization and publication controls (#599).
+
+### Changed
+
+- This release adds no database migrations.
+
 ## [0.14.3] - 2026-11-25
 
 ### Added
