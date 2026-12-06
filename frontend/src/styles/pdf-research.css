@@ -38,7 +38,7 @@
   border-radius: var(--radius-panel);
   background: var(--surface);
 }
-.research-handoff .eyebrow, .research-handoff p { margin: 0; }
+.research-handoff .section-label, .research-handoff p { margin: 0; }
 .research-handoff label { display: grid; gap: var(--space-1); color: var(--muted); font-size: var(--text-label); }
 .research-handoff select { min-width: 0; min-height: var(--control-height); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-soft); color: var(--text); padding: 0 var(--space-2); font-size: var(--text-control); }
 .research-handoff .panel-button { width: 100%; }
@@ -377,7 +377,6 @@
 .pdf-annotation-preview-type {
   color: var(--text);
   font-weight: 700;
-  text-transform: capitalize;
 }
 
 .pdf-annotation-preview-type > i {
@@ -516,7 +515,6 @@
   gap: var(--space-1);
   color: var(--muted);
   font-size: var(--text-label);
-  text-transform: capitalize;
 }
 
 .pdf-annotation-list > button > span i {
@@ -891,7 +889,6 @@
   color: var(--muted);
   font-size: var(--text-meta);
   font-weight: 600;
-  text-transform: uppercase;
 }
 
 .evidence-meta-text {
@@ -1410,7 +1407,7 @@ dialog.evidence-modal-dialog::backdrop {
   border: 1px solid var(--accent);
   border-radius: var(--radius-control);
   background: var(--accent);
-  color: var(--accent-text);
+  color: var(--on-accent);
   font-size: var(--text-control);
   font-weight: 500;
   cursor: pointer;
@@ -1571,8 +1568,6 @@ dialog.evidence-modal-dialog::backdrop {
 .claim-modal-label {
   font-size: var(--text-meta);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted);
 }
 
@@ -1643,7 +1638,7 @@ dialog.evidence-modal-dialog::backdrop {
   border: 1px solid var(--accent);
   border-radius: var(--radius-control);
   background: var(--accent);
-  color: var(--accent-text);
+  color: var(--on-accent);
   font-size: var(--text-control);
   font-weight: 500;
   cursor: pointer;

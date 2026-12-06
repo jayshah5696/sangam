@@ -28,8 +28,8 @@ async function create(
 async function research(page: Page) {
   await expect(page.getByRole('textbox', { name: 'Document title', exact: true })).toBeVisible()
   const open = page.getByRole('button', { name: 'Open document inspector', exact: true })
-  if (!(await page.getByRole('tab', { name: 'research', exact: true }).isVisible())) await open.click()
-  await page.getByRole('tab', { name: 'research', exact: true }).click()
+  if (!(await page.getByRole('tab', { name: 'Research', exact: true }).isVisible())) await open.click()
+  await page.getByRole('tab', { name: 'Research', exact: true }).click()
 }
 async function openDraft(page: Page, title: string) {
   const sheet = page.getByRole('dialog', { name: 'Document inspector', exact: true })
@@ -264,14 +264,14 @@ test('history inspector selection captures the displayed historical revision', a
   expect(updated.ok(), await updated.text()).toBeTruthy()
   await page.goto(`/documents/${source.document_id}`)
   await research(page)
-  await page.getByRole('tab', { name: 'history', exact: true }).click()
+  await page.getByRole('tab', { name: 'History', exact: true }).click()
   await page
     .locator('.revision')
     .filter({ hasText: 'created this document' })
     .getByRole('button', { name: 'Preview', exact: true })
     .click()
   await selectPassage(page, '.revision-render-preview .markdown-preview p')
-  await page.getByRole('tab', { name: 'research', exact: true }).click()
+  await page.getByRole('tab', { name: 'Research', exact: true }).click()
   const card = page.getByRole('article', { name: `Evidence from ${source.title}` })
   await expect(card).toContainText('A passage from the history inspector.')
   await expect(card).toContainText(source.current_revision_id.slice(0, 8))

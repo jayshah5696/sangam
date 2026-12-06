@@ -583,7 +583,6 @@ export function AgentAccessSettings() {
               <section className="agent-scope-preview" aria-labelledby="effective-scope-title">
                 <div>
                   <strong id="effective-scope-title">Effective scope</strong>
-                  <small>This is the authority encoded in the token.</small>
                 </div>
                 {scopes.length > 0 ? (
                   <ul>

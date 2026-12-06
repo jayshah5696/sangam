@@ -278,7 +278,7 @@ function McpHost() {
                   if (state) void run(() => open({ layout_id: state.layoutId }))
                 }}
               >
-                Reopen App
+                Reopen app
               </button>
             </section>
             {hits.length > 0 && (

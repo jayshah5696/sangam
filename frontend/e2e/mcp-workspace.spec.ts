@@ -318,7 +318,7 @@ test('App assistant retains an accepted request, continues its conversation, and
   await expect(app.getByRole('button', { name: 'Retry submission', exact: true })).toBeEnabled()
   await app.getByRole('button', { name: 'Retry submission', exact: true }).click()
   await expect(app.getByText('Assistant is working', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Reopen App', exact: true }).click()
+  await page.getByRole('button', { name: 'Reopen app', exact: true }).click()
   await app.getByRole('button', { name: 'Ask Sangam', exact: true }).click()
   await expect(app.getByText('Assistant is working', { exact: true })).toBeVisible()
   const release = await request.post('/__e2e/mcp-assistant/release')
@@ -583,7 +583,7 @@ test('PDF App renders authorized bytes, restores its page, and saves a note with
   await app.getByLabel('Page note', { exact: true }).fill('A note through the MCP bridge')
   await app.getByRole('button', { name: 'Next PDF page', exact: true }).click()
   await expect(app.getByRole('img', { name: 'PDF page 2', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Reopen App', exact: true }).click()
+  await page.getByRole('button', { name: 'Reopen app', exact: true }).click()
   await expect(page.getByText(/Save or discard the page note before reopening/)).toBeVisible()
   await expect(app.getByLabel('Page note', { exact: true })).toHaveValue('A note through the MCP bridge')
   const noteAction = z.object({
@@ -614,7 +614,7 @@ test('PDF App renders authorized bytes, restores its page, and saves a note with
     .parse(await (await request.get(`/api/v1/pdfs/${document.document_id}/annotations`)).json())
   expect(savedNotes.filter((item) => item.note === 'A note through the MCP bridge')).toHaveLength(1)
   const oldPdfFrame = page.frames().find((candidate) => candidate.parentFrame() !== null)
-  await page.getByRole('button', { name: 'Reopen App', exact: true }).click()
+  await page.getByRole('button', { name: 'Reopen app', exact: true }).click()
   await expect.poll(() => oldPdfFrame?.isDetached()).toBe(true)
   await expect(app.getByRole('img', { name: 'PDF page 2', exact: true })).toHaveAttribute(
     'data-rendered',
@@ -735,7 +735,7 @@ test('real MCP host finds through Monty, recovers a checkpoint, and saves one re
   await expect(app.getByRole('heading', { name: `MCP walkthrough ${suffix}`, exact: true })).toBeVisible()
   await expect(app.locator('html')).toHaveCSS('--accent', '#1769c2')
   await page.getByLabel('Theme', { exact: true }).selectOption('midnight')
-  await expect(app.locator('html')).toHaveCSS('--accent', '#5b59dc')
+  await expect(app.locator('html')).toHaveCSS('--accent', '#2f80ed')
   await expect(app.locator('html')).toHaveCSS('color-scheme', 'dark')
   const frameBounds = await page.locator('iframe').boundingBox()
   expect((frameBounds?.y ?? 0) + (frameBounds?.height ?? 0)).toBeLessThanOrEqual(
@@ -776,7 +776,7 @@ test('real MCP host finds through Monty, recovers a checkpoint, and saves one re
     await route.fulfill({ response })
   })
   const oldFrame = page.frames().find((candidate) => candidate.parentFrame() !== null)
-  await page.getByRole('button', { name: 'Reopen App', exact: true }).click()
+  await page.getByRole('button', { name: 'Reopen app', exact: true }).click()
   await reopening.promise
   await expect(editor).toHaveAttribute('contenteditable', 'false')
   finishReopen.resolve()

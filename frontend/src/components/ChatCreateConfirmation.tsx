@@ -56,7 +56,6 @@ export function ChatCreateConfirmation({
   return (
     <section className="chat-effect-confirmation" role="alertdialog" aria-labelledby={titleId}>
       <div>
-        <p className="eyebrow">Workspace write</p>
         <strong id={titleId}>
           Create {formatName} document "{request.title}"?
         </strong>

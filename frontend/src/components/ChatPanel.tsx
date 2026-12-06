@@ -613,7 +613,7 @@ export function ChatPanel({
           {!configQuery.data.inference_enabled && (
             <div className={`chat-runtime-status status-${configQuery.data.status}`} role="status">
               <strong>{configQuery.data.status.replace('_', ' ')}</strong>
-              <span>{configQuery.data.message} History and proposal review remain available.</span>
+              <span>{configQuery.data.message}</span>
             </div>
           )}
           {configQuery.data.autonomy_mode === 'workspace' && (
@@ -781,7 +781,7 @@ export function PublishConfirmationCard({
   return (
     <section className="chat-effect-confirmation" role="alertdialog" aria-labelledby={titleId}>
       <div>
-        <p className="eyebrow">External side effect</p>
+        <p className="section-label">External side effect</p>
         <strong id={titleId}>Publish “{request.documentTitle}”?</strong>
         <span>
           Chat requested <b>{request.accessPolicy}</b> access at <code>/p/{request.slug}</code>. {reach}
@@ -963,7 +963,7 @@ function OrganizationPlanConfirmation({
       aria-labelledby={titleId}
     >
       <header>
-        <p className="eyebrow">Workspace effect</p>
+        <p className="section-label">Workspace effect</p>
         <h3 id={titleId}>
           Review {operations.length} organization change{operations.length === 1 ? '' : 's'}
         </h3>
@@ -1189,7 +1189,7 @@ function ProposalReviewList({
   if (reviewable.length === 0) return null
   return (
     <section className="chat-proposals" aria-label="Chat edit proposals">
-      <p className="eyebrow">Review proposed edits</p>
+      <p className="section-label">Review proposed edits</p>
       {reviewable.map((proposal) => (
         <ProposalReview
           key={proposal.proposal_id}

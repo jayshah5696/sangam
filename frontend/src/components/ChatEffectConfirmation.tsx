@@ -43,7 +43,7 @@ export function ChatEffectConfirmation({
       aria-describedby={`review-detail-${effect.effect_id}`}
     >
       <header>
-        <p className="eyebrow">{review.eyebrow}</p>
+        <p className="section-label">{review.label}</p>
         <h3 id={`review-title-${effect.effect_id}`}>{review.title}</h3>
         <p id={`review-detail-${effect.effect_id}`}>
           {review.detail} · requested by {effect.requested_by} · expires at {expires}

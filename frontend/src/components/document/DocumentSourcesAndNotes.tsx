@@ -39,7 +39,7 @@ export function DocumentSourcesAndNotes({ document, enabled = true }: DocumentSo
           <div className="sources-notes-header">
             <h4 className="sources-notes-title">
               <BookOpen size="var(--icon-inline)" aria-hidden="true" />
-              <span>Project Sources</span>
+              <span>Project sources</span>
             </h4>
             <span className="sources-notes-count" aria-label={`${projectSources.length} project sources`}>
               {projectSources.length}
@@ -70,7 +70,7 @@ export function DocumentSourcesAndNotes({ document, enabled = true }: DocumentSo
           <div className="sources-notes-header">
             <h4 className="sources-notes-title">
               <StickyNote size="var(--icon-inline)" aria-hidden="true" />
-              <span>Project Notes</span>
+              <span>Project notes</span>
             </h4>
             <span className="sources-notes-count" aria-label={`${projectNotes.length} project notes`}>
               {projectNotes.length}
@@ -99,7 +99,7 @@ export function DocumentSourcesAndNotes({ document, enabled = true }: DocumentSo
         <div className="sources-notes-header">
           <h4 className="sources-notes-title">
             <Link2 size="var(--icon-inline)" aria-hidden="true" />
-            <span>Related Notes</span>
+            <span>Related notes</span>
           </h4>
           <span className="sources-notes-count" aria-label={`${backlinks.length} related notes`}>
             {backlinks.length}

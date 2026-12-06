@@ -395,7 +395,7 @@ export function DocumentWorkspace({
                 onUpdated={(updated) => updateCachedDocument(updated)}
               />
             ) : (
-              <p className="eyebrow">{document.path ?? 'Saved draft'}</p>
+              <p className="section-label">{document.path ?? 'Saved draft'}</p>
             )}
             <div className="document-header-status">
               {document.content_type !== 'application/pdf' && <PublicationStatusBadge document={document} />}
@@ -858,7 +858,7 @@ function CitedRevisionEvidence({
     <section ref={ref} tabIndex={-1} className="citation-evidence" aria-labelledby="citation-evidence-title">
       <header>
         <div>
-          <p className="eyebrow">Pinned chat citation</p>
+          <p className="section-label">Pinned chat citation</p>
           <strong id="citation-evidence-title">
             {current ? 'Cited revision is the current head' : 'Source changed since this citation'}
           </strong>
@@ -887,7 +887,7 @@ function CitedRevisionEvidence({
           aria-label="Exact cited passage"
           data-source-revision={revision?.revision_id}
         >
-          <p className="eyebrow">Exact cited passage</p>
+          <p className="section-label">Exact cited passage</p>
           <blockquote>{quoteLocator.exact}</blockquote>
         </section>
       )}
@@ -1027,7 +1027,7 @@ function DocumentToolbar({
             }`.trim()}
             onClick={() => changeMode(candidate)}
           >
-            {candidate}
+            {candidate.charAt(0).toUpperCase() + candidate.slice(1)}
           </button>
         ))}
       </div>

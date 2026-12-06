@@ -7,8 +7,8 @@ export const themeIds = [
   'river',
   'parchment',
   'cobalt',
-  'indigo-dark',
-  'indigo-light',
+  'cobalt-dark',
+  'cobalt-light',
   'moss-dark',
   'moss-light',
   'ember-dark',
@@ -87,7 +87,7 @@ export const baseThemeColors = {
     line: 'rgba(255, 255, 255, 0.08)',
     sidebar: '#0f1011',
     sidebarText: '#f7f8f8',
-    accent: '#5b59dc',
+    accent: '#2f80ed',
   },
   river: {
     appBg: '#f3f0e7',
@@ -122,7 +122,7 @@ export const baseThemeColors = {
     sidebarText: '#f4f9ff',
     accent: '#1769c2',
   },
-  'indigo-dark': {
+  'cobalt-dark': {
     appBg: '#0b0c12',
     surface: '#151722',
     surfaceSoft: '#1e2130',
@@ -131,9 +131,9 @@ export const baseThemeColors = {
     line: 'rgba(255, 255, 255, 0.09)',
     sidebar: '#10111a',
     sidebarText: '#f4f5fb',
-    accent: '#9a99ff',
+    accent: '#2f80ed',
   },
-  'indigo-light': {
+  'cobalt-light': {
     appBg: '#f5f5f9',
     surface: '#ffffff',
     surfaceSoft: '#e9e9f2',
@@ -142,7 +142,7 @@ export const baseThemeColors = {
     line: '#d1d1d8',
     sidebar: '#1c1d2e',
     sidebarText: '#f6f6f7',
-    accent: '#4b49d4',
+    accent: '#1769c2',
   },
   'moss-dark': {
     appBg: '#0a0d0b',
@@ -378,6 +378,13 @@ function mixHex(from: string, to: string, amount: number): string {
   return toHex([a[0] + (b[0] - a[0]) * amount, a[1] + (b[1] - a[1]) * amount, a[2] + (b[2] - a[2]) * amount])
 }
 
+/** Text color for solid accent fills: whichever ink reaches the higher contrast on the accent. */
+export function onAccentColor(accent: string): string {
+  const darkRatio = contrastRatio('#101318', accent) ?? 0
+  const lightRatio = contrastRatio('#f7f8f8', accent) ?? 0
+  return darkRatio >= lightRatio ? '#101318' : '#f7f8f8'
+}
+
 /** Moves `color` toward `target` until it reaches `minimum` contrast on `background`. */
 function reachContrast(color: string, background: string, target: string, minimum: number): string {
   let next = color
@@ -474,7 +481,12 @@ export function themeContrastChecks(colors: ResolvedThemeColors): ContrastCheck[
   return rules.map((rule) => ({ ...rule, ratio: contrastRatio(rule.foreground, rule.background) }))
 }
 
-const overrideTokens = [...themeColorRoles.map((role) => role.token), '--accent-soft', '--accent-text']
+const overrideTokens = [
+  ...themeColorRoles.map((role) => role.token),
+  '--accent-soft',
+  '--accent-text',
+  '--on-accent',
+]
 
 export function applyThemeColors(root: HTMLElement, custom: CustomTheme | null) {
   for (const token of overrideTokens) root.style.removeProperty(token)
@@ -485,6 +497,7 @@ export function applyThemeColors(root: HTMLElement, custom: CustomTheme | null) 
   }
   root.style.setProperty('--accent-soft', hexToRgba(colors.accent, 0.16))
   root.style.setProperty('--accent-text', readableTextColor(colors.accent))
+  root.style.setProperty('--on-accent', onAccentColor(colors.accent))
 }
 
 export const themes: Array<{
@@ -523,17 +536,17 @@ export const themes: Array<{
     mode: 'light',
   },
   {
-    id: 'indigo-dark',
-    family: 'Indigo Ink',
-    name: 'Indigo Ink Dark',
-    description: 'Brand indigo with corrected link contrast',
+    id: 'cobalt-dark',
+    family: 'Cobalt Ink',
+    name: 'Cobalt Ink Dark',
+    description: 'Brand cobalt on inked neutrals',
     mode: 'dark',
   },
   {
-    id: 'indigo-light',
-    family: 'Indigo Ink',
-    name: 'Indigo Ink Light',
-    description: 'Brand indigo with corrected link contrast',
+    id: 'cobalt-light',
+    family: 'Cobalt Ink',
+    name: 'Cobalt Ink Light',
+    description: 'Brand cobalt on inked neutrals',
     mode: 'light',
   },
   {

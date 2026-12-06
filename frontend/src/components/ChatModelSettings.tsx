@@ -391,7 +391,7 @@ export function ChatModelSettings() {
         <div className="chat-model-groups">
           {groups.map(([connectionId, connectionModels]) => (
             <div className="chat-model-group" key={connectionId}>
-              <p className="eyebrow">{connectionModels[0]?.connection_name ?? connectionId}</p>
+              <p className="section-label">{connectionModels[0]?.connection_name ?? connectionId}</p>
               {connectionModels.map((model) => {
                 const isEnabled = enabled.has(model.id)
                 return (

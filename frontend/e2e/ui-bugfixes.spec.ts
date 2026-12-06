@@ -196,7 +196,7 @@ test('HTML preview keeps collapsed source text compact and expanded text scrolla
   await expectNoHorizontalOverflow(page)
 
   if (page.viewportSize()!.width > 900) {
-    await page.getByRole('radio', { name: 'split', exact: true }).click()
+    await page.getByRole('radio', { name: 'Split', exact: true }).click()
     await expect(surface.locator('.cm-editor')).toBeVisible()
     const editorBox = (await surface.locator('.editor').boundingBox())!
     const previewBox = (await preview.boundingBox())!
@@ -206,7 +206,7 @@ test('HTML preview keeps collapsed source text compact and expanded text scrolla
     expect(sourceBox.y).toBeGreaterThanOrEqual(previewBox.y + previewBox.height - 1)
     expect(sourceBox.width).toBeCloseTo((await surface.boundingBox())!.width, 0)
     await capture(page, testInfo, 'html-split-collapsed')
-    await page.getByRole('radio', { name: 'preview', exact: true }).click()
+    await page.getByRole('radio', { name: 'Preview', exact: true }).click()
     await expect(surface.locator('.cm-editor')).toHaveCount(0)
   }
 

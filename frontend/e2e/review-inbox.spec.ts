@@ -141,7 +141,7 @@ test('editorial pinned source can be kept, reopened with an evidence locator and
   await expect(page.getByRole('button', { name: 'Keep as evidence', exact: true })).toContainText('Kept')
   await page.keyboard.press('Escape')
   const openResearch = async () => {
-    const tab = page.getByRole('tab', { name: 'research', exact: true })
+    const tab = page.getByRole('tab', { name: 'Research', exact: true })
     if (!(await tab.isVisible()))
       await page.getByRole('button', { name: 'Open document inspector', exact: true }).click()
     await tab.click()

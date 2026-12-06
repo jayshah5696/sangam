@@ -56,7 +56,6 @@ export function PublicationEvidenceDrawer({
     >
       <div className="drawer-header">
         <div className="drawer-kicker-row">
-          <span className="drawer-kicker">Citations & Verification</span>
           <button
             type="button"
             className="drawer-close-button"
@@ -71,7 +70,7 @@ export function PublicationEvidenceDrawer({
         <div className="drawer-title-row">
           <div className="drawer-title-group">
             <h2 id={titleId} className="drawer-title">
-              Evidence Drawer
+              Evidence drawer
             </h2>
             <span className="drawer-count-badge" aria-label={`${evidence.length} evidence items`}>
               {evidence.length} {evidence.length === 1 ? 'citation' : 'citations'}
@@ -167,7 +166,7 @@ export function PublicationEvidenceDrawer({
                 )}
 
                 <div className="card-quote-section">
-                  <span className="card-micro-label card-quote-label">Verbatim Excerpt</span>
+                  <span className="card-micro-label card-quote-label">Verbatim excerpt</span>
                   <blockquote className="card-quote">
                     <p>{item.selected_text}</p>
                   </blockquote>
@@ -175,7 +174,7 @@ export function PublicationEvidenceDrawer({
 
                 {item.note && (
                   <div className="card-note-section">
-                    <span className="card-micro-label">Context Note</span>
+                    <span className="card-micro-label">Context note</span>
                     <p className="card-note-text">{item.note}</p>
                   </div>
                 )}

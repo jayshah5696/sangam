@@ -126,8 +126,7 @@ export function InteractiveExplanationRail({
     <section className="interactive-explanation-rail" aria-label="Attached interactive explanations">
       <header className="explanation-rail-header">
         <div>
-          <p className="eyebrow">Interactive Explanations</p>
-          <strong>Explorable Attachments</strong>
+          <strong>Explorable attachments</strong>
         </div>
         <button
           type="button"
@@ -157,7 +156,7 @@ export function InteractiveExplanationRail({
                     onClick={() => handleOpenCreateModal(kind)}
                   >
                     {getKindIcon(kind)}
-                    <span className="capitalize">{kind}</span>
+                    <span>{kind}</span>
                   </button>
                 ))}
               </div>
@@ -210,7 +209,7 @@ export function InteractiveExplanationRail({
                     onClick={() => setActiveTab(item.id, 'preview')}
                   >
                     <Eye size="var(--icon-detail)" />
-                    <span>Interactive View</span>
+                    <span>Interactive view</span>
                   </button>
                   <button
                     type="button"
@@ -307,7 +306,7 @@ export function InteractiveExplanationRail({
         >
           <form className="explanation-modal-form" onSubmit={handleSaveExplanation}>
             <div className="form-group">
-              <label htmlFor="exp-title">Explanation Title</label>
+              <label htmlFor="exp-title">Explanation title</label>
               <input
                 id="exp-title"
                 type="text"
@@ -320,7 +319,7 @@ export function InteractiveExplanationRail({
 
             {!editingId && (
               <div className="form-group">
-                <label>Template Type</label>
+                <label>Template type</label>
                 <div className="kind-picker" role="radiogroup" aria-label="Template type">
                   {ALL_EXPLANATION_KINDS.map((kind) => (
                     <button
@@ -334,7 +333,7 @@ export function InteractiveExplanationRail({
                       }}
                     >
                       {getKindIcon(kind)}
-                      <span className="capitalize">{kind}</span>
+                      <span>{kind}</span>
                     </button>
                   ))}
                 </div>
@@ -365,7 +364,7 @@ export function InteractiveExplanationRail({
             </div>
 
             <div className="form-group">
-              <label htmlFor="exp-passage">Input Assumption Passage</label>
+              <label htmlFor="exp-passage">Input assumption passage</label>
               <textarea
                 id="exp-passage"
                 rows={3}

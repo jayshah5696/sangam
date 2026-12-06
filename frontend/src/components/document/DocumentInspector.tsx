@@ -264,7 +264,7 @@ export function DocumentInspector({
             onClick={() => setTab(candidate)}
             onKeyDown={activateTabFromKeyboard}
           >
-            {candidate}
+            {candidate.charAt(0).toUpperCase() + candidate.slice(1)}
             {candidate === 'comments' && unresolvedCommentsCount > 0 && (
               <span className="tab-count-badge">{unresolvedCommentsCount}</span>
             )}
@@ -466,7 +466,7 @@ export function DocumentInspector({
             {document.content_type !== 'application/pdf' && (
               <section className="review-evidence-section" aria-label="Review evidence">
                 <div className="review-evidence-header">
-                  <h4>Supporting Evidence</h4>
+                  <h4>Supporting evidence</h4>
                   <p className="small-muted">Evidence citations collected for this draft</p>
                 </div>
                 <WorkspaceEvidenceRail document={document} />
@@ -840,7 +840,7 @@ function PublicationEditor({
       {availableEvidence.length > 0 && (
         <fieldset className="publication-evidence-settings">
           <legend className="evidence-settings-legend">
-            <strong>Evidence Drawer</strong>
+            <strong>Evidence drawer</strong>
           </legend>
           <label className="checkbox-label">
             <input
@@ -1120,7 +1120,7 @@ function DocumentSkillControl({ document }: { document: Document }) {
   return (
     <section className="document-skill-section">
       <div className="document-skill-header">
-        <h4>Chat Skill</h4>
+        <h4>Chat skill</h4>
         {skill && <span className="badge badge-personal">/{skill.name}</span>}
       </div>
       {skill ? (

@@ -65,7 +65,7 @@ test('older summary pages support exact preview and comparison', async ({ page, 
   }
   await page.goto(`/documents/${document.document_id}`)
   await page.getByRole('button', { name: 'Open document inspector' }).click()
-  await page.getByRole('tab', { name: 'history', exact: true }).click()
+  await page.getByRole('tab', { name: 'History', exact: true }).click()
   await expect(page.locator('.revision')).toHaveCount(20)
   await page.getByRole('button', { name: 'Load older revisions', exact: true }).click()
   await expect(page.locator('.revision')).toHaveCount(22)

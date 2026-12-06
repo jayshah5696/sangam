@@ -200,7 +200,7 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
           aria-label="Add claim"
         >
           <Plus size="var(--icon-detail)" />
-          <span>Add Claim</span>
+          <span>Add claim</span>
         </button>
       </form>
 
@@ -290,7 +290,7 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
             </div>
 
             <div className="claim-modal-row">
-              <span className="claim-modal-label">Classification Stance</span>
+              <span className="claim-modal-label">Classification stance</span>
               <div
                 className="claim-stance-selector"
                 role="radiogroup"
@@ -315,13 +315,13 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
             </div>
 
             <div className="claim-modal-row">
-              <span className="claim-modal-label">Verbatim Passage Excerpt</span>
+              <span className="claim-modal-label">Verbatim passage excerpt</span>
               <blockquote className="claim-modal-passage">{activeCellItem.selectedText}</blockquote>
             </div>
 
             {activeCellItem.note && (
               <div className="claim-modal-row">
-                <span className="claim-modal-label">Context Note</span>
+                <span className="claim-modal-label">Context note</span>
                 <p className="claim-modal-note">{activeCellItem.note}</p>
               </div>
             )}

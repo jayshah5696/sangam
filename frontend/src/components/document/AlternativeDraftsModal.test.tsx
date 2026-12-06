@@ -104,7 +104,7 @@ describe('AlternativeDraftsModal', () => {
   it('renders lead copy and empty candidates message', () => {
     render(<AlternativeDraftsModal document={mockParentDoc} open={true} onClose={vi.fn()} />)
 
-    expect(screen.getByText('Explore Alternative Conclusions')).toBeTruthy()
+    expect(screen.getByText('Explore alternative conclusions')).toBeTruthy()
     expect(screen.getByText(/Branch into a separate candidate draft/i)).toBeTruthy()
     expect(screen.getByText('No alternative candidates created yet.')).toBeTruthy()
   })

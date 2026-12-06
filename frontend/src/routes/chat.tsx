@@ -100,9 +100,7 @@ function WorkspaceChat() {
         <div>
           <h1>Workspace chat</h1>
           <p>
-            {document
-              ? `Ask about ${document.title} without covering the document workspace.`
-              : 'Search, compare, and create across your notes.'}
+            {document ? `Asking about ${document.title}` : 'Search, compare, and create across your notes.'}
           </p>
         </div>
         <MessageSquareText size="var(--icon-page)" />

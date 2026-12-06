@@ -89,7 +89,7 @@ test('document chat hands exact context to the full-page route', async ({
   await expect(page.getByRole('heading', { name: seededWorkspace.documentTitle })).toBeVisible()
   const isMobileLayout = testInfo.project.name !== 'chromium-desktop'
   await page.getByRole('button', { name: 'Open document inspector' }).click()
-  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
   if (!isMobileLayout) {
     await expect(page.getByText('Document chat', { exact: true })).toBeVisible()
     await expect(page.locator('.inspector-chat-surface .chat-panel-compact')).toBeVisible()
@@ -150,7 +150,7 @@ test('compact chat exposes shared new-chat and history controls', async ({
   await page.addInitScript((value) => localStorage.setItem('sangam.chat-thread.workspace', value), threadId)
   await page.goto(`/documents/${seededWorkspace.documentId}`)
   await page.getByRole('button', { name: 'Open document inspector' }).click()
-  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
 
   const compact = page.locator('.inspector-chat-surface')
   await expect(compact.getByRole('alertdialog', { name: /Create Markdown document/ })).toBeVisible()
@@ -176,7 +176,7 @@ test('compact chat exposes shared new-chat and history controls', async ({
     .toBe(threadId)
 
   await page.getByRole('button', { name: 'Return to document' }).click()
-  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
   await newChat.click()
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('sangam.chat-thread.workspace')))
@@ -204,7 +204,7 @@ test('compact document chat stays contained across supported inspector widths an
   test.skip(testInfo.project.name !== 'chromium-desktop', 'desktop inspector only')
   await page.goto(`/documents/${seededWorkspace.documentId}`)
   await page.getByRole('button', { name: 'Open document inspector' }).click()
-  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
 
   const chatSurface = page.locator('.inspector-chat-surface')
   const chatShell = page.locator('.chat-panel-compact .chatkit-shell')

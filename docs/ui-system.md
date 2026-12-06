@@ -32,6 +32,14 @@ font sizes are rejected by lint outside `tokens.css`; the one sanctioned excepti
 the relative `0.9em` on inline code inside rendered Markdown, which tracks its parent
 text size. Icon tokens use `rem` so icons scale with the user's root font size.
 
+Labels and badges render sentence case in the shared `--font-ui`: no
+`text-transform: uppercase` or `capitalize` in application chrome, no positive
+letter-spacing tracking on label text, and no decorative eyebrows above headings
+that restate what the heading already says. Case belongs in the string itself,
+so "missing credential" never becomes "Missing Credential" at render time.
+Section labels use `.section-label` (muted, `--text-label`) and appear only where
+the section has no other name.
+
 ### Typography preferences
 
 Settings > Appearance > Typography lets each browser choose the interface font
@@ -49,7 +57,7 @@ at least `--control-touch` tall in every density.
 ### Theme picker and contrast
 
 Settings > Appearance > Theme lists 16 built-in palettes: the original Midnight,
-River, Parchment, and Cobalt, plus dark and light variants of Indigo Ink, Moss,
+River, Parchment, and Cobalt, plus dark and light variants of Cobalt Ink, Moss,
 Ember, Lagoon, Plum, and Brass. A Dark/Light/All switch filters the cards.
 Each card renders its real colors and its text contrast ratio.
 
@@ -265,9 +273,15 @@ a local variant.
 - **Focus:** keyboard focus uses the shared focus ring and is never conveyed by
   color alone. Destination focus may use a short pulse when reduced motion is
   not requested.
-- **Active and selected:** use the accent edge, background, or marker defined by
-  the component. Use `aria-current`, `aria-selected`, `aria-pressed`, or the
-  appropriate native state at the same time.
+- **Active and selected:** selection uses one recipe everywhere: a 2px inset
+  accent edge plus a quiet accent fill. Vertical list rows (file tree, saved
+  views, settings navigation, sidebar footer) take a left edge
+  `inset 2px 0 var(--accent)`; horizontal strips (mode switches, tab rows) take
+  a bottom edge `inset 0 -2px var(--accent)`. The fill is `--accent-soft` on
+  ordinary surfaces and `color-mix(in srgb, var(--accent) 16%, var(--sidebar))`
+  on inverse rails. Focus without selection stays neutral. Use `aria-current`,
+  `aria-selected`, `aria-pressed`, or the appropriate native state at the same
+  time.
 - **Pending and saving:** keep the current value visible and label the work in
   progress. Disable only the action that cannot safely be repeated.
 - **Success:** confirm completion near the action. Do not leave a permanent

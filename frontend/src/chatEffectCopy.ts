@@ -222,7 +222,7 @@ const annotationChangeSchema = z.discriminatedUnion('kind', [
 ])
 
 export type EffectReview = {
-  eyebrow: string
+  label: string
   title: string
   detail: string
   approveLabel: string
@@ -246,7 +246,7 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     const parsed = taskCorrectionPreviewSchema.safeParse(effect.preview)
     return parsed.success
       ? {
-          eyebrow: 'Active task',
+          label: 'Active task',
           title: 'Correct this task field?',
           detail: `${parsed.data.key} · version ${parsed.data.expected_version}`,
           approveLabel: 'Approve task correction',
@@ -257,7 +257,7 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     const parsed = chatMemoryChangeSchema.safeParse(effect.preview)
     return parsed.success
       ? {
-          eyebrow: 'Saved memory',
+          label: 'Saved memory',
           title: `${parsed.data.action === 'forget' ? 'Forget' : parsed.data.action === 'accept' ? 'Accept' : parsed.data.action === 'suggest' ? 'Suggest' : 'Save'} this fact?`,
           detail: `${parsed.data.memory_id} · ${parsed.data.project_id ?? 'Personal'} · version ${parsed.data.expected_version}`,
           approveLabel: 'Approve memory change',
@@ -268,7 +268,7 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     const parsed = chatProfileUpdateSchema.safeParse(effect.preview)
     return parsed.success
       ? {
-          eyebrow: 'Saved instructions',
+          label: 'Saved instructions',
           title: parsed.data.project_id ? 'Change project instructions?' : 'Change personal instructions?',
           detail: `${parsed.data.project_id ?? 'Personal profile'} · version ${parsed.data.expected_version}`,
           approveLabel: 'Approve instruction change',
@@ -279,7 +279,7 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     const change = parseProjectChange(effect.preview)
     return change
       ? {
-          eyebrow: 'Project change',
+          label: 'Project change',
           title: projectChangeTitle(change),
           detail: projectChangeDetail(change),
           approveLabel: 'Approve project change',
@@ -293,14 +293,14 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     const id = shortId(change.publication_id)
     if (change.kind === 'unpublish') {
       return {
-        eyebrow: 'Publication',
+        label: 'Publication',
         title: `Withdraw publication ${id}`,
         detail: `Readers lose access at once · publication version ${change.expected_version}`,
         approveLabel: 'Approve withdrawal',
       }
     }
     return {
-      eyebrow: 'Publication',
+      label: 'Publication',
       title: `Change publication ${id}`,
       detail: [
         change.slug ? `Slug ${change.slug}` : null,
@@ -321,7 +321,7 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     if (change.kind === 'create') {
       const note = change.note ?? ''
       return {
-        eyebrow: 'PDF annotation',
+        label: 'PDF annotation',
         title: `Add a ${annotationTypeLabel[change.annotation_type]} to page ${change.page_number} of document ${shortId(change.document_id)}`,
         detail: note.length > NOTE_LIMIT ? `${note.slice(0, NOTE_LIMIT)}…` : note || 'No note text',
         approveLabel,
@@ -330,14 +330,14 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     const id = shortId(change.annotation_id)
     if (change.kind === 'delete') {
       return {
-        eyebrow: 'PDF annotation',
+        label: 'PDF annotation',
         title: `Delete annotation ${id}`,
         detail: `annotation version ${change.expected_version}`,
         approveLabel,
       }
     }
     return {
-      eyebrow: 'PDF annotation',
+      label: 'PDF annotation',
       title: `Edit annotation ${id}`,
       detail: [
         change.note ? `note: ${change.note.slice(0, NOTE_LIMIT)}` : null,

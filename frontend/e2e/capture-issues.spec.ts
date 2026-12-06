@@ -410,9 +410,9 @@ Cryptographically signed capability tokens with fine-grained path prefixes.`,
       .screenshot({ path: getOutputPath('issue-133-equal-width-tabs.png') })
 
     await page.getByRole('button', { name: 'Open document inspector' }).click()
-    await expect(page.getByRole('tab', { name: 'chat', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Chat', exact: true })).toBeVisible()
 
-    await page.getByRole('tab', { name: 'chat', exact: true }).click()
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
     await page.evaluate(() => {
       const stored = JSON.parse(localStorage.getItem('sangam.theme-preferences') || '{}')
       stored.rightWidth = 290

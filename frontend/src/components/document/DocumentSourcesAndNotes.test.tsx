@@ -163,15 +163,15 @@ describe('DocumentSourcesAndNotes', () => {
 
     renderWithClient(<DocumentSourcesAndNotes document={sampleDoc} />)
 
-    expect(await screen.findByText('Project Sources')).toBeDefined()
+    expect(await screen.findByText('Project sources')).toBeDefined()
     expect(screen.getByText('Primary Data Source')).toBeDefined()
     expect(screen.getByText('Contains core empirical measurements.')).toBeDefined()
 
-    expect(screen.getByText('Project Notes')).toBeDefined()
+    expect(screen.getByText('Project notes')).toBeDefined()
     expect(screen.getByText('Methodology Outline')).toBeDefined()
     expect(screen.getByText('Initial protocol considerations.')).toBeDefined()
 
-    expect(screen.getByText('Related Notes')).toBeDefined()
+    expect(screen.getByText('Related notes')).toBeDefined()
     expect(screen.getByText('Related Research Review')).toBeDefined()
     expect(screen.getByText(/refers to \[Main Synthesis Draft\]/i)).toBeDefined()
   })

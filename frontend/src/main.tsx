@@ -57,7 +57,6 @@ async function bootstrap() {
     console.error('Sangam could not safely migrate legacy browser drafts.', error)
     reactRoot.render(
       <main className="welcome" role="alert">
-        <p className="eyebrow">Local draft recovery paused</p>
         <h1>Draft storage needs attention.</h1>
         <p>
           Sangam could not verify protected browser storage. Older draft data was not intentionally removed,

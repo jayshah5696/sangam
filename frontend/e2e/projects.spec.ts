@@ -20,12 +20,12 @@ test('Home keeps the selected project across reload, including an empty project'
     const sidebarTrigger = page.getByRole('button', { name: 'Show workspace sidebar' })
     if (await sidebarTrigger.isVisible()) {
       const triggerBox = await sidebarTrigger.boundingBox()
-      const eyebrowBox = await page.locator('.welcome-heading-row .eyebrow').boundingBox()
+      const headingBox = await page.locator('.welcome-heading-row h1').boundingBox()
       expect(
         triggerBox &&
-          eyebrowBox &&
-          (eyebrowBox.x >= triggerBox.x + triggerBox.width ||
-            eyebrowBox.y >= triggerBox.y + triggerBox.height),
+          headingBox &&
+          (headingBox.x >= triggerBox.x + triggerBox.width ||
+            headingBox.y >= triggerBox.y + triggerBox.height),
       ).toBeTruthy()
     }
     await expect(page.getByRole('link', { name: 'Add sources or a draft' })).toBeVisible()
@@ -158,9 +158,9 @@ test('Project creation dialog contains focus and restores it on Escape at dense 
   ]) {
     await page.setViewportSize({ width: width!, height: height! })
     await page.goto('/projects')
-    const trigger = page.getByRole('button', { name: 'New Project', exact: true })
+    const trigger = page.getByRole('button', { name: 'New project', exact: true })
     await trigger.click()
-    const dialog = page.getByRole('dialog', { name: 'Create Project' })
+    const dialog = page.getByRole('dialog', { name: 'Create project' })
     await expect(dialog).toBeVisible()
     const box = await dialog.boundingBox()
     expect(

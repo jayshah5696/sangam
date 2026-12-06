@@ -174,7 +174,7 @@ test('capture the README workspace and settings screenshots', async ({ page, req
   if (await openInspector.isVisible()) {
     await openInspector.click()
   }
-  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
   await page.getByRole('button', { name: 'Open full chat' }).click()
   await expect(page.getByRole('heading', { name: 'Workspace chat' })).toBeVisible()
   await expect(page.getByLabel('Active chat context')).toContainText('Product launch review')
