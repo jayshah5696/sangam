@@ -1145,6 +1145,88 @@
         "title": "AnnotationSnapshot",
         "type": "object"
       },
+      "AppDecisionAnswer": {
+        "properties": {
+          "choice": {
+            "title": "Choice",
+            "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Probabilities",
+            "type": "object"
+          },
+          "type": {
+            "const": "choice",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "choice"
+        ],
+        "title": "AppDecisionAnswer",
+        "type": "object"
+      },
+      "AppInvocationResponse": {
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AppDecisionAnswer"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "kind": {
+            "const": "openrouter_decisions",
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "model",
+          "answers"
+        ],
+        "title": "AppInvocationResponse",
+        "type": "object"
+      },
+      "AppManifestReference": {
+        "properties": {
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "revision_id"
+        ],
+        "title": "AppManifestReference",
+        "type": "object"
+      },
       "ApplyChatProposal": {
         "additionalProperties": false,
         "properties": {
@@ -3442,6 +3524,16 @@
             "title": "Access Policy",
             "type": "string"
           },
+          "app_manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppManifestReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "document_id": {
             "title": "Document Id",
             "type": "string"
@@ -4580,6 +4672,16 @@
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "app_manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppManifestReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "title": "Created At",
@@ -7264,6 +7366,16 @@
             "title": "Active",
             "type": "boolean"
           },
+          "app_manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppManifestReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -7358,6 +7470,11 @@
       },
       "PublicationContent": {
         "properties": {
+          "app_invocation_enabled": {
+            "default": false,
+            "title": "App Invocation Enabled",
+            "type": "boolean"
+          },
           "asset_base_url": {
             "title": "Asset Base Url",
             "type": "string"
@@ -9238,6 +9355,16 @@
             ],
             "title": "Access Policy",
             "type": "string"
+          },
+          "app_manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppManifestReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "evidence": {
             "anyOf": [
@@ -12636,6 +12763,237 @@
           }
         ],
         "summary": "Annotation History"
+      }
+    },
+    "/api/v1/apps/{slug}/invoke": {
+      "post": {
+        "operationId": "invokeApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Sangam-App-Invoke",
+            "required": true,
+            "schema": {
+              "title": "X-Sangam-App-Invoke",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Use `Bearer <token>` for scoped agent access. In trusted browser deployments, the reverse proxy may authenticate a human instead.",
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "input": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "title": "Input",
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "input"
+                ],
+                "title": "AppInvocationRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInvocationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalidToken": {
+                    "summary": "Missing, expired, revoked, or malformed bearer token",
+                    "value": {
+                      "error": {
+                        "code": "authentication_required",
+                        "details": {},
+                        "message": "The bearer token is invalid"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "outsideScope": {
+                    "summary": "Token lacks the required capability or path grant",
+                    "value": {
+                      "error": {
+                        "code": "authorization_denied",
+                        "details": {
+                          "capability": "update",
+                          "path": "projects/plan.md"
+                        },
+                        "message": "The principal is not authorized for this operation"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Mini-app rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying the invocation",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sangam error envelope"
+          }
+        },
+        "summary": "Invoke App",
+        "tags": [
+          "mini-apps"
+        ]
       }
     },
     "/api/v1/assignments/{assignment_id}": {
@@ -39365,7 +39723,7 @@
     }
   },
   "x-sangam-baseline-review": {
-    "date": "2026-12-02",
-    "reason": "PR #599 adds MCP HTML authoring and publishing operations"
+    "date": "2026-12-07",
+    "reason": "mini-app invocation platform review hardening: strict typed invocation contract and public operation metadata"
   }
 }

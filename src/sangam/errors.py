@@ -58,6 +58,10 @@ class ServiceUnavailableError(SangamError):
     code = "service_unavailable"
 
 
+class RateLimitError(SangamError):
+    code = "rate_limited"
+
+
 def validate_metadata_text(value: str | None, field_name: str) -> str | None:
     """Ensure metadata text fields reject null bytes and ASCII control characters."""
     if value is None:

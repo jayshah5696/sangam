@@ -63,6 +63,28 @@ requests do not start model inference or create a persisted run. Cancellation
 holds capacity until synchronous storage work completes. Standard mutation
 idempotency rules still apply.
 
+### Mini-app invocation (`POST /api/v1/apps/{slug}/invoke`)
+
+| Guard | Rule | Failure response |
+| --- | --- | --- |
+| Browser cross-site protection | Requires `X-Sangam-App-Invoke: 1` and a JSON content type | HTTP `422` |
+| Body size | Declared and streamed bytes capped at 16 KiB | HTTP `422` |
+| Manifest input | Flat fields validated against the pinned manifest before inference | HTTP `422` |
+| Subject rate | Per-subject minute and day counters in SQLite | HTTP `429` with `Retry-After` |
+| Publication rate | Per-publication daily counter in SQLite | HTTP `429` with `Retry-After` |
+| Provider concurrency | At most 4 simultaneous provider calls | HTTP `503` |
+| Provider response | Typed answers normalized and capped by the manifest | HTTP `502` |
+
+Invocation uses the publication access policy on every request. Public slugs are
+public capabilities, so the endpoint does not try to prove that a request came
+from a particular iframe. Cost control comes from pinned decision manifests,
+strict input validation, typed bounded output, fixed models, and rate counters.
+Anonymous subject keys use the direct TCP peer address. Until Sangam has a
+trusted client-IP proxy configuration, a reverse proxy can collapse public
+visitors into one fail-closed rate bucket. Unlisted subjects combine the shared
+publication token with the peer address, so different holders of one link do not
+share one per-subject budget.
+
 ### PDF upload and extraction (`POST /api/v1/pdfs`)
 
 | Guard | Rule | Failure response |

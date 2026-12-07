@@ -53,6 +53,13 @@ for capability descriptors and durable effects, and
 
 See [configuration.md](../configuration.md#chat-and-providers) for Compose overrides and the remaining chat settings.
 
+Published mini-app invocation can use `SANGAM_APP_INVOCATION_OPENROUTER_API_KEY`
+as a dedicated provider key. When unset, it falls back to
+`SANGAM_OPENROUTER_API_KEY`. Use a separate OpenRouter key with a spend limit,
+expiration, and model guardrail where the account supports those controls.
+Mini-app model allowlisting is enforced independently through
+`SANGAM_APP_INVOCATION_ALLOWED_MODELS`.
+
 Manage provider connections, model slugs, chat skills, and permission mode in
 **Settings -> AI & models**. Permission mode is stored in SQLite beside model
 selection:

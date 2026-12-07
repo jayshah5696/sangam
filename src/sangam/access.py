@@ -47,6 +47,7 @@ from sangam.schemas import (
     AnnotationEvent,
     AnnotationType,
     ApplyOrganizationPlan,
+    AppManifestReference,
     CreateDocumentCommentRequest,
     DeleteDocument,
     Document,
@@ -1151,6 +1152,15 @@ class WorkspaceAccessService:
             details={"revision_id": revision_id},
         )
 
+    def _require_app_manifest_authority(
+        self,
+        principal: Principal,
+        reference: AppManifestReference,
+    ) -> None:
+        self.policy.require(principal, Capability.INFERENCE, None)
+        manifest = self.documents.get_document(reference.document_id)
+        self.policy.require(principal, Capability.READ, manifest.path)
+
     def create_publication(
         self,
         principal: Principal,
@@ -1161,11 +1171,14 @@ class WorkspaceAccessService:
         idempotency_key: str,
         revision_id: str | None = None,
         evidence: list[PublishedEvidenceItem] | None = None,
+        app_manifest: AppManifestReference | None = None,
     ) -> IssuedPublication:
         current = self.documents.get_document(document_id)
 
         def operation() -> IssuedPublication:
             self.policy.require(principal, Capability.PUBLISH, current.path)
+            if app_manifest is not None:
+                self._require_app_manifest_authority(principal, app_manifest)
             return self.publications.create(
                 document_id=document_id,
                 slug=slug,
@@ -1174,6 +1187,7 @@ class WorkspaceAccessService:
                 idempotency_key=idempotency_key,
                 revision_id=revision_id,
                 evidence=evidence,
+                app_manifest=app_manifest,
             )
 
         details: dict[str, object] = {
@@ -1182,6 +1196,7 @@ class WorkspaceAccessService:
             "slug": slug,
             "access_policy": access_policy,
             "revision_id": revision_id or current.current_revision_id,
+            "app_manifest": app_manifest.model_dump() if app_manifest is not None else None,
         }
         return self.audited(
             principal,
@@ -1280,12 +1295,17 @@ class WorkspaceAccessService:
         idempotency_key: str,
         revision_id: str | None = None,
         evidence: list[PublishedEvidenceItem] | None = None,
+        app_manifest: AppManifestReference | None = None,
+        app_manifest_set: bool = False,
     ) -> IssuedPublication:
         publication = self.publications.get_publication(publication_id)
         current = self.documents.get_document(publication.document_id)
 
         def operation() -> IssuedPublication:
             self.policy.require(principal, Capability.PUBLISH, current.path)
+            effective_manifest = app_manifest if app_manifest_set else publication.app_manifest
+            if effective_manifest is not None:
+                self._require_app_manifest_authority(principal, effective_manifest)
             return self.publications.update(
                 publication_id=publication_id,
                 expected_version=expected_version,
@@ -1295,6 +1315,8 @@ class WorkspaceAccessService:
                 idempotency_key=idempotency_key,
                 revision_id=revision_id,
                 evidence=evidence,
+                app_manifest=app_manifest,
+                app_manifest_set=app_manifest_set,
             )
 
         details: dict[str, object] = {
@@ -1304,6 +1326,10 @@ class WorkspaceAccessService:
             "slug": slug,
             "access_policy": access_policy,
             "revision_id": revision_id or publication.revision_id,
+            "app_manifest_set": app_manifest_set,
+            "app_manifest": (
+                app_manifest.model_dump() if app_manifest_set and app_manifest is not None else None
+            ),
         }
         return self.audited(
             principal,

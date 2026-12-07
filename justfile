@@ -49,6 +49,10 @@ verify-input-failures port="8896":
     source "$TMPDIR/.sangam-active-verification"
     uv run python scripts/verify_input_failures.py
 
+# Prove publication mini-app invocation against an isolated Sangam and fake provider.
+verify-app-invocations port="8901":
+    uv run python scripts/verify_app_invocations.py --port "{{ port }}"
+
 # Run focused backend behavior regressions.
 verify-assignments:
     uv run python scripts/verify_assignments.py

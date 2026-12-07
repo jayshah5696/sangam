@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
+from sangam.app_manifests import parse_manifest
 from sangam.db import Database, utc_now
 from sangam.document_assets import ATTACHMENTS_FOLDER, resolve_asset_reference
 from sangam.errors import (
@@ -25,6 +26,7 @@ from sangam.errors import (
 from sangam.html_javascript import HtmlJavascriptSettingsService
 from sangam.idempotency import IdempotencyStore, request_hash
 from sangam.schemas import (
+    AppManifestReference,
     Document,
     IssuedPublication,
     Publication,
@@ -58,6 +60,13 @@ class VerifiedPreview:
 class PublicationAsset:
     content: bytes
     media_type: str
+
+
+@dataclass(frozen=True)
+class PublicationAppTarget:
+    publication_id: str
+    access_policy: str
+    manifest_content: str
 
 
 class PreviewTokenService:
@@ -132,6 +141,7 @@ class PublicationService:
         max_asset_bytes: int,
         publication_base_url: str,
         html_javascript: HtmlJavascriptSettingsService,
+        app_allowed_models: tuple[str, ...],
     ) -> None:
         self.database = database
         self.documents = documents
@@ -141,6 +151,7 @@ class PublicationService:
         self.max_asset_bytes = max_asset_bytes
         self.publication_base_url = publication_base_url.rstrip("/")
         self.html_javascript = html_javascript
+        self.app_allowed_models = app_allowed_models
 
     def list_publications(self) -> list[Publication]:
         with self.database.connection() as connection:
@@ -175,6 +186,7 @@ class PublicationService:
         idempotency_key: str,
         revision_id: str | None = None,
         evidence: list[PublishedEvidenceItem] | None = None,
+        app_manifest: AppManifestReference | None = None,
     ) -> IssuedPublication:
         normalized_slug = self._normalize_slug(slug)
         self._validate_policy(access_policy)
@@ -191,6 +203,8 @@ class PublicationService:
             fingerprint_fields["revision_id"] = revision_id
         if evidence is not None:
             fingerprint_fields["evidence"] = [item.model_dump() for item in evidence]
+        if app_manifest is not None:
+            fingerprint_fields["app_manifest"] = app_manifest.model_dump()
         fingerprint = request_hash(fingerprint_fields)
         with self.database.transaction() as connection:
             duplicate = self._idempotent_resource(
@@ -207,6 +221,13 @@ class PublicationService:
                 self._require_document_revision(
                     connection, document_id=document.document_id, revision_id=published_revision
                 )
+                self._require_not_active_manifest(connection, document.document_id)
+                if app_manifest is not None:
+                    self._validate_app_binding(
+                        connection,
+                        app_document=document,
+                        reference=app_manifest,
+                    )
                 publication_id = str(uuid.uuid4())
                 now = utc_now()
                 evidence_json = None
@@ -239,6 +260,14 @@ class PublicationService:
                     raise ConflictError(
                         "That document or publication slug is already published"
                     ) from error
+                if app_manifest is not None:
+                    self._upsert_app_binding(
+                        connection,
+                        publication_id=publication_id,
+                        reference=app_manifest,
+                        actor_id=actor_id,
+                        now=now,
+                    )
                 raw_token = (
                     self._replace_unlisted_token(
                         connection, publication_id=publication_id, actor_id=actor_id
@@ -251,7 +280,13 @@ class PublicationService:
                     publication_id=publication_id,
                     actor_id=actor_id,
                     operation="publish",
-                    details={"access_policy": access_policy, "revision_id": published_revision},
+                    details={
+                        "access_policy": access_policy,
+                        "revision_id": published_revision,
+                        "app_manifest": (
+                            app_manifest.model_dump() if app_manifest is not None else None
+                        ),
+                    },
                 )
                 self._record_idempotency(
                     connection,
@@ -275,6 +310,8 @@ class PublicationService:
         idempotency_key: str,
         revision_id: str | None = None,
         evidence: list[PublishedEvidenceItem] | None = None,
+        app_manifest: AppManifestReference | None = None,
+        app_manifest_set: bool = False,
     ) -> IssuedPublication:
         normalized_slug = self._normalize_slug(slug)
         self._validate_policy(access_policy)
@@ -288,6 +325,10 @@ class PublicationService:
             fingerprint_fields["revision_id"] = revision_id
         if evidence is not None:
             fingerprint_fields["evidence"] = [item.model_dump() for item in evidence]
+        if app_manifest_set:
+            fingerprint_fields["app_manifest"] = (
+                app_manifest.model_dump() if app_manifest is not None else None
+            )
         fingerprint = request_hash(fingerprint_fields)
         raw_token: str | None = None
         with self.database.transaction() as connection:
@@ -313,6 +354,31 @@ class PublicationService:
                 self._require_document_revision(
                     connection, document_id=current["document_id"], revision_id=published_revision
                 )
+                self._require_not_active_manifest(connection, current["document_id"])
+                app_document = self.documents.get_document(current["document_id"])
+                if not current["active"] and not app_manifest_set:
+                    existing = connection.execute(
+                        """
+                        SELECT manifest_document_id, manifest_revision_id
+                        FROM publication_apps WHERE publication_id = ?
+                        """,
+                        (publication_id,),
+                    ).fetchone()
+                    if existing is not None:
+                        self._validate_app_binding(
+                            connection,
+                            app_document=app_document,
+                            reference=AppManifestReference(
+                                document_id=existing["manifest_document_id"],
+                                revision_id=existing["manifest_revision_id"],
+                            ),
+                        )
+                if app_manifest_set and app_manifest is not None:
+                    self._validate_app_binding(
+                        connection,
+                        app_document=app_document,
+                        reference=app_manifest,
+                    )
                 now = utc_now()
                 if evidence is not None:
                     sanitized = self._sanitize_evidence(connection, evidence)
@@ -340,6 +406,20 @@ class PublicationService:
                     )
                 except sqlite3.IntegrityError as error:
                     raise ConflictError("That publication slug is already in use") from error
+                if app_manifest_set:
+                    if app_manifest is None:
+                        connection.execute(
+                            "DELETE FROM publication_apps WHERE publication_id = ?",
+                            (publication_id,),
+                        )
+                    else:
+                        self._upsert_app_binding(
+                            connection,
+                            publication_id=publication_id,
+                            reference=app_manifest,
+                            actor_id=actor_id,
+                            now=now,
+                        )
                 if access_policy == "unlisted" and not self._has_active_token(
                     connection, publication_id
                 ):
@@ -357,6 +437,12 @@ class PublicationService:
                         "access_policy": access_policy,
                         "slug": normalized_slug,
                         "revision_id": published_revision,
+                        "app_manifest_set": app_manifest_set,
+                        "app_manifest": (
+                            app_manifest.model_dump()
+                            if app_manifest_set and app_manifest is not None
+                            else None
+                        ),
                     },
                 )
                 self._record_idempotency(
@@ -578,6 +664,50 @@ class PublicationService:
             raise NotFoundError("Trusted preview grant was not found")
         return document
 
+    def app_invocation_target(
+        self,
+        *,
+        slug: str,
+        raw_unlisted_token: str | None,
+        administrator: bool,
+    ) -> PublicationAppTarget:
+        with self.database.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT p.publication_id, p.access_policy, pa.manifest_document_id,
+                    pa.manifest_revision_id, d.content_type
+                FROM publications p
+                JOIN documents d ON d.document_id = p.document_id
+                JOIN publication_apps pa ON pa.publication_id = p.publication_id
+                JOIN documents md ON md.document_id = pa.manifest_document_id AND md.deleted = 0
+                WHERE p.slug = ? COLLATE NOCASE AND p.active = 1 AND d.deleted = 0
+                    AND NOT EXISTS(
+                        SELECT 1 FROM publications mp
+                        WHERE mp.document_id = pa.manifest_document_id AND mp.active = 1
+                    )
+                """,
+                (slug,),
+            ).fetchone()
+            if row is None or row["content_type"] != "text/html":
+                raise NotFoundError("Mini-app publication not found")
+            if row["access_policy"] == "private" and not administrator:
+                raise NotFoundError("Mini-app publication not found")
+            if row["access_policy"] == "unlisted" and not self._valid_unlisted_token(
+                connection, row["publication_id"], raw_unlisted_token
+            ):
+                raise NotFoundError("Mini-app publication not found")
+            manifest = connection.execute(
+                "SELECT content FROM revisions WHERE revision_id = ? AND document_id = ?",
+                (row["manifest_revision_id"], row["manifest_document_id"]),
+            ).fetchone()
+            if manifest is None:
+                raise NotFoundError("Mini-app manifest not found")
+        return PublicationAppTarget(
+            publication_id=row["publication_id"],
+            access_policy=row["access_policy"],
+            manifest_content=manifest["content"],
+        )
+
     def get_content(
         self,
         *,
@@ -590,7 +720,16 @@ class PublicationService:
             row = connection.execute(
                 """
                 SELECT p.*, d.title, d.content_type, d.current_revision_id, d.trust_level,
-                    d.deleted
+                    d.deleted,
+                    EXISTS(
+                        SELECT 1 FROM publication_apps pa
+                        JOIN documents md ON md.document_id = pa.manifest_document_id
+                        WHERE pa.publication_id = p.publication_id AND md.deleted = 0
+                            AND NOT EXISTS(
+                                SELECT 1 FROM publications mp
+                                WHERE mp.document_id = pa.manifest_document_id AND mp.active = 1
+                            )
+                    ) AS app_invocation_enabled
                 FROM publications p JOIN documents d ON d.document_id = p.document_id
                 WHERE p.slug = ? COLLATE NOCASE AND p.active = 1 AND d.deleted = 0
                 """,
@@ -658,6 +797,7 @@ class PublicationService:
             ),
             interactive_preview=interactive_preview,
             evidence=evidence_items,
+            app_invocation_enabled=bool(row["app_invocation_enabled"]),
         )
 
     def get_asset(
@@ -747,11 +887,15 @@ class PublicationService:
         return """
             SELECT p.*, d.title AS document_title, d.path AS document_path,
                 d.current_revision_id AS document_revision_id,
+                pa.manifest_document_id,
+                pa.manifest_revision_id,
                 EXISTS(
                     SELECT 1 FROM publication_tokens t
                     WHERE t.publication_id = p.publication_id AND t.revoked_at IS NULL
                 ) AS has_active_token
-            FROM publications p JOIN documents d ON d.document_id = p.document_id
+            FROM publications p
+            JOIN documents d ON d.document_id = p.document_id
+            LEFT JOIN publication_apps pa ON pa.publication_id = p.publication_id
         """
 
     def _publication_from_row(self, row: sqlite3.Row) -> Publication:
@@ -767,6 +911,15 @@ class PublicationService:
                 values["evidence"] = []
         else:
             values["evidence"] = []
+        if values.get("manifest_document_id"):
+            values["app_manifest"] = {
+                "document_id": values["manifest_document_id"],
+                "revision_id": values["manifest_revision_id"],
+            }
+        else:
+            values["app_manifest"] = None
+        values.pop("manifest_document_id", None)
+        values.pop("manifest_revision_id", None)
         return Publication.model_validate(values)
 
     @staticmethod
@@ -802,6 +955,89 @@ class PublicationService:
                 )
             )
         return sanitized
+
+    @staticmethod
+    def _upsert_app_binding(
+        connection: sqlite3.Connection,
+        *,
+        publication_id: str,
+        reference: AppManifestReference,
+        actor_id: str,
+        now: str,
+    ) -> None:
+        connection.execute(
+            """
+            INSERT INTO publication_apps(
+                publication_id, manifest_document_id, manifest_revision_id,
+                created_by, created_at, updated_by, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(publication_id) DO UPDATE SET
+                manifest_document_id = excluded.manifest_document_id,
+                manifest_revision_id = excluded.manifest_revision_id,
+                updated_by = excluded.updated_by,
+                updated_at = excluded.updated_at
+            """,
+            (
+                publication_id,
+                reference.document_id,
+                reference.revision_id,
+                actor_id,
+                now,
+                actor_id,
+                now,
+            ),
+        )
+
+    @staticmethod
+    def _require_not_active_manifest(connection: sqlite3.Connection, document_id: str) -> None:
+        row = connection.execute(
+            """
+            SELECT 1 FROM publication_apps pa
+            JOIN publications p ON p.publication_id = pa.publication_id
+            WHERE pa.manifest_document_id = ? AND p.active = 1
+            """,
+            (document_id,),
+        ).fetchone()
+        if row is not None:
+            raise ValidationError("This document is pinned as an active mini-app manifest")
+
+    def _validate_app_binding(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        app_document: Document,
+        reference: AppManifestReference,
+    ) -> None:
+        if app_document.content_type != "text/html":
+            raise ValidationError("Mini-app publications require an HTML app document")
+        if reference.document_id == app_document.document_id:
+            raise ValidationError("Mini-app manifest must be a separate document")
+        manifest_row = connection.execute(
+            "SELECT content_type, deleted FROM documents WHERE document_id = ?",
+            (reference.document_id,),
+        ).fetchone()
+        if (
+            manifest_row is None
+            or manifest_row["deleted"]
+            or manifest_row["content_type"] != "text/markdown"
+        ):
+            raise ValidationError("Mini-app manifest must be an active markdown document")
+        published_manifest = connection.execute(
+            """
+            SELECT 1 FROM publications
+            WHERE document_id = ? AND active = 1
+            """,
+            (reference.document_id,),
+        ).fetchone()
+        if published_manifest is not None:
+            raise ValidationError("Mini-app manifest must not be actively published")
+        revision = connection.execute(
+            "SELECT content FROM revisions WHERE revision_id = ? AND document_id = ?",
+            (reference.revision_id, reference.document_id),
+        ).fetchone()
+        if revision is None:
+            raise NotFoundError("Mini-app manifest revision was not found")
+        parse_manifest(revision["content"], allowed_models=self.app_allowed_models)
 
     @staticmethod
     def _require_document_revision(

@@ -765,6 +765,11 @@ class PublishedEvidenceItem(BaseModel):
     source_slug: str | None = None
 
 
+class AppManifestReference(BaseModel):
+    document_id: str
+    revision_id: str
+
+
 class Publication(BaseModel):
     publication_id: str
     document_id: str
@@ -783,6 +788,7 @@ class Publication(BaseModel):
     revision_id: str
     document_revision_id: str
     evidence: list[PublishedEvidenceItem] = Field(default_factory=list)
+    app_manifest: AppManifestReference | None = None
 
 
 class IssuedPublication(Publication):
@@ -795,6 +801,7 @@ class CreatePublication(MutationRequest):
     access_policy: Literal["private", "public", "unlisted"] = "private"
     revision_id: str | None = None
     evidence: list[PublishedEvidenceItem] | None = None
+    app_manifest: AppManifestReference | None = None
 
 
 class UpdatePublication(MutationRequest):
@@ -803,6 +810,7 @@ class UpdatePublication(MutationRequest):
     access_policy: Literal["private", "public", "unlisted"]
     revision_id: str | None = None
     evidence: list[PublishedEvidenceItem] | None = None
+    app_manifest: AppManifestReference | None = None
 
 
 class PublicationRevision(BaseModel):
@@ -836,6 +844,26 @@ class PublicationContent(BaseModel):
     asset_base_url: str
     interactive_preview: TrustedPreviewGrant | None = None
     evidence: list[PublishedEvidenceItem] = Field(default_factory=list)
+    app_invocation_enabled: bool = False
+
+
+class AppInvocationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    input_data: dict[str, str | int | float | bool] = Field(alias="input")
+
+
+class AppDecisionAnswer(BaseModel):
+    type: Literal["choice"]
+    choice: str
+    confidence: float | None = None
+    probabilities: dict[str, float] = Field(default_factory=dict)
+
+
+class AppInvocationResponse(BaseModel):
+    kind: Literal["openrouter_decisions"]
+    model: str
+    answers: dict[str, AppDecisionAnswer]
 
 
 class PdfRect(BaseModel):

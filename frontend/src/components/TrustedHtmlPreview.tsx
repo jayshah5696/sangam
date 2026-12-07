@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { api, type Document, type TrustedPreviewGrant } from '../api'
+import { attachAppBridge } from '../appBridge'
 import { StateMessage } from './ui/StateMessage'
 
 export function TrustedHtmlPreview({
@@ -7,11 +9,15 @@ export function TrustedHtmlPreview({
   revisionId,
   grant: suppliedGrant,
   title = 'Interactive HTML preview',
+  appSlug,
+  publicationToken,
 }: {
   document?: Document
   revisionId: string
   grant?: TrustedPreviewGrant
   title?: string
+  appSlug?: string
+  publicationToken?: string
 }) {
   const grant = useQuery({
     queryKey: [
@@ -25,6 +31,16 @@ export function TrustedHtmlPreview({
     staleTime: 30_000,
   })
   const activeGrant = suppliedGrant ?? grant.data
+  const hasGrant = Boolean(activeGrant)
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+  useEffect(() => {
+    if (!appSlug || !hasGrant || !iframeRef.current) return undefined
+    return attachAppBridge({
+      iframe: iframeRef.current,
+      slug: appSlug,
+      publicationToken,
+    })
+  }, [hasGrant, appSlug, revisionId, publicationToken])
   if (!suppliedGrant && grant.isLoading) {
     return <StateMessage kind="loading" title="Preparing isolated HTML preview" />
   }
@@ -39,6 +55,8 @@ export function TrustedHtmlPreview({
   }
   return (
     <iframe
+      key={`${appSlug ?? ''}:${revisionId}`}
+      ref={iframeRef}
       className="html-preview trusted"
       title={title}
       sandbox="allow-scripts"

@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_http_referer: str | None = None
     openrouter_app_title: str = "Sangam"
+    app_invocation_openrouter_api_key: SecretStr | None = None
+    app_invocation_timeout_seconds: float = Field(default=30.0, ge=5.0, le=30.0)
+    app_invocation_allowed_models: tuple[str, ...] = ("openai/gpt-6-luna-decisions",)
     chatkit_domain_key: str = "local-dev"
     chat_default_model: str = Field(default="openai/gpt-5.6-luna", min_length=1, max_length=160)
     chat_available_models: tuple[str, ...] = (
@@ -121,6 +124,17 @@ class Settings(BaseSettings):
             )
         if len(set(self.chat_available_models)) != len(self.chat_available_models):
             raise ValueError("SANGAM_CHAT_AVAILABLE_MODELS must not contain duplicates")
+        if not self.app_invocation_allowed_models:
+            raise ValueError("SANGAM_APP_INVOCATION_ALLOWED_MODELS must not be empty")
+        if len(set(self.app_invocation_allowed_models)) != len(self.app_invocation_allowed_models):
+            raise ValueError("SANGAM_APP_INVOCATION_ALLOWED_MODELS must not contain duplicates")
+        if any(
+            not model.strip() or len(model) > 160 for model in self.app_invocation_allowed_models
+        ):
+            raise ValueError(
+                "SANGAM_APP_INVOCATION_ALLOWED_MODELS entries must be nonblank "
+                "and at most 160 characters"
+            )
         if self.web_research_enabled and not self.brave_search_api_key:
             raise ValueError("SANGAM_BRAVE_SEARCH_API_KEY is required when web research is enabled")
         if self.deployment_mode == "production":

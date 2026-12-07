@@ -677,6 +677,13 @@ export const publishedEvidenceItemSchema = z.object({
 
 export type PublishedEvidenceItem = z.infer<typeof publishedEvidenceItemSchema>
 
+export const appManifestReferenceSchema = z.object({
+  document_id: z.string(),
+  revision_id: z.string(),
+})
+
+export type AppManifestReference = z.infer<typeof appManifestReferenceSchema>
+
 export const publicationSchema = z.object({
   publication_id: z.string(),
   document_id: z.string(),
@@ -695,6 +702,7 @@ export const publicationSchema = z.object({
   revision_id: z.string(),
   document_revision_id: z.string(),
   evidence: z.array(publishedEvidenceItemSchema).default([]),
+  app_manifest: appManifestReferenceSchema.nullable().default(null),
 })
 
 export type Publication = z.infer<typeof publicationSchema>
@@ -779,9 +787,30 @@ export const publicationContentSchema = z.object({
   asset_base_url: z.string(),
   interactive_preview: trustedPreviewGrantSchema.nullable(),
   evidence: z.array(publishedEvidenceItemSchema).default([]),
+  app_invocation_enabled: z.boolean().default(false),
 })
 
 export type PublicationContent = z.infer<typeof publicationContentSchema>
+
+export const appInvocationInputSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number().finite(), z.boolean()]),
+)
+export type AppInvocationInput = z.infer<typeof appInvocationInputSchema>
+
+export const appDecisionAnswerSchema = z.object({
+  type: z.literal('choice'),
+  choice: z.string(),
+  confidence: z.number().finite().nullish(),
+  probabilities: z.record(z.string(), z.number().finite()).default({}),
+})
+
+export const appInvocationResponseSchema = z.object({
+  kind: z.literal('openrouter_decisions'),
+  model: z.string(),
+  answers: z.record(z.string(), appDecisionAnswerSchema),
+})
+export type AppInvocationResponse = z.infer<typeof appInvocationResponseSchema>
 
 export const pdfRectSchema = z.object({
   x: z.number(),
@@ -2050,6 +2079,23 @@ export const api = {
   async rotatePublicationToken(publicationId: string): Promise<IssuedPublication> {
     return issuedPublicationSchema.parse(
       await request(`/publications/${publicationId}/rotate-token`, { method: 'POST' }),
+    )
+  },
+  async invokeApp(
+    slug: string,
+    input: AppInvocationInput,
+    token?: string,
+    signal?: AbortSignal,
+  ): Promise<AppInvocationResponse> {
+    const headers = new Headers({ 'X-Sangam-App-Invoke': '1' })
+    if (token) headers.set('Authorization', `Sangam-Publication ${token}`)
+    return appInvocationResponseSchema.parse(
+      await request(`/apps/${encodeURIComponent(slug)}/invoke`, {
+        method: 'POST',
+        body: JSON.stringify({ input }),
+        headers,
+        signal,
+      }),
     )
   },
   async getPublicationContent(slug: string, revision?: string, token?: string): Promise<PublicationContent> {

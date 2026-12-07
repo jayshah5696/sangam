@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 from sangam.access import WorkspaceAccessService
 from sangam.activity import ActivityService
 from sangam.actors import ActorService
+from sangam.app_invocations import AppInvocationService
 from sangam.assistant_requests import AssistantRequests
 from sangam.authorization import AuthorizationPolicy
 from sangam.backup import BackupManager
@@ -70,6 +71,7 @@ class ApplicationServices:
     saved_views: SavedViewService
     comments: DocumentCommentService
     capture: CaptureService
+    app_invocations: AppInvocationService
 
 
 def initialize_application_state(settings: Settings) -> Database:
@@ -175,6 +177,7 @@ def build_application_services(
         max_asset_bytes=settings.max_publication_asset_bytes,
         publication_base_url=settings.publication_base_url,
         html_javascript=html_javascript,
+        app_allowed_models=settings.app_invocation_allowed_models,
     )
     pdf_research = PdfResearchService(
         database=database,
@@ -264,6 +267,20 @@ def build_application_services(
         projects=projects,
         extractor=karakeep.extractor,
     )
+    app_invocation_api_key = (
+        settings.app_invocation_openrouter_api_key.get_secret_value()
+        if settings.app_invocation_openrouter_api_key
+        else chat_config.openrouter_api_key
+    )
+    app_invocations = AppInvocationService(
+        publications=publications,
+        api_key=app_invocation_api_key,
+        openrouter_base_url=chat_config.openrouter_base_url,
+        http_referer=chat_config.openrouter_http_referer,
+        app_title=chat_config.openrouter_app_title,
+        timeout_seconds=settings.app_invocation_timeout_seconds,
+        allowed_models=settings.app_invocation_allowed_models,
+    )
     return ApplicationServices(
         documents=documents,
         organization=organization,
@@ -286,6 +303,7 @@ def build_application_services(
         saved_views=SavedViewService(database=database, audited=workspace_access.audited),
         comments=comments,
         capture=capture,
+        app_invocations=app_invocations,
     )
 
 

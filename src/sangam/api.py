@@ -24,6 +24,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from sangam import __version__
 from sangam.access import writes
 from sangam.agent_docs import agent_skill, llms_txt
+from sangam.api_apps import create_apps_router
 from sangam.api_assignments import create_assignments_router
 from sangam.api_capture import create_capture_router
 from sangam.api_chat import create_chat_router
@@ -32,6 +33,7 @@ from sangam.api_karakeep import create_karakeep_router
 from sangam.api_pdf import create_pdf_router
 from sangam.api_projects import create_projects_router
 from sangam.api_saved_views import create_saved_views_router
+from sangam.app_bridge import APP_BRIDGE_SCRIPT
 from sangam.application import build_application_services, initialize_application_state
 from sangam.assignments import AssignmentService
 from sangam.conditions import document_etag
@@ -46,10 +48,12 @@ from sangam.errors import (
     MaterializationError,
     NotFoundError,
     PreconditionError,
+    RateLimitError,
     SangamError,
     ServiceUnavailableError,
     ValidationError,
 )
+from sangam.http_body import read_bounded_body
 from sangam.mcp_server import McpEndpointPath, SangamMcp
 from sangam.pdf_runtime import PdfExtractionScheduler
 from sangam.schemas import (
@@ -110,23 +114,6 @@ from sangam.security import (
 from sangam.storage_ownership import StorageOwnership
 
 logger = logging.getLogger(__name__)
-
-
-async def read_bounded_body(request: Request, *, max_bytes: int, noun: str) -> bytes:
-    """Read a request body in chunks, rejecting it as soon as it passes the limit."""
-    declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > max_bytes:
-        raise ValidationError(
-            f"{noun} exceeds the configured size limit", details={"max_bytes": max_bytes}
-        )
-    content = bytearray()
-    async for chunk in request.stream():
-        content.extend(chunk)
-        if len(content) > max_bytes:
-            raise ValidationError(
-                f"{noun} exceeds the configured size limit", details={"max_bytes": max_bytes}
-            )
-    return bytes(content)
 
 
 def _camel_case(value: str) -> str:
@@ -362,6 +349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/api/v1/health", "get"),
             ("/api/v1/readiness", "get"),
             ("/api/v1/publications/{slug}/content", "get"),
+            ("/api/v1/apps/{slug}/invoke", "post"),
         }
         operation_descriptions = {
             ("/api/v1/documents", "get"): (
@@ -613,7 +601,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.setdefault(
             "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
         )
-        if request.url.path.startswith(("/api/v1/publications/", "/p/", "/trusted-preview")):
+        if request.url.path.startswith(
+            ("/api/v1/publications/", "/api/v1/apps/", "/p/", "/trusted-preview")
+        ):
             response.headers["Cache-Control"] = "no-store, max-age=0"
             response.headers["Referrer-Policy"] = "no-referrer"
         return response
@@ -716,6 +706,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status = 404
         elif isinstance(error, PreconditionError):
             status = 412
+        elif isinstance(error, RateLimitError):
+            status = 429
         elif isinstance(error, (ConflictError, IdempotencyError)):
             status = 409
         elif isinstance(error, (InvalidPathError, ValidationError)):
@@ -724,7 +716,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status = 503
         elif isinstance(error, IntegrationError):
             status = 502
-        return JSONResponse(
+        response = JSONResponse(
             status_code=status,
             content={
                 "error": {
@@ -734,6 +726,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
             },
         )
+        retry_after = error.details.get("retry_after_seconds")
+        if (
+            isinstance(error, RateLimitError)
+            and isinstance(retry_after, int)
+            and not isinstance(retry_after, bool)
+        ):
+            response.headers["Retry-After"] = str(retry_after)
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def handle_request_validation(
@@ -1301,6 +1301,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             idempotency_key=idempotency_key,
             revision_id=body.revision_id,
             evidence=body.evidence,
+            app_manifest=body.app_manifest,
         )
 
     @app.patch("/api/v1/publications/{publication_id}", response_model=IssuedPublication)
@@ -1319,6 +1320,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             idempotency_key=idempotency_key,
             revision_id=body.revision_id,
             evidence=body.evidence,
+            app_manifest=body.app_manifest,
+            app_manifest_set="app_manifest" in body.model_fields_set,
         )
 
     @app.delete("/api/v1/publications/{publication_id}", response_model=Publication)
@@ -1397,6 +1400,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             access_jwt_assertion=request.headers.get("Cf-Access-Jwt-Assertion"),
             operation_id=request.state.operation_id,
         )
+
+    app.include_router(
+        create_apps_router(
+            app_invocations=services.app_invocations,
+            resolve_publication_access=resolve_publication_access,
+            subject_secret=resolved_settings.preview_hmac_secret.get_secret_value(),
+        )
+    )
 
     @app.get("/api/v1/publications/{slug}/asset", include_in_schema=False)
     def publication_asset(
@@ -1525,7 +1536,7 @@ else fetch('/api/v1/trusted-previews/content', {
             '<!doctype html><html><head><meta charset="utf-8">'
             f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
             '<meta name="referrer" content="no-referrer"></head><body>'
-            f"{content}</body></html>"
+            f"{APP_BRIDGE_SCRIPT}{content}</body></html>"
         )
         return HTMLResponse(wrapped, headers={"Cache-Control": "no-store, max-age=0"})
 

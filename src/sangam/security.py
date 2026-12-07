@@ -382,6 +382,7 @@ class PublicationAccess:
 
     unlisted_token: str | None = None
     administrator: bool = False
+    actor_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1020,7 +1021,10 @@ class AuthenticationService:
                 operation_id=operation_id,
                 access_jwt_assertion=access_jwt_assertion,
             )
-            return PublicationAccess(administrator=principal.administrator)
+            return PublicationAccess(
+                administrator=principal.administrator,
+                actor_id=principal.actor_id,
+            )
 
         if self.auth_mode == "cloudflare_access":
             if access_jwt_assertion:
@@ -1030,12 +1034,20 @@ class AuthenticationService:
                     operation_id=operation_id,
                     access_jwt_assertion=access_jwt_assertion,
                 )
-                return PublicationAccess(administrator=principal.administrator)
+                return PublicationAccess(
+                    administrator=principal.administrator,
+                    actor_id=principal.actor_id,
+                )
             return PublicationAccess()
 
         if self.auth_mode == "trusted_proxy":
+            administrator = trusted_identity_assertion == self.trusted_identity_value
             return PublicationAccess(
-                administrator=trusted_identity_assertion == self.trusted_identity_value
+                administrator=administrator,
+                actor_id=self.trusted_human_actor_id if administrator else None,
             )
 
-        return PublicationAccess(administrator=True)
+        return PublicationAccess(
+            administrator=True,
+            actor_id=self.trusted_human_actor_id,
+        )
