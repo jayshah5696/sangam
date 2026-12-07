@@ -49,7 +49,7 @@
   border-bottom: 1px solid var(--line);
 }
 
-.karakeep-panel > header svg { color: var(--accent); }
+.karakeep-panel > header svg { color: var(--muted); }
 .karakeep-panel h2,
 .karakeep-review h2 { margin: 0; font-size: var(--text-body); }
 .karakeep-panel header p { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--text-meta); }
