@@ -7,6 +7,24 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 See the generated notes attached to each GitHub Release.
 
+## [0.14.6] - 2026-12-07
+
+### Added
+
+- Reusable publication mini-app invocation platform (#603). Publications can bind `text/html` app documents to pinned Markdown manifests, and sandboxed HTML can invoke fixed structured OpenRouter Decisions actions through `POST /api/v1/apps/{slug}/invoke` without exposing provider credentials or publication tokens.
+- Strict decision-only v1 manifests, typed input and output validation, durable rate limits, concurrency caps, bounded provider responses, server-side model allowlists, authority checks, and a mediated `postMessage` bridge (#603).
+
+### Security
+
+- Mini-app invocation keeps provider credentials server-side, rechecks publication access, contains forged publication tokens in fail-closed public subjects, prevents manifest lifecycle bypasses, and rejects malformed or non-finite provider output (#603).
+- Anonymous public rate subjects use the direct TCP peer address. Behind a reverse proxy, public visitors can collapse into one fail-closed rate bucket until Sangam has trusted client-IP configuration (#603).
+
+### Changed
+
+- Workspace UI now uses brand cobalt rather than near-AI indigo, removes decorative uppercase eyebrows and fake title case, and standardizes selected states on fill-only selection grammar (#602).
+- Added database migration 046 for publication app bindings and durable invocation rate windows (#603). Back up and rehearse the upgrade before deployment as described in the [release checklist](docs/operations/release-checklist.md).
+- Mini-app invocation is disabled until `SANGAM_APP_INVOCATION_OPENROUTER_API_KEY` is configured. Operators can use a separate capped OpenRouter key and `SANGAM_APP_INVOCATION_ALLOWED_MODELS` as described in the [integrations guide](docs/operations/integrations.md).
+
 ## [0.14.4] - 2026-12-02
 
 ### Added
