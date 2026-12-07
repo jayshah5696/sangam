@@ -111,6 +111,30 @@ versioned workspace setting (`GET/PUT /api/v1/settings/html-javascript`, enabled
 by default). Every change is attributed and recorded in the activity ledger.
 Disabling this setting makes trusted previews inert until it is re-enabled.
 
+### Publication mini-apps
+
+A publication may optionally be bound to a pinned mini-app manifest. The manifest
+is stored in a separate unpublished `text/markdown` document whose content is
+strict JSON. Binding is explicit publication state in `publication_apps`; it is
+not inferred from HTML. Publishers need publish authority for the app document,
+read authority for the manifest document, and global inference authority because
+the binding creates a provider-spending capability.
+
+Version 1 supports only structured OpenRouter Decisions invocations. The client
+sends validated input to `POST /api/v1/apps/{slug}/invoke`; the server owns the
+model, state, questions, provider credential, rate limits, and typed output
+allowlist. Input cannot override the model, prompt, questions, or output shape.
+Publication access is rechecked on every invocation. Unpublishing and unlisted
+token rotation therefore revoke invocation immediately.
+
+Trusted previews inject a small static `window.sangamApp` bridge. The sandboxed
+HTML never receives the publication token, preview token, or OpenRouter key. The
+parent publication page mediates `postMessage` requests and invokes the same
+public HTTP endpoint. The endpoint is intentionally usable outside the iframe by
+anyone who already has access; it is not protected by the fiction that a request
+came from a particular HTML document. Its protection is access policy, pinned
+manifests, strict input validation, typed output, and durable rate counters.
+
 ## Data and storage
 
 SQLite is the canonical store for documents, revisions, FTS5 search indexes,

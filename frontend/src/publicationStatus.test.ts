@@ -20,6 +20,7 @@ const publication: Publication = {
   revision_id: 'rev-1',
   document_revision_id: 'rev-1',
   evidence: [],
+  app_manifest: null,
 }
 
 describe('publicationStatus', () => {

@@ -68,6 +68,9 @@ for required production values.
 | `SANGAM_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible inference endpoint URL. |
 | `SANGAM_OPENROUTER_HTTP_REFERER` | None | Public HTTPS origin sent to OpenRouter. Required by `deploy/compose.prod.yaml`. |
 | `SANGAM_OPENROUTER_APP_TITLE` | `Sangam` | Application title header sent to OpenRouter. |
+| `SANGAM_APP_INVOCATION_OPENROUTER_API_KEY` | None | Optional dedicated OpenRouter key for published mini-app invocation. Falls back to `SANGAM_OPENROUTER_API_KEY` when unset. |
+| `SANGAM_APP_INVOCATION_TIMEOUT_SECONDS` | `30.0` | Provider timeout for one published mini-app invocation (5 to 30). |
+| `SANGAM_APP_INVOCATION_ALLOWED_MODELS` | `["openai/gpt-6-luna-decisions"]` | JSON list of decision models permitted in published mini-app manifests. Must not be empty or contain duplicates. |
 | `SANGAM_CHATKIT_DOMAIN_KEY` | `local-dev` | Registered ChatKit domain key for your origin. `local-dev` is for loopback. Development Compose falls back to an empty value. Production requires a registered key. |
 | `SANGAM_CHAT_DEFAULT_MODEL` | `openai/gpt-5.6-luna` | Default model slug (1 to 160 characters). Must appear in `SANGAM_CHAT_AVAILABLE_MODELS`. |
 | `SANGAM_CHAT_AVAILABLE_MODELS` | See list below | JSON list of selectable model slugs with no duplicates. |

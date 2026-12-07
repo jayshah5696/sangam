@@ -99,6 +99,8 @@ function PublicationPage() {
                 revisionId={content.revision_id}
                 grant={content.interactive_preview}
                 title="Interactive HTML publication"
+                appSlug={content.app_invocation_enabled ? slug : undefined}
+                publicationToken={token}
               />
             ) : (
               <HtmlPreview content={content.content} resolveAsset={resolveAsset} />

@@ -171,8 +171,9 @@ available to that run, so the model is never told about tools it cannot call.
 
 Trust-level changes, agent tokens, provider connections, backups,
 reconciliation, Karakeep imports, binary PDF uploads, publication token
-rotation, and geometric PDF highlights are intentionally excluded from chat.
-They manage credentials, operate on infrastructure, or require binary or
+rotation, mini-app manifest binding, and geometric PDF highlights are
+intentionally excluded from chat. They manage credentials, operate on
+infrastructure, spend inference budget outside chat, or require binary or
 coordinate input from the browser.
 
 ## Web research
