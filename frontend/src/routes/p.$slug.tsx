@@ -68,7 +68,6 @@ function PublicationPage() {
     <main className={`publication-page ${isHtml ? 'html-publication-page' : ''}`}>
       <header className="publication-header">
         <div className="publication-header-text">
-          <span className="publication-kicker">Published Document</span>
           <h1>{content.title}</h1>
           <div className="publication-meta-row">
             <span className="publication-revision-pill">

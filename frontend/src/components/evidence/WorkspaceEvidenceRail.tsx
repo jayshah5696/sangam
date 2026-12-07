@@ -104,7 +104,6 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
     <section className="workspace-evidence-rail" aria-label="Workspace evidence">
       <header className="evidence-rail-header">
         <div>
-          <p className="eyebrow">Evidence</p>
           <strong>Workspace evidence</strong>
         </div>
         <div className="evidence-rail-meta">
@@ -574,7 +573,7 @@ function ExcerptComparisonModal({
         </header>
         <div className="evidence-comparison-columns">
           <div className="evidence-comparison-pane">
-            <p className="eyebrow">{a.sourceTitle}</p>
+            <p className="section-label">{a.sourceTitle}</p>
             {a.claim && (
               <p className="comparison-claim">
                 <strong>Claim:</strong> {a.claim}
@@ -586,7 +585,7 @@ function ExcerptComparisonModal({
             {a.note && <small className="small-muted">Note: {a.note}</small>}
           </div>
           <div className="evidence-comparison-pane">
-            <p className="eyebrow">{b.sourceTitle}</p>
+            <p className="section-label">{b.sourceTitle}</p>
             {b.claim && (
               <p className="comparison-claim">
                 <strong>Claim:</strong> {b.claim}

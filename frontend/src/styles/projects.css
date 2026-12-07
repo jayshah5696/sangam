@@ -423,8 +423,6 @@
 .assignment-section-label {
   margin: 0;
   font-size: var(--text-meta);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted);
 }
 

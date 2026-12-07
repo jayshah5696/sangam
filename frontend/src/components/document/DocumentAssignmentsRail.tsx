@@ -45,7 +45,7 @@ export function DocumentAssignmentsRail({ documentId }: { documentId: string }) 
       <header className="document-assignments-header">
         <div className="document-assignments-title-group">
           <Bot className="document-assignments-icon" aria-hidden="true" />
-          <h3 className="document-assignments-title">Workspace Agent</h3>
+          <h3 className="document-assignments-title">Workspace agent</h3>
         </div>
         {!starting && (
           <button

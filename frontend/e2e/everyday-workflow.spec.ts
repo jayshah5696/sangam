@@ -173,7 +173,7 @@ test('the header shows when readers see an older revision and publishing is deli
   await differs.click()
   await expect(page.locator('.revision-merge-view')).toBeVisible()
 
-  await page.getByRole('tab', { name: 'properties', exact: true }).click()
+  await page.getByRole('tab', { name: 'Properties', exact: true }).click()
   await expect(page.getByText('Readers see an earlier revision.')).toBeVisible()
   await page.getByRole('button', { name: 'Publish saved draft' }).click()
   await expect(page.getByText('Readers see the saved draft.')).toBeVisible()

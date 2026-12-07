@@ -67,7 +67,6 @@ export function ReviewInbox() {
     <section className="review-page" aria-labelledby="review-title">
       <header className="review-page-header">
         <div>
-          <p className="eyebrow">Workspace</p>
           <h1 id="review-title">Review changes</h1>
           <p>Agent proposals stay here until you apply or dismiss them.</p>
         </div>
@@ -284,7 +283,7 @@ function ProposalCard({
   )
   const freshCandidate = (Boolean(fresh.data?.length) || fresh.isError) && (
     <div className="review-fresh-candidate" role="region" aria-label="Fresh candidate">
-      <span className="eyebrow">Fresh candidate</span>
+      <span className="section-label">Fresh candidate</span>
       {fresh.data?.map((assignment) => (
         <AssignmentStatus key={assignment.assignment_id} assignment={assignment} />
       ))}
@@ -303,7 +302,7 @@ function ProposalCard({
     <article id={`proposal-${proposal.proposal_id}`} className="review-card editorial-review-card">
       <header className="review-card-header">
         <div>
-          <p className="eyebrow">{document?.title ?? documentSummary?.title ?? 'Document proposal'}</p>
+          <p className="section-label">{document?.title ?? documentSummary?.title ?? 'Document proposal'}</p>
           <h2>{proposal.summary ?? 'Proposed document edit'}</h2>
         </div>
         <span className={`scope-badge ${current ? 'workspace' : ''}`}>
@@ -344,7 +343,7 @@ function ProposalCard({
           </div>
           {showIntervening && document && original !== undefined && (
             <div className="review-stale-diff" role="region" aria-label="Edits since this proposal">
-              <span className="eyebrow">Edits since this proposal</span>
+              <span className="section-label">Edits since this proposal</span>
               <RevisionMergeView original={original} modified={document.content} />
             </div>
           )}
@@ -357,14 +356,14 @@ function ProposalCard({
         <div className="review-editorial-left">
           <div className="review-editorial-context">
             <div className="review-editorial-section">
-              <span className="eyebrow">What changed &amp; why</span>
+              <span className="section-label">What changed &amp; why</span>
               <p className="review-editorial-text">
                 {proposal.rationale || proposal.summary || 'No rationale recorded for this edit.'}
               </p>
             </div>
             {proposal.model_opinion && (
               <div className="review-editorial-section">
-                <span className="eyebrow">Model opinion</span>
+                <span className="section-label">Model opinion</span>
                 <p className="review-editorial-text">{proposal.model_opinion}</p>
                 <p className="small-muted">
                   This is the model's interpretation, not a verified source passage.
@@ -372,7 +371,7 @@ function ProposalCard({
               </div>
             )}
             <div className="review-editorial-section">
-              <span className="eyebrow">Judgment needed</span>
+              <span className="section-label">Judgment needed</span>
               <p className="review-editorial-text">
                 {proposal.judgment_needed || 'No specific judgment recorded.'}
               </p>
@@ -381,7 +380,7 @@ function ProposalCard({
 
           <div className="review-content-toolbar">
             <div className="review-toolbar-title-group">
-              <span className="eyebrow">Proposed wording</span>
+              <span className="section-label">Proposed wording</span>
               {isEdited && <span className="review-edited-badge">Edited</span>}
             </div>
             <div className="review-toolbar-actions">
@@ -440,7 +439,7 @@ function ProposalCard({
 
         <div className="review-editorial-right">
           <div className="review-supporting-passages">
-            <span className="eyebrow">Supporting passages</span>
+            <span className="section-label">Supporting passages</span>
             {citations.length > 0 ? (
               <div className="review-citations-list">
                 {citations.map((citation, index) => (
@@ -499,7 +498,7 @@ function ProposalCard({
 
           {proposal.evidence && (
             <div className="review-supporting-passages" aria-label="Recorded turn context">
-              <span className="eyebrow">Recorded turn context</span>
+              <span className="section-label">Recorded turn context</span>
               <p className="small-muted">
                 This context was attached to the request. It is not cited support for a claim.
               </p>
@@ -533,7 +532,7 @@ function ProposalCard({
           )}
 
           <div className="review-retrieved-sources">
-            <span className="eyebrow">Sources retrieved during turn</span>
+            <span className="section-label">Sources retrieved during turn</span>
             <p className="small-muted">
               Retrieval alone does not establish support for a claim. Up to 50 source references are recorded;
               supporting citations are limited to 20.

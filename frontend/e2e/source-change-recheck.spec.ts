@@ -258,7 +258,7 @@ Safety margins were maintained across all cycles.
         return documentSchema.parse(await response.json()).content
       })
       .toBe(draftContent.replace(`revision=${rev1}`, `revision=${sourceV2.current_revision_id}`))
-    await page.getByRole('radio', { name: 'preview', exact: true }).click()
+    await page.getByRole('radio', { name: 'Preview', exact: true }).click()
     await expect(page.getByRole('link', { name: 'Source: Cold Storage Protocol' })).toHaveAttribute(
       'href',
       `/documents/${sourceDoc.document_id}?revision=${sourceV2.current_revision_id}`,

@@ -61,7 +61,7 @@ export function ProjectHome({
           </select>
         </label>
         <button className="secondary-action" onClick={() => setCreating(true)}>
-          New Project
+          New project
         </button>
         {selectedId && (
           <Link className="secondary-action" to="/projects" search={{ project: selectedId }}>

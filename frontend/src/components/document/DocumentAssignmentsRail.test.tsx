@@ -76,7 +76,7 @@ describe('DocumentAssignmentsRail', () => {
       </QueryClientProvider>,
     )
 
-    expect(screen.getByText('Workspace Agent')).toBeDefined()
+    expect(screen.getByText('Workspace agent')).toBeDefined()
     expect(screen.getByText('Check claims')).toBeDefined()
   })
 

@@ -108,8 +108,8 @@ describe('DocumentInspector', () => {
     expect(state.queries.find(({ queryKey }) => queryKey[0] === 'tags')?.enabled).toBe(true)
     expect(state.queries.find(({ queryKey }) => queryKey[0] === 'publication')?.enabled).toBe(true)
 
-    const properties = screen.getByRole('tab', { name: 'properties' })
-    const history = screen.getByRole('tab', { name: 'history' })
+    const properties = screen.getByRole('tab', { name: 'Properties' })
+    const history = screen.getByRole('tab', { name: 'History' })
     expect(properties.getAttribute('tabindex')).toBe('0')
     expect(history.getAttribute('tabindex')).toBe('-1')
     expect(properties.getAttribute('aria-controls')).toBe('inspector-panel')

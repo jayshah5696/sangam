@@ -115,9 +115,9 @@ test('right rail presets answer the user question across writing, research, and 
   await expect(writingPreset).toBeVisible()
   await writingPreset.click()
 
-  const researchTab = page.getByRole('tab', { name: 'research', exact: true })
+  const researchTab = page.getByRole('tab', { name: 'Research', exact: true })
   await expect(researchTab).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('radio', { name: 'edit', exact: true })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Edit', exact: true })).toBeChecked()
   await expect(page.locator('.document-sources-notes')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Sources and related notes' })).toBeVisible()
 
@@ -126,7 +126,7 @@ test('right rail presets answer the user question across writing, research, and 
   await expect(researchPreset).toBeVisible()
   await researchPreset.click()
 
-  await expect(page.getByRole('radio', { name: 'split', exact: true })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Split', exact: true })).toBeChecked()
   await expect(researchTab).toHaveAttribute('aria-selected', 'true')
 
   await layoutsMenu.click()
@@ -134,8 +134,8 @@ test('right rail presets answer the user question across writing, research, and 
   await expect(reviewPreset).toBeVisible()
   await reviewPreset.click()
 
-  await expect(page.getByRole('radio', { name: 'preview', exact: true })).toBeChecked()
-  const historyTab = page.getByRole('tab', { name: 'history', exact: true })
+  await expect(page.getByRole('radio', { name: 'Preview', exact: true })).toBeChecked()
+  const historyTab = page.getByRole('tab', { name: 'History', exact: true })
   await expect(historyTab).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('.review-evidence-section')).toBeVisible()
   await expect(page.getByText('Supporting evidence')).toBeVisible()
@@ -158,7 +158,7 @@ test('published evidence drawer allows readers to inspect citations and locate p
   await drawerToggle.click()
   const drawer = page.locator('.publication-evidence-drawer')
   await expect(drawer).toBeVisible()
-  await expect(drawer.getByRole('heading', { name: 'Evidence Drawer' })).toBeVisible()
+  await expect(drawer.getByRole('heading', { name: 'Evidence drawer' })).toBeVisible()
 
   const cards = drawer.locator('.drawer-evidence-card')
   await expect(cards).toHaveCount(2)

@@ -230,7 +230,7 @@ function ImportReview({
     <section className="karakeep-review">
       <header>
         <div>
-          <p className="eyebrow">{detail.status.replace('_', ' ')}</p>
+          <span className="scope-badge">{detail.status.replace('_', ' ')}</span>
           <h2>{detail.title ?? detail.bookmark_id}</h2>
           <p>
             {detail.author ?? 'Unknown author'} · archived {formatDate(detail.source_created_at)}

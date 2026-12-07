@@ -54,7 +54,7 @@ function ProjectsPage() {
       <header className="projects-header">
         <h1>Projects</h1>
         <button className="primary-button" onClick={() => setCreating(true)}>
-          New Project
+          New project
         </button>
       </header>
       <p>Keep the purpose, sources, drafts and conversations for a body of work together.</p>
@@ -133,7 +133,7 @@ export function CreateProjectDialog({
     },
   })
   return (
-    <ProjectDialog title="Create Project" onClose={onClose}>
+    <ProjectDialog title="Create project" onClose={onClose}>
       <form
         className="project-modal-form"
         onSubmit={(event) => {
@@ -167,7 +167,7 @@ export function CreateProjectDialog({
             Cancel
           </button>
           <button className="primary-button" disabled={mutation.isPending || !name.trim()}>
-            Create Project
+            Create project
           </button>
         </div>
       </form>
@@ -389,7 +389,7 @@ function ProjectView({ projectId }: { projectId: string }) {
       )}
       <section className="project-section-panel">
         <header className="project-section-header">
-          <h2>Project Brief</h2>
+          <h2>Project brief</h2>
         </header>
         <div className="project-section-body">
           {project.brief_document_id ? (
@@ -817,7 +817,7 @@ function AddDocumentDialog({
     onSuccess: onAdded,
   })
   return (
-    <ProjectDialog title="Add Document to Project" onClose={onClose}>
+    <ProjectDialog title="Add document to project" onClose={onClose}>
       <form
         className="project-modal-form"
         onSubmit={(e) => {
@@ -852,7 +852,7 @@ function AddDocumentDialog({
           />
         )}
         <label className="project-modal-field">
-          Project Role
+          Project role
           <select
             className="project-modal-select"
             value={role}
@@ -873,7 +873,7 @@ function AddDocumentDialog({
         </label>
         {available.find((d) => d.document_id === documentId)?.content_type === 'application/pdf' && (
           <label className="project-modal-field">
-            Pinned Page
+            Pinned page
             <input
               className="project-modal-input"
               type="number"

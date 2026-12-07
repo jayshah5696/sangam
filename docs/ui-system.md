@@ -32,6 +32,14 @@ font sizes are rejected by lint outside `tokens.css`; the one sanctioned excepti
 the relative `0.9em` on inline code inside rendered Markdown, which tracks its parent
 text size. Icon tokens use `rem` so icons scale with the user's root font size.
 
+Labels and badges render sentence case in the shared `--font-ui`: no
+`text-transform: uppercase` or `capitalize` in application chrome, no positive
+letter-spacing tracking on label text, and no decorative eyebrows above headings
+that restate what the heading already says. Case belongs in the string itself,
+so "missing credential" never becomes "Missing Credential" at render time.
+Section labels use `.section-label` (muted, `--text-label`) and appear only where
+the section has no other name.
+
 ### Typography preferences
 
 Settings > Appearance > Typography lets each browser choose the interface font
@@ -49,7 +57,7 @@ at least `--control-touch` tall in every density.
 ### Theme picker and contrast
 
 Settings > Appearance > Theme lists 16 built-in palettes: the original Midnight,
-River, Parchment, and Cobalt, plus dark and light variants of Indigo Ink, Moss,
+River, Parchment, and Cobalt, plus dark and light variants of Cobalt Ink, Moss,
 Ember, Lagoon, Plum, and Brass. A Dark/Light/All switch filters the cards.
 Each card renders its real colors and its text contrast ratio.
 
@@ -265,9 +273,16 @@ a local variant.
 - **Focus:** keyboard focus uses the shared focus ring and is never conveyed by
   color alone. Destination focus may use a short pulse when reduced motion is
   not requested.
-- **Active and selected:** use the accent edge, background, or marker defined by
-  the component. Use `aria-current`, `aria-selected`, `aria-pressed`, or the
-  appropriate native state at the same time.
+- **Active and selected:** selection uses one recipe everywhere: a quiet accent
+  fill with full-strength text, and nothing else. No edge strips, no accent
+  borders, no accent underlines. The fill is `--accent-soft` on ordinary
+  surfaces and `color-mix(in srgb, var(--accent) 16%, var(--sidebar))` on
+  inverse rails. Editor tabs are the one exception: the active tab takes the
+  content surface color so it reads as part of the page below it. Accent
+  belongs to primary actions, links, and focus rings, not to selection
+  decoration. Secondary buttons stay neutral: `--line` border, `--surface`
+  background, `--text` label. Use `aria-current`, `aria-selected`,
+  `aria-pressed`, or the appropriate native state at the same time.
 - **Pending and saving:** keep the current value visible and label the work in
   progress. Disable only the action that cannot safely be repeated.
 - **Success:** confirm completion near the action. Do not leave a permanent

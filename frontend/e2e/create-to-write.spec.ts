@@ -169,7 +169,7 @@ test('a warm open inspector does not steal new document writing focus', async ({
   await expect(page.locator('.cm-content')).toBeFocused()
   await openIfClosed(
     page.getByRole('button', { name: 'Open document inspector', exact: true }),
-    page.getByRole('tab', { name: 'properties', exact: true }),
+    page.getByRole('tab', { name: 'Properties', exact: true }),
   )
   await page.goto('/')
   await createFromHome(page)
@@ -186,9 +186,9 @@ test('command palette creation from an open inspector keeps focus in the new edi
   await expect(page.locator('.cm-content')).toBeFocused()
   await openIfClosed(
     page.getByRole('button', { name: 'Open document inspector', exact: true }),
-    page.getByRole('tab', { name: 'properties', exact: true }),
+    page.getByRole('tab', { name: 'Properties', exact: true }),
   )
-  await expect(page.getByRole('tab', { name: 'properties', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Properties', exact: true })).toBeVisible()
   await page.locator('body').press('ControlOrMeta+k')
   await page.getByRole('textbox', { name: 'Search workspace and actions' }).fill('New document')
   await page.getByRole('option', { name: /New document/ }).click()

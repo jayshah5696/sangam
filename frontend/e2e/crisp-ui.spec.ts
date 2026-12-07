@@ -361,7 +361,7 @@ test('every workspace theme preserves settings contrast', async ({ page }) => {
     ['light', 'River', 'river'],
     ['light', 'Parchment', 'parchment'],
     ['light', 'Cobalt', 'cobalt'],
-    ...['Indigo Ink', 'Moss', 'Ember', 'Lagoon', 'Plum', 'Brass'].flatMap((family) =>
+    ...['Cobalt Ink', 'Moss', 'Ember', 'Lagoon', 'Plum', 'Brass'].flatMap((family) =>
       (['dark', 'light'] as const).map((mode) => [
         mode,
         `${family} ${mode === 'dark' ? 'Dark' : 'Light'}`,

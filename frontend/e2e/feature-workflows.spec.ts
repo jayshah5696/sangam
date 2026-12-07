@@ -18,7 +18,7 @@ async function createDocument(
 }
 
 async function inspectorTab(page: Page, name: 'research' | 'history') {
-  const tab = page.getByRole('tab', { name, exact: true })
+  const tab = page.getByRole('tab', { name: name.charAt(0).toUpperCase() + name.slice(1), exact: true })
   const opener = page.getByRole('button', { name: 'Open document inspector', exact: true })
   await expect(opener.or(tab).filter({ visible: true }).first()).toBeVisible()
   if (!(await tab.isVisible())) await opener.click()
@@ -78,7 +78,7 @@ test('claim matrix inspects passages, persists stance and exports the actual tab
   const source = await createDocument(request, '# Source\n\nThe measured latency was 12 ms.')
   if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto(`/documents/${source.document_id}`)
-  await page.getByRole('radio', { name: 'preview', exact: true }).click()
+  await page.getByRole('radio', { name: 'Preview', exact: true }).click()
   const passage = page.locator('.editing-surface .markdown-preview p').first()
   await expect(passage).toHaveText('The measured latency was 12 ms.')
   await passage.selectText()
@@ -130,7 +130,7 @@ test('alternative candidate preserves the original and applies a new persisted r
   await inspectorTab(page, 'history')
   const explore = page.getByRole('button', { name: 'Explore alternative conclusions', exact: true })
   await explore.click()
-  const dialog = page.getByRole('dialog', { name: 'Explore Alternative Conclusions' })
+  const dialog = page.getByRole('dialog', { name: 'Explore alternative conclusions' })
   await dialog.getByLabel('Alternative conclusion hypothesis').fill('Lower cost')
   const created = page.waitForResponse(
     (response) => response.request().method() === 'POST' && response.url().endsWith('/api/v1/documents'),
@@ -148,7 +148,7 @@ test('alternative candidate preserves the original and applies a new persisted r
   const sheet = page.getByRole('dialog', { name: 'Document inspector', exact: true })
   if (await sheet.isVisible())
     await sheet.getByRole('button', { name: 'Collapse document inspector' }).click()
-  await page.getByRole('radio', { name: 'edit', exact: true }).click()
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
   const candidateContent = '# Alternative\n\nThe lower-cost option needs another experiment.'
   const editor = page.locator('.cm-content')
   await expect(editor).toContainText('Retain this conclusion until reviewed.')
@@ -275,7 +275,7 @@ test('alternative draft controls fit narrow dialogs with long labels and comfort
     document.documentElement.setAttribute('data-ui-density', 'comfortable')
   })
   await page.getByRole('button', { name: 'Explore alternative conclusions', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Explore Alternative Conclusions' })
+  const dialog = page.getByRole('dialog', { name: 'Explore alternative conclusions' })
   await dialog.getByLabel('Alternative conclusion hypothesis').fill('Hypothesis'.repeat(7))
   await dialog.getByRole('button', { name: 'Create candidate draft' }).click()
   const open = dialog.getByRole('button', { name: 'Open candidate', exact: true })

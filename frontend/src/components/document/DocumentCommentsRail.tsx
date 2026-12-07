@@ -48,7 +48,6 @@ export function DocumentCommentsRail({ document, content }: { document: Document
     <section className="document-comments-rail" aria-label="Document comments">
       <header className="comments-rail-header">
         <div className="comments-rail-title">
-          <p className="eyebrow">Discussions</p>
           <strong>Passage comments</strong>
         </div>
         <div className="comments-rail-filters" role="tablist" aria-label="Filter comments">

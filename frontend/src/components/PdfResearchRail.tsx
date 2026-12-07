@@ -118,13 +118,12 @@ export function PdfResearchRail({ document }: { document: Document }) {
       {error && <StateMessage compact kind="error" title="Evidence action failed" description={error} />}
       <div className="pdf-research-summary">
         <div>
-          <p className="eyebrow">Research</p>
           <strong>Page {research.pageNumber}</strong>
         </div>
         <span className="scope-badge">{research.annotations.length} notes</span>
       </div>
       <section className="research-handoff" aria-labelledby="research-handoff-title">
-        <p className="eyebrow" id="research-handoff-title">
+        <p className="section-label" id="research-handoff-title">
           Source and draft
         </p>
         <p className="small-muted">Keep this source beside a writing document while you work.</p>
@@ -337,7 +336,7 @@ function AnnotationComposer({
     >
       <header>
         <div>
-          <p className="eyebrow">New annotation</p>
+          <p className="section-label">New annotation</p>
           <strong>{annotationTypeLabel(draft.annotationType)}</strong>
         </div>
         <button type="button" className="icon-button" aria-label="Close annotation form" onClick={onClose}>
@@ -411,7 +410,6 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
     <section className="annotation-detail">
       <header>
         <div>
-          <p className="eyebrow">Annotation</p>
           <strong>{annotationTypeLabel(annotation.annotation_type)}</strong>
         </div>
         <button className="icon-button" aria-label="Close annotation detail" onClick={onClose}>
@@ -455,7 +453,7 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
         />
       )}
       <div className="annotation-history">
-        <p className="eyebrow">Version history</p>
+        <p className="section-label">Version history</p>
         {history.isError && <StateMessage compact kind="error" title="Version history could not be loaded" />}
         {(history.data ?? []).map((event) => (
           <article key={event.event_id}>

@@ -87,7 +87,7 @@ export function AlternativeDraftsModal({
   return (
     <ModalDialog
       onClose={onClose}
-      title="Explore Alternative Conclusions"
+      title="Explore alternative conclusions"
       className="alternative-drafts-modal"
     >
       <div className="alternative-drafts-content">

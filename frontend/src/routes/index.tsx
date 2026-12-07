@@ -106,7 +106,6 @@ function Welcome() {
     <section className="welcome welcome-work">
       <div className="welcome-heading-row">
         <div>
-          <p className="eyebrow">{selected ? 'Ongoing work' : 'Workspace'}</p>
           <h1>{selected?.name ?? (isEmpty ? 'Your workspace is empty' : 'Your workspace')}</h1>
         </div>
         <ActionMenu
