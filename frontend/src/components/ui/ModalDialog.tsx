@@ -35,21 +35,35 @@ export function ModalDialog({
     if (!open) return
     const dialog = dialogRef.current
     if (!dialog) return
-    const active = document.activeElement
-    const trigger = active instanceof HTMLElement ? active : null
-    if (dialog.showModal) {
-      dialog.showModal()
-    } else {
-      dialog.setAttribute('open', '')
-      dialog
-        .querySelector<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
-        )
-        ?.focus()
+    let trigger: HTMLElement | null = null
+    const show = () => {
+      const active = document.activeElement
+      trigger = active instanceof HTMLElement ? active : null
+      if (dialog.showModal) {
+        dialog.showModal()
+      } else {
+        dialog.setAttribute('open', '')
+        dialog
+          .querySelector<HTMLElement>(
+            'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
+          )
+          ?.focus()
+      }
+      dialog.querySelector<HTMLElement>('[autofocus], [data-autofocus]')?.focus()
     }
-    dialog.querySelector<HTMLElement>('[autofocus], [data-autofocus]')?.focus()
+    const closedParent = dialog.parentElement?.closest('dialog:not([open])')
+    const waitForParent = closedParent
+      ? new MutationObserver(() => {
+          if (!closedParent.hasAttribute('open')) return
+          waitForParent?.disconnect()
+          show()
+        })
+      : null
+    if (closedParent && waitForParent) waitForParent.observe(closedParent, { attributeFilter: ['open'] })
+    else show()
 
     return () => {
+      waitForParent?.disconnect()
       if (dialog.open) {
         if (dialog.close) {
           dialog.close()
