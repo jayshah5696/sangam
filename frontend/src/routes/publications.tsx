@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import {
@@ -13,8 +13,9 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { api, type IssuedPublication, type Publication } from '../api'
+import { api, ApiError, type IssuedPublication, type Publication } from '../api'
 import { OneTimeSecret } from '../components/OneTimeSecret'
+import { ModalDialog } from '../components/ui/ModalDialog'
 import { StateMessage } from '../components/ui/StateMessage'
 
 export const Route = createFileRoute('/publications')({ component: PublicationsDashboard })
@@ -134,7 +135,10 @@ function PublicationsDashboard() {
             publication={publication}
             rotatePending={rotate.isPending}
             unpublishPending={unpublish.isPending}
-            onEdit={setEditing}
+            onEdit={(publication) => {
+              update.reset()
+              setEditing(publication)
+            }}
             onRotate={(id) => rotate.mutate(id)}
             onUnpublish={(pub) => unpublish.mutate(pub)}
           />
@@ -162,7 +166,8 @@ function PublicationsDashboard() {
         <PublicationEditor
           publication={editing}
           pending={update.isPending}
-          error={update.isError ? update.error.message : null}
+          error={update.error}
+          clearError={update.reset}
           onClose={() => setEditing(null)}
           onSave={(slug, accessPolicy) => update.mutate({ publication: editing, slug, accessPolicy })}
         />
@@ -273,31 +278,38 @@ function PublicationEditor({
   publication,
   pending,
   error,
+  clearError,
   onClose,
   onSave,
 }: {
   publication: Publication
   pending: boolean
-  error: string | null
+  error: Error | null
+  clearError: () => void
   onClose: () => void
   onSave: (slug: string, accessPolicy: Publication['access_policy']) => void
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
+  const slugRef = useRef<HTMLInputElement>(null)
+  const slugErrorId = useId()
   const [slug, setSlug] = useState(publication.slug)
   const [accessPolicy, setAccessPolicy] = useState(publication.access_policy)
+  const [invalidSlug, setInvalidSlug] = useState(false)
+  const slugInUse =
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.message === 'That publication slug is already in use'
+  const slugError = slugInUse
+    ? error.message
+    : invalidSlug
+      ? 'Use 1 to 64 lowercase letters, numbers, or hyphens. Start and end with a letter or number.'
+      : null
   useEffect(() => {
-    const dialog = dialogRef.current
-    if (dialog && !dialog.open) dialog.showModal()
-  }, [])
+    if (slugError) slugRef.current?.focus()
+  }, [slugError])
   return (
-    <dialog
-      ref={dialogRef}
+    <ModalDialog
       className="publication-edit-dialog"
-      aria-label={`Edit ${publication.document_title}`}
-      onCancel={(event) => {
-        event.preventDefault()
-        onClose()
-      }}
+      ariaLabel={`Edit ${publication.document_title}`}
       onClose={onClose}
     >
       <header>
@@ -318,11 +330,28 @@ function PublicationEditor({
         <label>
           <span>Slug</span>
           <input
+            ref={slugRef}
             required
-            pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"
+            pattern="[a-z0-9](?:[a-z0-9\-]{0,62}[a-z0-9])?"
             value={slug}
-            onChange={(event) => setSlug(event.target.value)}
+            aria-invalid={Boolean(slugError)}
+            aria-describedby={slugError ? slugErrorId : undefined}
+            onInvalid={(event) => {
+              event.preventDefault()
+              event.currentTarget.focus()
+              setInvalidSlug(true)
+            }}
+            onChange={(event) => {
+              setSlug(event.target.value)
+              if (event.target.validity.valid) setInvalidSlug(false)
+              if (slugInUse) clearError()
+            }}
           />
+          {slugError && (
+            <span id={slugErrorId} className="error-text" role="alert">
+              {slugError}
+            </span>
+          )}
         </label>
         <label>
           <span>Access policy</span>
@@ -340,9 +369,9 @@ function PublicationEditor({
             <option value="public">Public</option>
           </select>
         </label>
-        {error && (
+        {error && !slugInUse && (
           <p className="error-text" role="alert">
-            {error}
+            {error.message}
           </p>
         )}
         <div>
@@ -352,6 +381,6 @@ function PublicationEditor({
           </button>
         </div>
       </form>
-    </dialog>
+    </ModalDialog>
   )
 }

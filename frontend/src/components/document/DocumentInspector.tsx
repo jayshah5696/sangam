@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type KeyboardEvent } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowRight, GitFork, Maximize2, NotebookTabs, Upload } from 'lucide-react'
@@ -25,6 +25,7 @@ import { MarkdownPreview } from '../MarkdownPreview'
 import { OneTimeSecret } from '../OneTimeSecret'
 import { activateTabFromKeyboard } from '../tabKeyboard'
 import { StateMessage } from '../ui/StateMessage'
+import { ModalDialog } from '../ui/ModalDialog'
 import { ActionMenu } from '../ActionMenu'
 import { workspaceLayoutPatch, workspaceLayoutPresets } from '../../workspaceLayout'
 
@@ -41,8 +42,6 @@ import { DocumentAssignmentsRail } from './DocumentAssignmentsRail'
 
 const ChatPanel = lazy(() => import('../ChatPanel').then((module) => ({ default: module.ChatPanel })))
 const standardInspectorTabs = ['properties', 'research', 'outline', 'history', 'chat', 'comments'] as const
-const inspectorFocusableSelector =
-  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
 export function DocumentInspector({
   width,
@@ -182,38 +181,9 @@ export function DocumentInspector({
   const setComparison = (from: string, to: string) => {
     sessions.updateSession(documentId, { compareFrom: from, compareTo: to })
   }
-  const trapModalFocus = (event: KeyboardEvent<HTMLElement>) => {
-    if (!modal) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      onCollapse()
-      return
-    }
-    if (event.key !== 'Tab') return
-    const focusable = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(inspectorFocusableSelector),
-    )
-    const first = focusable[0]
-    const last = focusable.at(-1)
-    if (!first || !last) return
-    if (event.shiftKey && globalThis.document.activeElement === first) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && globalThis.document.activeElement === last) {
-      event.preventDefault()
-      first.focus()
-    }
-  }
-  return (
-    <aside
-      inert={loadingDocument || undefined}
-      className={`history-panel document-inspector ui-rail ui-rail--surface ${tab === 'chat' ? 'mode-chat' : ''}`}
-      style={{ width }}
-      role={modal ? 'dialog' : undefined}
-      aria-label={modal ? 'Document inspector' : undefined}
-      aria-modal={modal || undefined}
-      onKeyDown={trapModalFocus}
-    >
+  const className = `history-panel document-inspector ui-rail ui-rail--surface ${tab === 'chat' ? 'mode-chat' : ''}`
+  const panel = (
+    <>
       <div className="right-panel-header ui-rail-header">
         <strong>Inspector</strong>
         <div className="inspector-header-actions">
@@ -258,6 +228,7 @@ export function DocumentInspector({
             id={`inspector-tab-${candidate}`}
             aria-controls="inspector-panel"
             aria-selected={tab === candidate}
+            data-autofocus={tab === candidate ? '' : undefined}
             tabIndex={tab === candidate ? 0 : -1}
             className={tab === candidate ? 'active' : ''}
             key={candidate}
@@ -510,6 +481,20 @@ export function DocumentInspector({
         )}
         {tab === 'comments' && <DocumentCommentsRail document={document} content={content} />}
       </div>
+    </>
+  )
+  return modal ? (
+    <ModalDialog
+      className={className}
+      ariaLabel="Document inspector"
+      onClose={onCollapse}
+      inert={loadingDocument}
+    >
+      {panel}
+    </ModalDialog>
+  ) : (
+    <aside className={className} style={{ width }} inert={loadingDocument}>
+      {panel}
     </aside>
   )
 }

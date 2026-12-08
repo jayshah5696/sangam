@@ -6,10 +6,12 @@ import { documentSchema, type ChatEffect } from '../src/api'
 
 async function createPublication(request: import('@playwright/test').APIRequestContext) {
   const suffix = randomUUID().slice(0, 8)
+  const title = `Publication evidence ${suffix}`
+  const slug = `evidence-${suffix}`
   const document = await request.post('/api/v1/documents', {
     headers: { 'Idempotency-Key': randomUUID() },
     data: {
-      title: `Publication evidence ${suffix}`,
+      title,
       content: '# Publication evidence\n',
       content_type: 'text/markdown',
       path: `published/evidence-${suffix}.md`,
@@ -22,13 +24,14 @@ async function createPublication(request: import('@playwright/test').APIRequestC
     headers: { 'Idempotency-Key': randomUUID() },
     data: {
       document_id: createdDocument.document_id,
-      slug: `evidence-${suffix}`,
+      slug,
       access_policy: 'unlisted',
     },
   })
   expect(publication.ok(), await publication.text()).toBeTruthy()
   // SAFETY: POST /api/v1/publications returns publication entity with publication_id
-  return (await publication.json()) as { publication_id: string; document_id: string }
+  const issued = (await publication.json()) as { publication_id: string; document_id: string }
+  return { ...issued, title, slug }
 }
 
 async function createChatThread(request: import('@playwright/test').APIRequestContext) {
@@ -229,15 +232,30 @@ test('compact document chat stays contained across supported inspector widths an
   const handle = page.locator('.resize-handle[aria-label="Resize right sidebar"]')
   await expect(handle).toBeVisible()
 
-  const sampleWidths = [290, 320, 480, 510, 720]
-  for (const width of sampleWidths) {
-    await page.evaluate((targetWidth) => {
-      const stored = JSON.parse(localStorage.getItem('sangam.theme-preferences') || '{}')
-      stored.rightWidth = targetWidth
-      localStorage.setItem('sangam.theme-preferences', JSON.stringify(stored))
-      window.dispatchEvent(new Event('storage'))
+  const toolbar = page.locator('.inspector-chat-toolbar')
+  const breakpoint = await chatSurface.evaluate((surface) => {
+    const rail = surface.closest('.document-inspector')
+    const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize)
+    return 22 * rootFontSize + Math.round((rail?.getBoundingClientRect().width ?? 0) - surface.clientWidth)
+  })
+  for (const width of [290, 320, breakpoint - 1, breakpoint + 1, 480, 510, 720]) {
+    await page.evaluate((rightWidth) => {
+      localStorage.setItem(
+        'sangam.workspace-preferences.v1',
+        JSON.stringify({ rightWidth, rightVisible: true, rightTab: 'chat' }),
+      )
     }, width)
+    await page.reload()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(width))
     await expectChatToFit()
+    await expect(toolbar).toHaveCSS('flex-wrap', width < breakpoint ? 'wrap' : 'nowrap')
+    await expect(chatSurface.getByRole('button', { name: 'Open full chat' })).toBeInViewport()
+    if (width === 290) {
+      await chatSurface.screenshot({
+        path: testInfo.outputPath('compact-chat-290px.png'),
+        animations: 'disabled',
+      })
+    }
 
     const overflows = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -247,9 +265,11 @@ test('compact document chat stays contained across supported inspector widths an
 
   await handle.focus()
   await page.keyboard.press('Home')
+  await expect(handle).toHaveAttribute('aria-valuenow', '290')
   await expectChatToFit()
 
   await page.keyboard.press('End')
+  await expect(handle).toHaveAttribute('aria-valuenow', '720')
   await expectChatToFit()
 
   await page.keyboard.press('ArrowRight')
@@ -859,9 +879,10 @@ test('failed chat effects are recoverable, dismissible, bounded, and save eviden
 })
 
 test('publication dashboard filters and manages workspace publications', async ({ page, request }) => {
-  await createPublication(request)
+  const published = await createPublication(request)
+  const other = await createPublication(request)
   await page.goto('/publications')
-  const card = page.locator('.publication-card').filter({ hasText: 'Publication evidence' }).first()
+  const card = page.locator('.publication-card').filter({ hasText: published.title })
   await expect(card).toBeVisible()
   await expect(card).toContainText('unlisted')
   await expect(card).toContainText('Live')
@@ -873,6 +894,17 @@ test('publication dashboard filters and manages workspace publications', async (
   await card.getByRole('button', { name: 'Edit' }).click()
   const dialog = page.getByRole('dialog', { name: /Edit Publication evidence/ })
   await expect(dialog).toBeVisible()
+  const slug = dialog.getByRole('textbox', { name: 'Slug' })
+  await slug.fill('invalid slug')
+  await dialog.getByRole('button', { name: 'Save publication' }).click()
+  await expect(slug).toBeFocused()
+  await expect(slug).toHaveAccessibleDescription(/Use 1 to 64 lowercase letters/)
+  await slug.fill(other.slug)
+  await dialog.getByRole('button', { name: 'Save publication' }).click()
+  await expect(slug).toBeFocused()
+  await expect(slug).toHaveAccessibleDescription('That publication slug is already in use')
+  await slug.fill(published.slug)
+  await expect(slug).toHaveAttribute('aria-invalid', 'false')
   await dialog.getByLabel('Access policy').selectOption('private')
   await dialog.getByRole('button', { name: 'Save publication' }).click()
   await expect(dialog).toBeHidden()

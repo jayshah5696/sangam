@@ -234,7 +234,7 @@ test('narrow PDF reader fits the viewport and opens research in the inspector sh
   await page.getByRole('button', { name: 'Open document inspector' }).click()
   await page.getByRole('tab', { name: 'research' }).click()
   await expect(page.getByRole('region', { name: 'PDF research' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Close document inspector' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Document inspector' })).toBeVisible()
 })
 
 test('PDF selection dismisses cleanly during scroll and follows the selected page', async ({
@@ -342,7 +342,7 @@ test('touch PDF reader supports selection, annotation, and citation navigation',
   await page.getByRole('button', { name: /Save annotation/ }).tap()
   await expect(page.getByText('New annotation')).toHaveCount(0)
 
-  await expect(page.getByRole('button', { name: 'Close document inspector' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Document inspector' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open document inspector' })).toHaveCount(0)
   await page.getByRole('tab', { name: 'research' }).tap()
   await expect(page.getByRole('region', { name: 'PDF research' })).toBeVisible()

@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 
 export interface ModalDialogProps {
   title?: string
   ariaLabel?: string
   ariaLabelledBy?: string
   className?: string
+  inert?: boolean
   onClose: () => void
   children: ReactNode
   /** Keep children mounted while closed when a caller owns an editable draft. */
@@ -21,6 +22,7 @@ export function ModalDialog({
   ariaLabel,
   ariaLabelledBy,
   className = '',
+  inert,
   onClose,
   children,
   open = true,
@@ -29,40 +31,26 @@ export function ModalDialog({
   const generatedId = useId()
   const headingId = ariaLabelledBy || (title ? generatedId : undefined)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
+    const dialog = dialogRef.current
+    if (!dialog) return
     const active = document.activeElement
     const trigger = active instanceof HTMLElement ? active : null
-    const dialog = dialogRef.current
-    if (dialog && !dialog.open) {
-      if (dialog.showModal) {
-        dialog.showModal()
-      } else {
-        dialog.setAttribute('open', '')
-      }
-    }
-    const hasAutofocus = dialog?.querySelector<HTMLElement>('[autofocus], [data-autofocus]')
-    if (hasAutofocus) {
-      hasAutofocus.focus()
+    if (dialog.showModal) {
+      dialog.showModal()
     } else {
-      const firstFocusable = dialog?.querySelector<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
-      )
-      firstFocusable?.focus()
+      dialog.setAttribute('open', '')
+      dialog
+        .querySelector<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
+        )
+        ?.focus()
     }
-
-    const handleNativeKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        onClose()
-      }
-    }
-    dialog?.addEventListener('keydown', handleNativeKeyDown)
+    dialog.querySelector<HTMLElement>('[autofocus], [data-autofocus]')?.focus()
 
     return () => {
-      dialog?.removeEventListener('keydown', handleNativeKeyDown)
-      if (dialog && dialog.open) {
+      if (dialog.open) {
         if (dialog.close) {
           dialog.close()
         } else {
@@ -73,7 +61,7 @@ export function ModalDialog({
         trigger.focus()
       }
     }
-  }, [onClose, open])
+  }, [open])
 
   return (
     <dialog
@@ -83,38 +71,23 @@ export function ModalDialog({
       aria-modal="true"
       aria-label={ariaLabel}
       aria-labelledby={headingId}
+      inert={inert}
       onCancel={(event) => {
         event.preventDefault()
         event.stopPropagation()
         onClose()
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (event.target !== event.currentTarget) return
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom)
           onClose()
-        }
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (!event.currentTarget.showModal && event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault()
           event.stopPropagation()
           onClose()
-          return
-        }
-        if (event.key !== 'Tab') return
-        const controls = [
-          ...event.currentTarget.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]',
-          ),
-        ].filter((control) => control.tabIndex >= 0 && control.checkVisibility({ visibilityProperty: true }))
-        if (controls.length === 0) return
-        const first = controls[0]
-        const last = controls.at(-1)
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault()
-          last?.focus()
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault()
-          first?.focus()
         }
       }}
     >

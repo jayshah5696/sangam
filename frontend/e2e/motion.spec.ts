@@ -127,10 +127,9 @@ test.describe('Restrained motion language and workbench interactions', () => {
       expect(box).not.toBeNull()
       expect(box!.width).toBeLessThanOrEqual(390)
 
-      const backdrop = page.locator('.sidebar-backdrop')
-      await expect(backdrop).toBeVisible()
-      await backdrop.click({ position: { x: 360, y: 400 } })
+      await page.mouse.click(370, 400)
       await expect(sidebar).not.toBeVisible()
+      await expect(revealBtn).toBeFocused()
     })
 
     test('mobile inspector drawer opens within viewport and closes on backdrop click', async ({
@@ -165,10 +164,9 @@ test.describe('Restrained motion language and workbench interactions', () => {
       await expect(toggle).toBeFocused()
 
       await toggle.click()
-      const backdrop = page.locator('.inspector-backdrop')
-      await expect(backdrop).toBeVisible()
-      await backdrop.click({ position: { x: 10, y: 10 } })
+      await page.mouse.click(10, 10)
       await expect(inspector).not.toBeVisible()
+      await expect(toggle).toBeFocused()
     })
 
     test('inspector changes from a desktop rail to a modal sheet at the 900px boundary', async ({

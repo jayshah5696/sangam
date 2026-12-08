@@ -1,3 +1,4 @@
+import { isComposingKey } from '../../keyboard'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -165,6 +166,7 @@ export function TextSelectionToolbar({
             value={commentBody}
             onChange={(e) => setCommentBody(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposingKey(e.nativeEvent)) return
               if (e.key === 'Enter' && commentBody.trim() && !isSubmittingComment) {
                 e.preventDefault()
                 void handleSaveComment()

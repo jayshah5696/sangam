@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Activity, AlertTriangle, Bot, KeyRound, Pencil, RefreshCw, ShieldOff, X } from 'lucide-react'
@@ -892,6 +892,10 @@ function AgentTokenEditor({
   )
   const [prefixes, setPrefixes] = useState<ScopePrefixes>(() => prefixesFromScopes(token.scopes))
   const [sensitiveConfirmed, setSensitiveConfirmed] = useState(false)
+  const writePrefixErrorId = useId()
+  const writePrefixRef = useRef<HTMLInputElement>(null)
+  const capabilitiesRef = useRef<HTMLFieldSetElement>(null)
+  const sensitiveConfirmationRef = useRef<HTMLInputElement>(null)
   const scopes = buildTokenScopes(selected, prefixes)
   const selectedSensitiveCapabilities = sensitiveCapabilities(selected)
   const hasMutations = [...selected].some((capability) => mutationCapabilities.has(capability))
@@ -922,8 +926,18 @@ function AgentTokenEditor({
         className="agent-token-form"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!label.trim() || selected.size === 0 || writePrefixMissing || sensitiveConfirmationMissing)
+          if (writePrefixMissing) {
+            writePrefixRef.current?.focus()
             return
+          }
+          if (selected.size === 0) {
+            capabilitiesRef.current?.querySelector('input')?.focus()
+            return
+          }
+          if (sensitiveConfirmationMissing) {
+            sensitiveConfirmationRef.current?.focus()
+            return
+          }
           onSave({
             expected_version: token.version,
             label,
@@ -947,7 +961,7 @@ function AgentTokenEditor({
 
         <label>
           <span>Token label</span>
-          <input required value={label} onChange={(event) => setLabel(event.target.value)} />
+          <input required pattern=".*\S.*" value={label} onChange={(event) => setLabel(event.target.value)} />
         </label>
         <div className="agent-token-expiration-field">
           <div className="agent-token-expiration-header">
@@ -1024,14 +1038,18 @@ function AgentTokenEditor({
           <label>
             <span>Write path prefix</span>
             <input
+              ref={writePrefixRef}
               value={prefixes.write}
               aria-invalid={writePrefixMissing}
+              aria-describedby={writePrefixMissing ? writePrefixErrorId : undefined}
               onChange={(event) => setPrefixes((current) => ({ ...current, write: event.target.value }))}
             />
-            {writePrefixMissing && <small>A prefix is required for mutation capabilities.</small>}
+            {writePrefixMissing && (
+              <small id={writePrefixErrorId}>A prefix is required for mutation capabilities.</small>
+            )}
           </label>
         </div>
-        <fieldset>
+        <fieldset ref={capabilitiesRef}>
           <legend>Capabilities</legend>
           <div className="capability-grid">
             {capabilities.map((capability) => (
@@ -1064,6 +1082,7 @@ function AgentTokenEditor({
               <strong>Confirm high-impact access</strong>
               <label>
                 <input
+                  ref={sensitiveConfirmationRef}
                   type="checkbox"
                   checked={sensitiveConfirmed}
                   onChange={(event) => setSensitiveConfirmed(event.target.checked)}
@@ -1084,7 +1103,7 @@ function AgentTokenEditor({
           </p>
         )}
         <div className="agent-token-edit-actions">
-          <button className="primary-button" disabled={pending || selected.size === 0 || writePrefixMissing}>
+          <button className="primary-button" disabled={pending}>
             {pending
               ? isCurrentlyExpired
                 ? 'Renewing…'

@@ -70,7 +70,10 @@ export function WorkbenchView({ routeDocumentId }: { routeDocumentId: string }) 
               <div
                 key={group.id}
                 className={isActive ? 'mobile-surface-active' : 'mobile-surface-inactive'}
-                aria-hidden={!isActive}
+                id={`mobile-surface-${group.id}`}
+                role="tabpanel"
+                aria-labelledby={`mobile-surface-tab-${group.id}`}
+                hidden={!isActive}
               >
                 <EditorGroupView group={group} />
               </div>
@@ -283,16 +286,6 @@ function GroupInspector({ documentId }: { documentId: string }) {
       sheetWasOpenRef.current = true
       sheetTriggerRef.current =
         globalThis.document.activeElement instanceof HTMLElement ? globalThis.document.activeElement : null
-      requestAnimationFrame(() => {
-        if (
-          sessions.getSession(documentId).focusOnOpen ||
-          globalThis.document.activeElement?.closest('.cm-editor')
-        )
-          return
-        globalThis.document
-          .querySelector<HTMLElement>('.document-inspector [role="tab"][aria-selected="true"]')
-          ?.focus()
-      })
       return
     }
     if (!sheetWasOpenRef.current) return
@@ -436,12 +429,6 @@ function GroupInspector({ documentId }: { documentId: string }) {
   }
   return (
     <>
-      <button
-        type="button"
-        className="inspector-backdrop"
-        aria-label="Close document inspector"
-        onClick={() => updatePreferences({ rightVisible: false })}
-      />
       <ResizeHandle
         side="right"
         value={preferences.rightWidth}
@@ -728,6 +715,10 @@ function MobileSurfaceTabItem({
   isActive: boolean
 }) {
   const workbench = useWorkbench()
+  const tabRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (isActive) tabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [isActive])
   const navigate = useNavigate()
   const activeDocId = group.activeTabId
   const docQuery = useQuery({
@@ -743,20 +734,28 @@ function MobileSurfaceTabItem({
   const roleLabel = isPdf ? 'Source' : isDraft ? 'Draft' : `Surface ${index + 1}`
   const title = doc?.title || doc?.path || `Surface ${index + 1}`
 
-  const handleClick = () => {
+  const handleClick = async (restoreFocus: boolean) => {
     workbench.setActiveGroup(group.id)
     if (activeDocId) {
-      void navigate({ to: '/documents/$documentId', params: { documentId: activeDocId } })
+      await navigate({ to: '/documents/$documentId', params: { documentId: activeDocId } })
+      if (restoreFocus) {
+        requestAnimationFrame(() => document.getElementById(`mobile-surface-tab-${group.id}`)?.focus())
+      }
     }
   }
 
   return (
     <button
+      ref={tabRef}
       type="button"
       role="tab"
+      id={`mobile-surface-tab-${group.id}`}
+      aria-controls={`mobile-surface-${group.id}`}
       aria-selected={isActive}
+      tabIndex={isActive ? 0 : -1}
       className={`mobile-surface-tab ${isActive ? 'active' : ''}`}
-      onClick={handleClick}
+      onClick={(event) => void handleClick(event.detail === 0)}
+      onKeyDown={activateTabFromKeyboard}
     >
       {isPdf ? (
         <BookOpen size="var(--icon-detail)" aria-hidden="true" />

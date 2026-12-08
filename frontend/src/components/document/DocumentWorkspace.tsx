@@ -1,3 +1,4 @@
+import { isComposingKey } from '../../keyboard'
 import { extractDraftCitations, checkSourceChanged } from '../../evidenceDependencies'
 import {
   SourceVersionComparisonModal,
@@ -425,6 +426,7 @@ export function DocumentWorkspace({
                     else if (!title) setDraftTitle(document.title)
                   }}
                   onKeyDown={(event) => {
+                    if (isComposingKey(event.nativeEvent)) return
                     if (event.key === 'Enter') {
                       event.preventDefault()
                       event.currentTarget.blur()
