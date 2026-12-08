@@ -7,6 +7,17 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 See the generated notes attached to each GitHub Release.
 
+## [0.14.7] - 2026-12-07
+
+### Fixed
+
+- Keep Enter inside active text composition while editing document titles, comments, and evidence, or using search and the command palette (#605).
+- Keep menus and historical text actions inside the active workspace or inspector dialog. Escape closes the innermost overlay and returns focus to its opener (#605).
+- Support arrow-key navigation in the narrow workbench switcher and reflow compact chat controls as the inspector narrows (#605).
+- Associate token and publication validation errors with the fields users need to correct (#605).
+
+This patch adds no database migrations, security changes, or configuration steps. Follow the [release checklist](docs/operations/release-checklist.md) before upgrading.
+
 ## [0.14.6] - 2026-12-07
 
 ### Added
