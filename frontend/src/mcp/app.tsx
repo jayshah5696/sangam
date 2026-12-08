@@ -1,3 +1,4 @@
+import { isComposingKey } from '../keyboard'
 import { App } from '@modelcontextprotocol/ext-apps'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
@@ -436,6 +437,7 @@ function DocumentApp() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                if (isComposingKey(event.nativeEvent)) return
                 if (event.key === 'Enter' && query.trim() && !controlsDisabled) {
                   event.preventDefault()
                   void enqueue(() => searchDocuments(query), false)

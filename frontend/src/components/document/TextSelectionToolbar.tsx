@@ -1,3 +1,4 @@
+import { isComposingKey } from '../../keyboard'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -34,6 +35,7 @@ export function TextSelectionToolbar({
   pinnedRevisionId,
   selectedText,
   anchor,
+  portalContainer = document.body,
   onDismiss,
   onKeep,
   onFormat,
@@ -47,6 +49,7 @@ export function TextSelectionToolbar({
   pinnedRevisionId?: string
   selectedText: string
   anchor: TextSelectionAnchor
+  portalContainer?: Element
   onDismiss: () => void
   onKeep?: () => Promise<void>
   /** Present for editable Markdown selections. */
@@ -84,7 +87,9 @@ export function TextSelectionToolbar({
       onDismiss()
     }
     const dismissFromKeyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismiss()
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (portalContainer !== document.body) event.preventDefault()
+      dismiss()
     }
     const dismissFromPointer = (event: PointerEvent) => {
       if (event.target instanceof Node && !toolbarRef.current?.contains(event.target)) {
@@ -97,7 +102,7 @@ export function TextSelectionToolbar({
       window.removeEventListener('keydown', dismissFromKeyboard)
       window.removeEventListener('pointerdown', dismissFromPointer, true)
     }
-  }, [onDismiss])
+  }, [onDismiss, portalContainer])
 
   const copy = async (kind: 'text' | 'citation') => {
     const value =
@@ -165,10 +170,12 @@ export function TextSelectionToolbar({
             value={commentBody}
             onChange={(e) => setCommentBody(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposingKey(e.nativeEvent)) return
               if (e.key === 'Enter' && commentBody.trim() && !isSubmittingComment) {
                 e.preventDefault()
                 void handleSaveComment()
               } else if (e.key === 'Escape') {
+                e.preventDefault()
                 e.stopPropagation()
                 setIsCommenting(false)
               }
@@ -263,6 +270,6 @@ export function TextSelectionToolbar({
         </>
       )}
     </div>,
-    document.body,
+    portalContainer,
   )
 }

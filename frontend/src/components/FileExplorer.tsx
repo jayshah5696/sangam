@@ -40,6 +40,7 @@ import {
 } from '../api'
 import { useDocumentSessions } from '../documentSessions'
 import { ModalDialog } from './ui/ModalDialog'
+import { overlayContainer } from './ui/overlayContainer'
 import { preferredSplitDirection } from '../splitPolicy'
 import { findGroup, useWorkbench, useWorkbenchActions } from '../workbench'
 import {
@@ -1352,7 +1353,7 @@ function ExplorerContextMenu({
     >
       {menuItems}
     </div>,
-    globalThis.document.body,
+    overlayContainer(context.anchorElement),
   )
 }
 

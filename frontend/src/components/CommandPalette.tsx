@@ -1,3 +1,4 @@
+import { isComposingKey } from '../keyboard'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -357,6 +358,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
               setSelectedIndex(0)
             }}
             onKeyDown={(event) => {
+              if (isComposingKey(event.nativeEvent)) return
               if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
                 event.preventDefault()
                 moveSelection(event.key)

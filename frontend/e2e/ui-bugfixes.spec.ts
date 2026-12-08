@@ -58,6 +58,49 @@ async function expectNoHorizontalOverflow(page: Page) {
   ).toBeLessThanOrEqual(1)
 }
 
+test('composing Enter keeps document titles in the editor', async ({ page, seededWorkspace, request }) => {
+  const url = `/documents/${seededWorkspace.documentId}`
+  await page.goto(url)
+  const title = page.getByRole('textbox', { name: 'Document title' })
+  await title.fill('日本語の文書')
+  for (const event of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    await title.dispatchEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...event })
+    await expect(title).toBeFocused()
+  }
+  await title.press('Enter')
+  await expect(title).not.toBeFocused()
+  await expect
+    .poll(async () => {
+      const response = await request.get(`/api/v1${url}`)
+      return z.object({ title: z.string() }).parse(await response.json()).title
+    })
+    .toBe('日本語の文書')
+})
+
+test('Escape closes a menu inside the inspector before closing the sheet', async ({
+  page,
+  seededWorkspace,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  const opener = page.getByRole('button', { name: 'Open document inspector' })
+  await opener.click()
+  const sheet = page.getByRole('dialog', { name: 'Document inspector' })
+  const trigger = sheet.getByRole('button', { name: 'Workspace layouts' })
+  await trigger.click()
+  const menu = sheet.getByRole('menu', { name: 'Workspace layouts' })
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await expectNoHorizontalOverflow(page)
+  await capture(page, testInfo, 'inspector-menu')
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(sheet).toBeVisible()
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
+  await expect(opener).toBeFocused()
+})
+
 test('brand and tree counts keep visible labels in accessible names', async ({ page, request }, testInfo) => {
   const folder = `Counted notes ${randomUUID().slice(0, 6)}`
   const createdFolder = await request.post('/api/v1/folders', {
@@ -307,7 +350,7 @@ test('mobile treats split workbench as single surface switcher with companion ba
   request,
   seededWorkspace,
 }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-touch-mobile', 'touch-mobile validation')
+  test.skip(page.viewportSize()?.width !== 390, 'narrow workbench')
 
   const sourcePath = `sources/findings-${randomUUID().slice(0, 8)}.md`
   const sourceResponse = await request.post('/api/v1/documents', {
@@ -373,6 +416,7 @@ test('mobile treats split workbench as single surface switcher with companion ba
   await expect(tabs).toHaveCount(2)
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'false')
+  await expect(tabs.nth(1)).toHaveAttribute('tabindex', '-1')
 
   const companionBar = page.getByRole('region', { name: 'Connected companion surface' })
   await expect(companionBar).toBeVisible()
@@ -381,9 +425,11 @@ test('mobile treats split workbench as single surface switcher with companion ba
 
   await capture(page, testInfo, 'mobile-312-after-draft')
 
-  await tabs.nth(1).click()
+  await tabs.nth(0).press('ArrowRight')
   await expect(page).toHaveURL(new RegExp(`/documents/${sourceData.document_id}`))
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await expect(tabs.nth(1)).toBeFocused()
+  await expect(page.getByRole('tabpanel', { name: /Research Source Note/ })).toBeVisible()
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false')
 
   await expect(companionBar.getByRole('button')).toContainText('Switch to draft:')

@@ -1,3 +1,4 @@
+import { isComposingKey } from '../../keyboard'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -407,6 +408,7 @@ function EvidenceCard({
                 placeholder="Attach a claim or conclusion…"
                 onChange={(e) => setClaimText(e.target.value)}
                 onKeyDown={(e) => {
+                  if (isComposingKey(e.nativeEvent)) return
                   if (e.key === 'Enter') {
                     void commitMetadata(
                       () => onUpdateClaim(claimText, destination),
@@ -456,6 +458,7 @@ function EvidenceCard({
                 placeholder="Add contextual note…"
                 onChange={(e) => setNoteText(e.target.value)}
                 onKeyDown={(e) => {
+                  if (isComposingKey(e.nativeEvent)) return
                   if (e.key === 'Enter') {
                     void commitMetadata(
                       () => onUpdateNote(noteText),

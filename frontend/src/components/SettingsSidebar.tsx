@@ -1,3 +1,4 @@
+import { isComposingKey } from '../keyboard'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -285,6 +286,7 @@ export function SettingsSidebar({
               setSelectedIndex(0)
             }}
             onKeyDown={(event) => {
+              if (isComposingKey(event.nativeEvent)) return
               if (!searchResults.length) return
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault()

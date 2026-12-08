@@ -7,6 +7,7 @@ import { locateEvidencePassage } from '../../evidenceCitation'
 import { useDocumentSessions } from '../../documentSessions'
 import { workspaceEvidenceStore } from '../../workspaceEvidenceState'
 import type { EditorSelectionAnchor } from '../MarkdownEditor'
+import { overlayContainer } from '../ui/overlayContainer'
 import type { TextSelectionAnchor } from './TextSelectionToolbar'
 
 /**
@@ -40,6 +41,7 @@ export function useSourceSelection({
   const [activeSelection, setActiveSelection] = useState<{
     selectedText: string
     anchor: TextSelectionAnchor
+    portalContainer: Element
     sourceContent: string
     revisionId?: string
     occurrence: number
@@ -182,6 +184,7 @@ export function useSourceSelection({
     if (rect.width === 0 && rect.height === 0) return
     setActiveSelection({
       selectedText: text,
+      portalContainer: overlayContainer(container),
       occurrence,
       sourceContent: historical?.content ?? content,
       revisionId:

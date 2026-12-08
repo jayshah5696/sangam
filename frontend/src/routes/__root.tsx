@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useIsFetching, useQuery } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
@@ -28,6 +28,7 @@ import { OPEN_SEARCH_EVENT } from '../savedViews'
 import { useTheme } from '../theme'
 import { useWorkbenchRecovery } from '../workbench'
 import { useMediaQuery } from '../useMediaQuery'
+import { ModalDialog } from '../components/ui/ModalDialog'
 
 type RouterContext = { queryClient: QueryClient }
 type SidebarMode = 'files' | 'search'
@@ -116,13 +117,6 @@ function RootLayout() {
     <div className={`workbench-shell ${sidebarVisible ? '' : 'sidebar-collapsed'}`}>
       {sidebarVisible ? (
         <>
-          {narrowSidebar && (
-            <button
-              className="sidebar-backdrop"
-              aria-label={usesSettingsRail ? 'Close settings sidebar' : 'Close workspace sidebar'}
-              onClick={hideSidebar}
-            />
-          )}
           <PrimarySidebar
             mode={sidebarMode}
             modal={narrowSidebar}
@@ -197,61 +191,10 @@ function PrimarySidebar({
   onSettingsBack: () => void
   style: CSSProperties
 }) {
-  const sidebarRef = useRef<HTMLElement>(null)
-  const onCollapseRef = useRef(onCollapse)
-
-  useEffect(() => {
-    onCollapseRef.current = onCollapse
-  }, [onCollapse])
-
-  useEffect(() => {
-    if (!modal) return
-    const sidebar = sidebarRef.current
-    if (!sidebar) return
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    sidebar.querySelector<HTMLElement>('button, a, input, select')?.focus()
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (settings) return
-        event.preventDefault()
-        event.stopPropagation()
-        onCollapseRef.current()
-        return
-      }
-      if (event.key !== 'Tab') return
-      const focusable = Array.from(
-        sidebar.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled)',
-        ),
-      )
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable.at(-1)
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last?.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first?.focus()
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown)
-      previouslyFocused?.focus()
-    }
-  }, [modal, settings])
-
-  return (
-    <aside
-      ref={sidebarRef}
-      className="primary-sidebar ui-rail ui-rail--inverse"
-      style={style}
-      aria-label={settings ? 'Settings sidebar' : 'Workspace sidebar'}
-      aria-modal={modal || undefined}
-      role={modal ? 'dialog' : undefined}
-    >
+  const label = settings ? 'Settings sidebar' : 'Workspace sidebar'
+  const className = 'primary-sidebar ui-rail ui-rail--inverse'
+  const contents = (
+    <>
       <header className="sidebar-brandbar ui-rail-header">
         <Link to="/" className="sidebar-brand">
           <img src="/sangam-mark.svg" alt="" />
@@ -326,6 +269,15 @@ function PrimarySidebar({
           <SidebarLinks onNavigate={modal ? onCollapse : undefined} />
         </>
       )}
+    </>
+  )
+  return modal ? (
+    <ModalDialog className={className} ariaLabel={label} onClose={onCollapse}>
+      {contents}
+    </ModalDialog>
+  ) : (
+    <aside className={className} style={style} aria-label={label}>
+      {contents}
     </aside>
   )
 }

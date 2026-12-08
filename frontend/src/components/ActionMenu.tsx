@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { overlayContainer } from './ui/overlayContainer'
 
 type ActionMenuProps = {
   label: string
@@ -33,6 +34,7 @@ export function ActionMenu({ label, icon, children, className = '' }: ActionMenu
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  const [container, setContainer] = useState<Element | null>(null)
   const [position, setPosition] = useState<PopoverPosition>({
     top: 0,
     left: 0,
@@ -75,7 +77,7 @@ export function ActionMenu({ label, icon, children, className = '' }: ActionMenu
       }
     }
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         event.preventDefault()
         closeMenu(true)
       }
@@ -138,11 +140,15 @@ export function ActionMenu({ label, icon, children, className = '' }: ActionMenu
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         title={label}
-        onClick={() => setOpen((current) => !current)}
+        onClick={(event) => {
+          setContainer(overlayContainer(event.currentTarget))
+          setOpen((current) => !current)
+        }}
       >
         {icon}
       </button>
       {open &&
+        container &&
         createPortal(
           <div
             ref={menuRef}
@@ -161,7 +167,7 @@ export function ActionMenu({ label, icon, children, className = '' }: ActionMenu
           >
             {children(dismiss)}
           </div>,
-          document.body,
+          container,
         )}
     </>
   )
@@ -179,6 +185,7 @@ export function ActionDialog({ label, icon, children, className = '' }: ActionDi
   const triggerRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  const [container, setContainer] = useState<Element | null>(null)
   const [position, setPosition] = useState<PopoverPosition>({
     top: 0,
     left: 0,
@@ -221,7 +228,7 @@ export function ActionDialog({ label, icon, children, className = '' }: ActionDi
       }
     }
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         event.preventDefault()
         closeDialog(true)
         return
@@ -279,11 +286,15 @@ export function ActionDialog({ label, icon, children, className = '' }: ActionDi
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
         title={label}
-        onClick={() => setOpen((current) => !current)}
+        onClick={(event) => {
+          setContainer(overlayContainer(event.currentTarget))
+          setOpen((current) => !current)
+        }}
       >
         {icon}
       </button>
       {open &&
+        container &&
         createPortal(
           <div
             ref={dialogRef}
@@ -302,7 +313,7 @@ export function ActionDialog({ label, icon, children, className = '' }: ActionDi
           >
             {children(dismiss)}
           </div>,
-          document.body,
+          container,
         )}
     </>
   )
