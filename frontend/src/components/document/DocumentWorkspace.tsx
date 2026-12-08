@@ -727,6 +727,7 @@ export function DocumentWorkspace({
           pinnedRevisionId={activeSelection.revisionId}
           selectedText={activeSelection.selectedText}
           anchor={activeSelection.anchor}
+          portalContainer={activeSelection.portalContainer}
           onDismiss={source.dismissSelection}
           onKeep={() =>
             source.keepSelection(
