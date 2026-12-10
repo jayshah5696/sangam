@@ -84,3 +84,19 @@ export function checkCssViolations(
 
   return violations
 }
+
+/**
+ * Ensure inline JSX Escape key handlers call stopPropagation so nested forms do not dismiss parent overlays.
+ */
+export function checkInlineEscapeViolations(relativePath: string, source: string): string[] {
+  const violations: string[] = []
+  for (const match of source.matchAll(/onKeyDown=\{[\s\S]{0,400}?key\s*===\s*['"]Escape['"][\s\S]{0,200}?\}/g)) {
+    if (!match[0].includes('stopPropagation')) {
+      const lineNumber = source.slice(0, match.index ?? 0).split('\n').length
+      violations.push(
+        `${relativePath}:${lineNumber}: inline onKeyDown Escape handler must call stopPropagation() to avoid dismissing parent overlays`,
+      )
+    }
+  }
+  return violations
+}

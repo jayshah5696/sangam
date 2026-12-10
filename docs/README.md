@@ -8,7 +8,6 @@ scoped AI agents edit ordinary files through one revision-aware API.
 | Document | Audience | Contents |
 | --- | --- | --- |
 | [README](../README.md) | Everyone | Overview, Docker quickstart, and top-level links |
-| [Product context](../PRODUCT.md) | Everyone | Target user, core workflows, product principles, and non-goals |
 | [Architecture](architecture.md) | Operators and contributors | Core concepts, write path, trust model, storage, search, chat, and recovery |
 | [Configuration](configuration.md) | Operators | Server settings, defaults, and production rules |
 
@@ -37,10 +36,6 @@ scoped AI agents edit ordinary files through one revision-aware API.
 | Document | Contents |
 | --- | --- |
 | [Architecture Decision Records](adr/README.md) | Non-obvious invariants, lock ordering, security boundaries, and subsystem trade-offs |
-| [API contract compatibility](api-contract.md) | OpenAPI baseline policy, runtime resource limits, and revision pagination |
-| [Contributing](contributing.md) | Setup, verification gates, and repository conventions |
-| [Coding standards](coding-standards.md) | Enforced Python, TypeScript, CSS, and comment lint rules |
 | [Chat agent evals](chat-evals.md) | Live-model evaluation suite, web fixtures, and source-support grading |
-| [Design system](../DESIGN.md) | Quick-reference visual contract, tokens, and accessibility rules |
-| [UI system](ui-system.md) | Detailed typography, themes, layout, motion, and screenshot verification rules |
-| [Brand identity](brand.md) | Logos, palette definitions, and SVG usage rules |
+| [Design system](../DESIGN.md) | Aesthetic direction, visual grammar, and brand identity |
+| [Repository rules](../AGENTS.md) | Canonical `just` recipes and verification gates |

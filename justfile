@@ -277,6 +277,12 @@ test-frontend-unit args="":
 
 # Exercise browser interactions, optionally passing Playwright projects or filters.
 test-e2e args="":
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    if [[ -z "${SANGAM_E2E_PORT:-}" ]]; then
+      SANGAM_E2E_PORT="$(uv run python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+      export SANGAM_E2E_PORT
+    fi
     pnpm --dir frontend run test:e2e {{ args }}
 
 # Install browser engines and host libraries. Pass an empty deps argument for downloads only.

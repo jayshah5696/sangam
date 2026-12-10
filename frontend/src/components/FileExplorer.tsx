@@ -729,7 +729,10 @@ export function FileExplorerPanel() {
             value={createPath}
             onChange={(event) => setCreatePath(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') setCreateMode(null)
+              if (event.key === 'Escape') {
+                event.stopPropagation()
+                setCreateMode(null)
+              }
             }}
           />
           <button disabled={create.isPending}>Create</button>

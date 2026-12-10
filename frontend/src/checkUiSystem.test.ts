@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkCssViolations } from '../tools/ui-system-rules'
+import { checkCssViolations, checkInlineEscapeViolations } from '../tools/ui-system-rules'
 
 const DEFINED = new Set([
   '--font-ui',
@@ -54,5 +54,12 @@ describe('UI system CSS rules', () => {
     const violations = checkCssViolations('src/styles/test.css', css, DEFINED, false)
     expect(violations).toHaveLength(1)
     expect(violations[0]).toContain('src/styles/test.css:4:')
+  })
+
+  it('requires stopPropagation in inline JSX Escape handlers', () => {
+    const bad = `<input onKeyDown={(event) => { if (event.key === 'Escape') close() }} />`
+    const good = `<input onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }} />`
+    expect(checkInlineEscapeViolations('src/Form.tsx', bad)).toHaveLength(1)
+    expect(checkInlineEscapeViolations('src/Form.tsx', good)).toEqual([])
   })
 })

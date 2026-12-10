@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkCssViolations } from '../tools/ui-system-rules.ts'
+import { checkCssViolations, checkInlineEscapeViolations } from '../tools/ui-system-rules.ts'
 
 const stylesDirectory = new URL('../src/styles/', import.meta.url)
 const sourceDirectory = new URL('../src/', import.meta.url)
@@ -70,6 +70,7 @@ const knownHooks = new Set(
 for (const file of sourceFiles) {
   if (/\.(?:test|spec)\./.test(file)) continue
   const source = await readFile(new URL(file, sourceDirectory), 'utf8')
+  violations.push(...checkInlineEscapeViolations(join('src', file), source))
   for (const match of source.matchAll(/<([a-zA-Z0-9]+)\s+([^>]*\berror-text\b[^>]*)>/g)) {
     if (!/\brole=/.test(match[2])) {
       const lineNumber = source.slice(0, match.index).split('\n').length
