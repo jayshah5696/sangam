@@ -536,10 +536,8 @@ limits also govern writes and drafts.
 
 Outside current scope: simultaneous multi-pane editing, editing PDF bytes,
 binary uploads, OAuth issuance, native MCP Tasks, and other workspace admin
-operations. See the
-[broader technical design](tasks/mcp-sota/02-tech-design-sangam-mcp.md) and
-[ADR 0005](adr/0005-mcp-workspace-bridge-and-app.md). Local host verification
-does not guarantee compatibility with every third-party MCP host.
+operations. See [ADR 0005](adr/0005-mcp-workspace-bridge-and-app.md). Local host
+verification does not guarantee compatibility with every third-party MCP host.
 
 ## Upgrade compatibility
 

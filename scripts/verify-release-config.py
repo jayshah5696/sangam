@@ -8,6 +8,8 @@ from sangam.config import Settings
 ROOT = Path(__file__).resolve().parents[1]
 ENVIRONMENT_NAME = re.compile(r"^\s{6}(SANGAM_[A-Z0-9_]+):", re.MULTILINE)
 ENV_FILE_NAME = re.compile(r"^(SANGAM_[A-Z0-9_]+)=", re.MULTILINE)
+DOC_SETTING_NAME = re.compile(r"`(SANGAM_[A-Z0-9_]+)`")
+DOC_ONLY_COMPOSE_VARS = {"SANGAM_IMAGE"}
 
 
 def main() -> None:
@@ -19,6 +21,11 @@ def main() -> None:
             ENVIRONMENT_NAME.findall((ROOT / "deploy/compose.prod.yaml").read_text())
         ),
     }
+    config_doc = ROOT / "docs" / "configuration.md"
+    if config_doc.exists():
+        inventories["docs/configuration.md"] = (
+            set(DOC_SETTING_NAME.findall(config_doc.read_text())) - DOC_ONLY_COMPOSE_VARS
+        )
     failed = False
     for label, actual in inventories.items():
         missing = sorted(expected - actual)

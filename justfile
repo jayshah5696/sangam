@@ -277,6 +277,12 @@ test-frontend-unit args="":
 
 # Exercise browser interactions, optionally passing Playwright projects or filters.
 test-e2e args="":
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    if [[ -z "${SANGAM_E2E_PORT:-}" ]]; then
+      SANGAM_E2E_PORT="$(uv run python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+      export SANGAM_E2E_PORT
+    fi
     pnpm --dir frontend run test:e2e {{ args }}
 
 # Install browser engines and host libraries. Pass an empty deps argument for downloads only.
@@ -424,9 +430,20 @@ format:
 
 # Verify documentation links, repo references, Markdown style, and Mermaid fences.
 test-docs:
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
     uv run python scripts/verify-docs.py
     node frontend/scripts/verify-mermaid.mjs
-    pnpm --dir frontend exec markdownlint-cli2 "../README.md" "../SECURITY.md" "../AGENTS.md" "../DESIGN.md" "../PRODUCT.md" "../docs/**/*.md"
+    targets=()
+    for f in README.md SECURITY.md AGENTS.md DESIGN.md PRODUCT.md; do
+      if [[ -f "$f" ]]; then targets+=("../$f"); fi
+    done
+    if [[ -d docs ]] && find docs -name '*.md' -print -quit | grep -q .; then
+      targets+=("../docs/**/*.md")
+    fi
+    if [[ ${#targets[@]} -gt 0 ]]; then
+      pnpm --dir frontend exec markdownlint-cli2 "${targets[@]}"
+    fi
 
 # Serve the API and frontend development server with live reload.
 serve backend_port="8000" frontend_port="5173":

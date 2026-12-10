@@ -37,7 +37,7 @@ export const settingsCategories: Array<{
   { id: 'operations', label: 'Operations', description: 'Integrity and recovery', icon: Wrench },
 ]
 
-const settingsSearchIndex: Array<{
+export const settingsSearchIndex: Array<{
   id: string
   category: SettingsCategory
   label: string

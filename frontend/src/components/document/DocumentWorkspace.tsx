@@ -432,6 +432,7 @@ export function DocumentWorkspace({
                       event.currentTarget.blur()
                     }
                     if (event.key === 'Escape') {
+                      event.stopPropagation()
                       setDraftTitle(document.title)
                       event.currentTarget.blur()
                     }

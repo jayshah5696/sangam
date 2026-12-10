@@ -65,7 +65,7 @@ docker run --rm -p 127.0.0.1:8000:8000 \
   -v "$PWD/data/database:/data/database" \
   -v "$PWD/data/workspace:/data/workspace" \
   -v "$PWD/data/backups:/data/backups" \
-  ghcr.io/jayshah5696/sangam:0.14.3
+  ghcr.io/jayshah5696/sangam:0.14.7
 ```
 
 Open <http://127.0.0.1:8000> once the container starts.
@@ -97,24 +97,20 @@ topic below.
 
 | Doc | Contents |
 | --- | --- |
-| [PRODUCT.md](PRODUCT.md) | Target user, core workflows, principles, and non-goals |
 | [docs/architecture.md](docs/architecture.md) | Core concepts, write path, trust model, and storage |
 | [docs/projects.md](docs/projects.md) | Projects, document roles, saved layouts, and API |
 | [docs/project-assignments.md](docs/project-assignments.md) | Persistent project reviews and return briefings |
 | [docs/chat-capabilities.md](docs/chat-capabilities.md) | Chat capabilities, approvals, memory, and editorial review |
 | [docs/mcp.md](docs/mcp.md) | Experimental MCP Code Mode, MCP App, and centralized skills |
-| [.agents/skills/sangam-agent-guide/SKILL.md](.agents/skills/sangam-agent-guide/SKILL.md) | Portable skill for AI agents operating a deployed Sangam instance |
+| `src/sangam/agent_docs.py` | Dynamically hosted `/llms.txt` and `/skills/sangam/SKILL.md` for external agents |
 
 ### Contribute and verify
 
 | Doc | Contents |
 | --- | --- |
-| [docs/contributing.md](docs/contributing.md) | Setup, verification gates, and repository conventions |
+| [AGENTS.md](AGENTS.md) | Repository workflow and verification rules |
+| [DESIGN.md](DESIGN.md) | Visual grammar, design judgment calls, and brand identity |
 | [docs/adr/README.md](docs/adr/README.md) | Architecture Decision Records for non-obvious invariants |
-| [docs/api-contract.md](docs/api-contract.md) | OpenAPI compatibility policy, resource limits, and pagination |
-| [docs/coding-standards.md](docs/coding-standards.md) | Enforced Python, TypeScript, CSS, and comment rules |
-| [DESIGN.md](DESIGN.md) and [docs/ui-system.md](docs/ui-system.md) | Design contract, tokens, layout, and visual verification |
-| [docs/brand.md](docs/brand.md) | Brand identity, logos, and SVG rules |
 | [docs/chat-evals.md](docs/chat-evals.md) | Live chat agent evaluation harness |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 
@@ -130,8 +126,6 @@ just test-docs  # docs links, repo references, Mermaid fences, markdownlint
 just test-e2e   # Playwright browser and accessibility suite
 just check      # full local gate: test, test-docs, compose, distribution, package smoke
 ```
-
-See [docs/contributing.md](docs/contributing.md) for conventions and test gates.
 
 ## Security
 
