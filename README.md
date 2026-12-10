@@ -103,7 +103,7 @@ topic below.
 | [docs/project-assignments.md](docs/project-assignments.md) | Persistent project reviews and return briefings |
 | [docs/chat-capabilities.md](docs/chat-capabilities.md) | Chat capabilities, approvals, memory, and editorial review |
 | [docs/mcp.md](docs/mcp.md) | Experimental MCP Code Mode, MCP App, and centralized skills |
-| [.agents/skills/sangam-agent-guide/SKILL.md](.agents/skills/sangam-agent-guide/SKILL.md) | Portable skill for AI agents operating a deployed Sangam instance |
+| `src/sangam/agent_docs.py` | Dynamically hosted `/llms.txt` and `/skills/sangam/SKILL.md` for external agents |
 
 ### Contribute and verify
 

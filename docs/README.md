@@ -30,7 +30,7 @@ scoped AI agents edit ordinary files through one revision-aware API.
 | [Persistent project reviews](project-assignments.md) | Server-owned review assignments, stale-proposal refresh, and return briefings |
 | [Chat capabilities and durable effects](chat-capabilities.md) | Capability registry, approval lifecycle, saved instructions, facts, history, and editorial review |
 | [MCP document workspace](mcp.md) | Experimental Code Mode tools, self-contained MCP App, centralized skills, and recovery |
-| [Agent operating guide](../.agents/skills/sangam-agent-guide/SKILL.md) | Portable skill for AI agents operating a deployed Sangam instance |
+| [Agent access](operations/agent-access.md) | Scoped tokens, `/llms.txt`, and `/skills/sangam/SKILL.md` served from `src/sangam/agent_docs.py` |
 
 ## Architecture, design, and contributing
 

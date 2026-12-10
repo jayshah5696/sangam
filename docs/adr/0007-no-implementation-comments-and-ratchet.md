@@ -30,9 +30,6 @@ Meanwhile, genuine architectural decisions buried inside one file are hard to di
    - Any file not listed has a budget of `0`. Adding comments above a file's budget fails lint. Removing comments below a file's listed budget also fails lint until the ratchet entry is lowered or deleted, guaranteeing the count only moves downward.
    - After the full-codebase cleanup, all three ratchet baselines start empty (`{"files": {}}`).
 
-4. **Repeatable workflow**
-   - The repository includes the `.agents/skills/delete-comment/SKILL.md` skill so contributors and agents can repeat the categorize -> delete / file issue / move to ADR -> tighten ratchet workflow on any future branch or imported code.
-
 ## Consequences
 
 - New code cannot introduce ad-hoc implementation comments.

@@ -12,7 +12,7 @@ Sangam records non-obvious implementation decisions in this directory instead of
 | [0004](0004-search-passages-pdf-and-publishing.md) | Search passage extraction, PDF durability, and revision-pinned publishing | `service.py`, `search_passages.py`, `pdf_research.py`, `pdf_runtime.py`, `publication.py`, `conditions.py`, `schemas.py` |
 | [0005](0005-mcp-workspace-bridge-and-app.md) | MCP workspace bridge, self-contained App bundle, and draft checkpointing | `mcp_state.py`, `mcp_pdf.py`, `mcp_proposals.py`, `mcp_assistant_app.py`, `mcp_skills.py`, `frontend/src/mcp/` |
 | [0006](0006-frontend-workbench-editor-and-chatkit.md) | Frontend workbench architecture, editor stability, and ChatKit lifecycle | `ChatPanel.tsx`, `WorkbenchView.tsx`, `DocumentWorkspace.tsx`, `MarkdownPreview.tsx`, `PdfViewer.tsx`, `documentSessions.tsx`, `workspaceEvidenceState.ts`, `frontend/src/styles/` |
-| [0007](0007-no-implementation-comments-and-ratchet.md) | Banning implementation comments with ratcheted lint rules | `scripts/check_python_standards.py`, `frontend/tools/oxlint/anti-slop/rules/no-comments.ts`, `frontend/scripts/check-ui-system.mjs`, `.agents/skills/delete-comment/SKILL.md` |
+| [0007](0007-no-implementation-comments-and-ratchet.md) | Banning implementation comments with ratcheted lint rules | `scripts/check_python_standards.py`, `frontend/tools/oxlint/anti-slop/rules/no-comments.ts`, `frontend/scripts/check-ui-system.mjs` |
 
 ## Adding a new ADR
 

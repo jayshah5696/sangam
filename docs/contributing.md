@@ -54,7 +54,6 @@ fragments when renaming sections because the link checker only checks files.
 
 ## Agent contributors
 
-Repository rules for coding agents live in [AGENTS.md](../AGENTS.md). For AI
-agents operating a deployed Sangam instance rather than developing Sangam
-itself, see the skill at
-[.agents/skills/sangam-agent-guide/SKILL.md](../.agents/skills/sangam-agent-guide/SKILL.md).
+Repository rules for coding agents live in [AGENTS.md](../AGENTS.md). External
+AI agents operating a deployed Sangam instance discover `/llms.txt` and
+`/skills/sangam/SKILL.md` directly from the running server (`src/sangam/agent_docs.py`).
