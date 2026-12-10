@@ -1220,3 +1220,104 @@ class ChatCapabilityRegistry:
             elif not grants:
                 return False
         return True
+
+
+@dataclass(frozen=True)
+class WorkspaceChatParityEntry:
+    """Declares how a public WorkspaceAccessService method maps to chat capabilities."""
+
+    capability_id: str | None = None
+    excluded_reason: str | None = None
+    internal_helper: bool = False
+
+
+WORKSPACE_CHAT_PARITY: dict[str, WorkspaceChatParityEntry] = {
+    "list_documents": WorkspaceChatParityEntry(capability_id="search_workspace"),
+    "search_documents": WorkspaceChatParityEntry(capability_id="search_workspace"),
+    "search_pdf_pages": WorkspaceChatParityEntry(capability_id="search_workspace"),
+    "get_document": WorkspaceChatParityEntry(capability_id="read_document"),
+    "get_document_backlinks": WorkspaceChatParityEntry(capability_id="read_document"),
+    "document_publication": WorkspaceChatParityEntry(capability_id="read_document"),
+    "pdf_pages": WorkspaceChatParityEntry(capability_id="read_pdf_page"),
+    "list_annotations": WorkspaceChatParityEntry(capability_id="read_pdf_page"),
+    "write_document": WorkspaceChatParityEntry(capability_id="propose_update"),
+    "validate_proposed_update": WorkspaceChatParityEntry(capability_id="propose_update"),
+    "create_document": WorkspaceChatParityEntry(capability_id="create_document"),
+    "preflight_create_document": WorkspaceChatParityEntry(capability_id="create_document"),
+    "inspect_workspace_organization": WorkspaceChatParityEntry(
+        capability_id="inspect_workspace_organization"
+    ),
+    "list_tags": WorkspaceChatParityEntry(capability_id="inspect_workspace_organization"),
+    "list_folders": WorkspaceChatParityEntry(capability_id="inspect_workspace_organization"),
+    "apply_workspace_organization_plan": WorkspaceChatParityEntry(
+        capability_id="apply_workspace_organization_plan"
+    ),
+    "preflight_organization_plan": WorkspaceChatParityEntry(
+        capability_id="apply_workspace_organization_plan"
+    ),
+    "organization_plan_started": WorkspaceChatParityEntry(
+        capability_id="apply_workspace_organization_plan"
+    ),
+    "create_tag": WorkspaceChatParityEntry(capability_id="apply_workspace_organization_plan"),
+    "create_folder": WorkspaceChatParityEntry(capability_id="apply_workspace_organization_plan"),
+    "move_folder": WorkspaceChatParityEntry(capability_id="apply_workspace_organization_plan"),
+    "update_folder_metadata": WorkspaceChatParityEntry(
+        capability_id="apply_workspace_organization_plan"
+    ),
+    "create_publication": WorkspaceChatParityEntry(capability_id="publish_document"),
+    "preflight_publish_document": WorkspaceChatParityEntry(capability_id="publish_document"),
+    "update_publication": WorkspaceChatParityEntry(capability_id="update_publication"),
+    "preflight_update_publication": WorkspaceChatParityEntry(capability_id="update_publication"),
+    "unpublish": WorkspaceChatParityEntry(capability_id="update_publication"),
+    "expose_publication_revision": WorkspaceChatParityEntry(capability_id="update_publication"),
+    "history": WorkspaceChatParityEntry(capability_id="read_revision_history"),
+    "revision_page": WorkspaceChatParityEntry(capability_id="read_revision_history"),
+    "get_revision": WorkspaceChatParityEntry(capability_id="read_revision_history"),
+    "revision_diff": WorkspaceChatParityEntry(capability_id="read_revision_history"),
+    "create_annotation": WorkspaceChatParityEntry(capability_id="annotate_pdf"),
+    "update_annotation": WorkspaceChatParityEntry(capability_id="annotate_pdf"),
+    "delete_annotation": WorkspaceChatParityEntry(capability_id="annotate_pdf"),
+    "import_pdf": WorkspaceChatParityEntry(
+        excluded_reason="Binary PDF uploads require browser or HTTP multipart input."
+    ),
+    "attach_document_asset": WorkspaceChatParityEntry(
+        excluded_reason="Binary attachment uploads require browser or HTTP multipart input."
+    ),
+    "read_document_asset": WorkspaceChatParityEntry(
+        excluded_reason="Raw binary asset streaming is served to browser previews and downloads."
+    ),
+    "pdf_bytes": WorkspaceChatParityEntry(
+        excluded_reason="Raw PDF bytes are served to the browser viewer and raw downloads."
+    ),
+    "pdf_stream": WorkspaceChatParityEntry(
+        excluded_reason="Raw PDF byte streams are served to HTTP range requests."
+    ),
+    "pdf_stream_info": WorkspaceChatParityEntry(
+        excluded_reason="Raw PDF stream metadata supports HTTP range responses."
+    ),
+    "http_document_read": WorkspaceChatParityEntry(
+        excluded_reason="HTTP ETag and conditional-GET wrapper around get_document."
+    ),
+    "issue_trusted_preview": WorkspaceChatParityEntry(
+        excluded_reason="Trusted preview sessions sign isolated browser iframe origins."
+    ),
+    "rotate_publication_token": WorkspaceChatParityEntry(
+        excluded_reason="Rotating unlisted publication credentials is human-only secret management."
+    ),
+    "annotation_history": WorkspaceChatParityEntry(
+        excluded_reason="Annotation audit history is inspected in the PDF review UI."
+    ),
+    "list_comments": WorkspaceChatParityEntry(
+        excluded_reason="Anchored editorial comments stay in the document review UI."
+    ),
+    "get_comment": WorkspaceChatParityEntry(
+        excluded_reason="Anchored editorial comments stay in the document review UI."
+    ),
+    "create_comment": WorkspaceChatParityEntry(
+        excluded_reason="Anchored editorial comments require browser selection geometry."
+    ),
+    "resolve_comment": WorkspaceChatParityEntry(
+        excluded_reason="Resolving editorial comments stays in the human review UI."
+    ),
+    "audited": WorkspaceChatParityEntry(internal_helper=True),
+}

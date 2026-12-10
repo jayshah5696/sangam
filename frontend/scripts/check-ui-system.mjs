@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { checkCssViolations } from '../tools/ui-system-rules.ts'
 
 const stylesDirectory = new URL('../src/styles/', import.meta.url)
 const sourceDirectory = new URL('../src/', import.meta.url)
@@ -7,21 +8,6 @@ const cssRatchetUrl = new URL('./css-comment-ratchet.json', import.meta.url)
 const files = (await readdir(stylesDirectory)).filter((file) => file.endsWith('.css'))
 const violations = []
 const definedVariables = new Set()
-const forbidden = [
-  [/font-size:\s*[\d.]+px\b/g, 'use a semantic text token (raw px font sizes are only allowed in tokens.css)'],
-  [/font-size:\s*[\d.]+rem\b/g, 'use a semantic text token (raw rem font sizes are only allowed in tokens.css)'],
-  [/font-size:\s*clamp\(/g, 'use a display text token defined in tokens.css'],
-  [/font-family:\s*(?:Inter|Georgia|"SFMono-Regular")/g, 'use a semantic font token'],
-  [/font:\s*[^;]*(?:Inter|Georgia|"SFMono-Regular")/g, 'use semantic font tokens in font shorthand'],
-  [/border-radius:\s*(?:5|6|7|8|9|10|11|12|99|999)px\b/g, 'use a semantic radius token'],
-  [
-    /transition(?:-duration|-delay)?:\s*[^;]*\b(?:\d+(?:\.\d+)?m?s|\.\d+s)\b/g,
-    'use a semantic motion token (raw transition durations and delays are only allowed in tokens.css)',
-  ],
-  [/cubic-bezier\(/g, 'use a semantic easing token defined in tokens.css'],
-  [/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g, 'use a semantic color token (raw hex colors are only allowed in tokens.css)'],
-  [/\brgba?\(/g, 'use a semantic color token (raw rgb/rgba colors are only allowed in tokens.css)'],
-]
 
 const cssRatchet = JSON.parse(await readFile(cssRatchetUrl, 'utf8')).files ?? {}
 const seenCssKeys = new Set()
@@ -63,20 +49,9 @@ for (const staleKey of Object.keys(cssRatchet)) {
 }
 
 for (const [file, source] of sources) {
-  const lines = source.split('\n')
-  for (const [index, line] of lines.entries()) {
-    if (file !== 'tokens.css') {
-      for (const [pattern, guidance] of forbidden) {
-        pattern.lastIndex = 0
-        if (pattern.test(line)) violations.push(`${join('src/styles', file)}:${index + 1}: ${guidance}`)
-      }
-    }
-    for (const match of line.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
-      if (!definedVariables.has(match[1])) {
-        violations.push(`${join('src/styles', file)}:${index + 1}: define ${match[1]} before using it`)
-      }
-    }
-  }
+  violations.push(
+    ...checkCssViolations(join('src/styles', file), source, definedVariables, file === 'tokens.css'),
+  )
 }
 
 const sourceFiles = (await readdir(sourceDirectory, { recursive: true })).filter((file) =>

@@ -71,3 +71,37 @@ def test_verify_docs_accepts_valid_references(tmp_path: Path) -> None:
     )
 
     assert verifier.verify_file(doc, root=tmp_path) == []
+
+
+def test_verify_docs_enforces_adr_index_and_repo_hygiene(tmp_path: Path) -> None:
+    verifier = load_verifier()
+    adr_dir = tmp_path / "docs" / "adr"
+    adr_dir.mkdir(parents=True)
+    (adr_dir / "README.md").write_text("# ADRs\n\n- [0001](0001-first.md)\n", encoding="utf-8")
+    (adr_dir / "0001-first.md").write_text("# First\n", encoding="utf-8")
+    (adr_dir / "0002-orphan.md").write_text("# Orphan\n", encoding="utf-8")
+
+    adr_errors = verifier.check_adr_index(tmp_path)
+    assert any("0002-orphan.md" in error for error in adr_errors)
+
+    hygiene_errors = verifier.check_repo_hygiene(
+        tmp_path,
+        tracked_paths=[
+            "docs/pr-evidence/999/shot.png",
+            "docs/assets/crisp-workspace.png",
+            "docs/assets/chat-capability-lifecycle.html",
+            "docs/assets/scratch.png",
+            ".audit/log.tsv",
+            "AUDIT.md",
+            ".jules/bolt.md",
+            ".Jules/bolt.md",
+        ],
+    )
+    joined = "\n".join(hygiene_errors)
+    assert "docs/pr-evidence/999/shot.png" in joined
+    assert "docs/assets/scratch.png" in joined
+    assert ".audit/log.tsv" in joined
+    assert "AUDIT.md" in joined
+    assert "case-insensitive path collision" in joined
+    assert "docs/assets/crisp-workspace.png" not in joined
+    assert "docs/assets/chat-capability-lifecycle.html" not in joined
