@@ -1,6 +1,6 @@
 """The chat loop from tool call to applied effect, with a model that scripts its own tool calls.
 
-The fake model in test_phase_seven_chat.py only returns text. This one can also call a tool, so
+The fake model in test_chat.py only returns text. This one can also call a tool, so
 these tests cover what that one cannot: the run stops at a durable effect, the browser decides,
 and the run resumes with the stored result.
 """
@@ -15,7 +15,7 @@ import pytest
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
 from test_chat_capability_lifecycle import set_chat_autonomy
-from test_phase_seven_chat import chatkit_request, create_thread_with_model
+from test_chat import chatkit_request, create_thread_with_model
 
 from sangam.chat_models import Call, Say, ScriptedModelProvider, Step
 

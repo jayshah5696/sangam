@@ -1,6 +1,6 @@
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
-from test_mcp_slice import rpc
+from test_mcp_workspace import rpc
 
 from sangam.api import create_app
 

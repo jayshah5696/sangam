@@ -10,7 +10,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from test_phase_five_pdf_research import import_pdf, text_pdf
+from test_pdf_research import import_pdf, text_pdf
 
 from sangam.db import utc_now
 from sangam.errors import ConflictError

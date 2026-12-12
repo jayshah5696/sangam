@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from chatkit.types import UserMessageItem, UserMessageTextContent
 from pydantic import ValidationError as SchemaError
-from test_phase_seven_chat import create_thread, install_fake_model, send_user_message
+from test_chat import create_thread, install_fake_model, send_user_message
 
 from sangam.chat_context import ChatRequestContext
 from sangam.chat_continuity import ChatContinuityService, HistorySearch, TaskDraft, TaskNote

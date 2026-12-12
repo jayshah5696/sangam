@@ -7,8 +7,8 @@ from agents.tool_context import ToolContext
 from chatkit.agents import AgentContext
 from conftest import headers, issue_agent_token, run_in_app
 from fastapi.testclient import TestClient
-from test_phase_five_pdf_research import import_pdf, text_pdf
-from test_phase_seven_chat import create_test_run, create_thread
+from test_pdf_research import import_pdf, text_pdf
+from test_chat import create_test_run, create_thread
 
 from sangam.chat_context import ChatRequestContext
 from sangam.errors import (

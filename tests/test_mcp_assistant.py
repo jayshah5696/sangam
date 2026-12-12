@@ -14,8 +14,8 @@ import pytest
 from agents.models.interface import ModelProvider
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
-from test_mcp_slice import execute, seed
-from test_phase_seven_chat import _RecordingResponsesModel, install_fake_model
+from test_mcp_workspace import execute, seed
+from test_chat import _RecordingResponsesModel, install_fake_model
 
 from sangam.api import create_app
 from sangam.chat_context import ChatRequestContext

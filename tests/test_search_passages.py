@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import headers
 from fastapi.testclient import TestClient
-from test_phase_five_pdf_research import import_pdf, text_pdf
+from test_pdf_research import import_pdf, text_pdf
 
 
 def create(client: TestClient, key: str, **body: object) -> dict:
