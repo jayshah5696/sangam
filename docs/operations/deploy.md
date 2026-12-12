@@ -25,8 +25,7 @@ just check      # CI minus browser tests and Docker: test, docs, restore drill, 
 
 CI runs these same recipes, so `just check` plus `just test-e2e` and `just docker-smoke`
 covers every CI job. These live proofs are manual because they run in no workflow:
-`just verify-projects`, `just verify-input-failures`, `just verify-security`,
-`just verify-behavior`, `just verify-eval`, and, with a provider key,
+`just verify-security`, `just verify-behavior`, `just verify-eval`, and, with a provider key,
 `just verify-assignments`, `just verify-mcp-assistant`, and `just verify-continuity`.
 
 Set only the values you need to override in `.env`. The example file uses

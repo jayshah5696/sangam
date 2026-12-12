@@ -192,13 +192,16 @@ def main() -> None:
         failure_statuses = []
         for target in (attachment, attachments):
             permissions = target.stat().st_mode
-            target.chmod(0)
             key = idempotency_key()
+            target.chmod(0)
             try:
-                failed = api.post("/backups", headers={"Idempotency-Key": key})
-                assert failed.status_code == 500, failed.text
-                assert not list(backup_root.glob(".sangam-backup-*"))
-                failure_statuses.append(failed.status_code)
+                if os.access(target, os.R_OK):
+                    failure_statuses.append("skipped: this process bypasses file permissions")
+                else:
+                    failed = api.post("/backups", headers={"Idempotency-Key": key})
+                    assert failed.status_code == 500, failed.text
+                    assert not list(backup_root.glob(".sangam-backup-*"))
+                    failure_statuses.append(failed.status_code)
             finally:
                 target.chmod(permissions)
             recovered = api.post("/backups", headers={"Idempotency-Key": key})

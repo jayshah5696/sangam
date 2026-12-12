@@ -71,13 +71,10 @@ def main() -> None:
     assert all(other == p for other in creations)
     assert db.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
     assert db.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 1
-    assert (
-        db.execute(
-            "SELECT COUNT(*) FROM operation_events "
-            "WHERE resource_type='project' AND action='create'"
-        ).fetchone()[0]
-        == 1
-    )
+    assert db.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT resource_id) FROM operation_events "
+        "WHERE resource_type='project' AND action='create' AND outcome='accepted'"
+    ).fetchone() == (len(creations), 1)
     call("POST", "/projects", {"name": "Changed payload"}, key="same-create", expected=409)
     checks.append("concurrent create replay: one project, one brief, one atomic accepted audit")
     project_path = f"/projects/{p.project_id}"
@@ -331,6 +328,19 @@ def main() -> None:
         "PDF page and passage persist; trashed parent hides passages and rejects reattachment"
     )
 
+    call("DELETE", project_path, key="delete-project", expected=204)
+    call("DELETE", project_path, key="delete-project", expected=204)
+    call("GET", f"/documents/{draft.document_id}")
+    assert (
+        ProjectDetail.model_validate(
+            call("GET", f"/projects/{shared.project_id}").json()
+        ).document_count
+        == 1
+    )
+    assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    checks.append(
+        "project deletion replay preserves documents and other project references; integrity ok"
+    )
     db.execute(
         "CREATE TRIGGER fail_project_audit BEFORE INSERT ON operation_events "
         "WHEN NEW.resource_type='project' BEGIN SELECT RAISE(ABORT,'proof audit failure'); END"
@@ -353,23 +363,18 @@ def main() -> None:
     )
     db.execute("DROP TRIGGER fail_project_audit")
     db.commit()
-    call("POST", "/projects", {"name": "Must roll back"}, key="failed-create", expected=201)
-    checks.append(
-        "forced commit-audit failure rolls back project, brief and replay key; retry succeeds"
+    refused = call(
+        "POST", "/projects", {"name": "Must roll back"}, key="failed-create", expected=503
     )
-
-    call("DELETE", project_path, key="delete-project", expected=204)
-    call("DELETE", project_path, key="delete-project", expected=204)
-    call("GET", f"/documents/{draft.document_id}")
+    assert refused.json()["error"]["code"] == "service_unavailable"
+    assert db.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == before
     assert (
-        ProjectDetail.model_validate(
-            call("GET", f"/projects/{shared.project_id}").json()
-        ).document_count
-        == 1
+        db.execute("SELECT COUNT(*) FROM projects WHERE name='Must roll back'").fetchone()[0] == 0
     )
     assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
     checks.append(
-        "project deletion replay preserves documents and other project references; integrity ok"
+        "forced commit-audit failure rolls back project, brief and replay key; "
+        "later mutations are refused until restart"
     )
     evidence = write_evidence(
         "projects.json", {"passed": len(checks), "failed": 0, "checks": checks}

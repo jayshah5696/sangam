@@ -112,7 +112,7 @@ smoke-package:
     ./scripts/smoke-package.sh
 
 # Run what CI runs, minus browser tests and the Docker smoke and scan, via the same recipes.
-check: test test-docs verify-restore-drill verify-mcp verify-api-reliability verify-app-invocations verify-negative validate-compose check-distribution smoke-package
+check: test test-docs verify-restore-drill verify-mcp verify-api-reliability verify-projects verify-input-failures verify-app-invocations verify-negative validate-compose check-distribution smoke-package
 
 # Run only the Python service and API tests.
 test-backend args="":

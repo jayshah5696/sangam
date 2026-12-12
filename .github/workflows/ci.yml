@@ -75,9 +75,11 @@ jobs:
         run: just test-docs
       - name: Live MCP protocol, Monty, App resource, and write recovery
         run: just verify-mcp
-      - name: Live API reliability, mini-app invocation, and negative harness proofs
+      - name: Live API reliability, projects, input failures, mini-app invocation, and negative harness proofs
         run: |
           just verify-api-reliability
+          just verify-projects
+          just verify-input-failures
           just verify-app-invocations
           just verify-negative
       - name: Upload MCP verification evidence
