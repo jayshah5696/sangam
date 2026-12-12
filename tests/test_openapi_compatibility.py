@@ -1,11 +1,19 @@
 """Contract policy examples: fail on incompatible edits and explain their locations."""
 
+import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
-from sangam.openapi_compatibility import compare_contracts
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "openapi_compatibility.py"
+spec = importlib.util.spec_from_file_location("openapi_compatibility", SCRIPT)
+assert spec is not None and spec.loader is not None
+openapi_compatibility = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = openapi_compatibility
+spec.loader.exec_module(openapi_compatibility)
+compare_contracts = openapi_compatibility.compare_contracts
 
 FIXTURES = Path(__file__).parent / "fixtures" / "openapi"
 
