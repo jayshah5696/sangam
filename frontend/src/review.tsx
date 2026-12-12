@@ -35,7 +35,7 @@ export function reviewableProposals<T extends ProposalStatus>(proposals: T[]): T
 }
 
 export async function refreshReviewQueries(queryClient: ReviewQueryClient, documentId: string) {
-  await queryClient.invalidateQueries({ queryKey: queryKeys.chat.workspaceReviewProposals })
+  await queryClient.invalidateQueries({ queryKey: queryKeys.chat.proposalsRoot })
   await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
   await queryClient.invalidateQueries({ queryKey: queryKeys.document.detail(documentId) })
 }
@@ -45,7 +45,7 @@ export function ReviewInbox() {
     queryKey: queryKeys.chat.workspaceReviewProposals,
     queryFn: () => api.listChatProposals(),
   })
-  const documents = useQuery({ queryKey: queryKeys.documents.root, queryFn: api.listDocuments })
+  const documents = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
   const reviewable = reviewableProposals(proposals.data ?? [])
   const documentsById = useMemo(
     () => new Map((documents.data ?? []).map((document) => [document.document_id, document])),
@@ -160,7 +160,7 @@ function ProposalCard({
       api.dismissChatProposal(proposal.proposal_id, dismissalNote ?? reason),
     onSuccess: async () => {
       setReason('')
-      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.workspaceReviewProposals })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.proposalsRoot })
     },
   })
   const document = documentQuery.data

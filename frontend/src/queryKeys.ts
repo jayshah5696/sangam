@@ -53,6 +53,7 @@ export const queryKeys = {
       ['chat-source', threadId, itemId, offset] as const,
     effects: (threadId: string | null | undefined) => ['chat-effects', threadId] as const,
     effectsSummary: (threadId: string | null | undefined) => ['chat-effects-summary', threadId] as const,
+    proposalsRoot: ['chat-proposals'] as const,
     workspaceReviewProposals: ['chat-proposals', 'workspace-review'] as const,
     proposals: (documentId: string | null | undefined, threadId: string | null | undefined) =>
       ['chat-proposals', documentId, threadId] as const,
