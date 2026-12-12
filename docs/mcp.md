@@ -188,6 +188,18 @@ Set `content_type="text/html"` and use an `.html` path when creating a page.
 In the App, choose **HTML** under **Document format**. The App opens the page
 as editable source. Code Mode uses the same revision checks for HTML and Markdown.
 
+In the App, switch from **Source** to **Preview** to render the current draft.
+The preview uses the same sanitized, script-free HTML viewer as Sangam. Switch
+back to **Source** to keep editing. **Save** commits a document revision.
+
+With a scoped `publish` grant, open **Publication**, enter a slug, and select
+**Private (administrators)** or **Public (anyone)**. **Publish revision** publishes
+the displayed saved revision. Later saves leave the published revision in place
+until you choose **Update publication**. **Unpublish** withdraws it. After a
+lost response, **Retry publication change** repeats the exact request. If
+another client changed the publication, reload its current version before
+applying your change. Manage unlisted links in the main Sangam app.
+
 ```python
 page = await documents_create(
     title="Launch page",

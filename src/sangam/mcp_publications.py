@@ -10,6 +10,7 @@ from sangam.application import ApplicationServices
 from sangam.capabilities import Capability
 from sangam.errors import SangamError
 from sangam.idempotency import IdempotencyStore, request_hash
+from sangam.mcp_errors import McpMutationError
 from sangam.mcp_models import (
     CreatePublication,
     GetPublication,
@@ -27,13 +28,16 @@ class PublicationOperations:
         self.services, self.state = services, state
 
     def invoke(
-        self, principal: Principal, query: PublicationOperation, execution_key: str
+        self, principal: Principal, query: PublicationOperation, execution_key: str | None = None
     ) -> JsonValue:
         principal = self.services.identity.reauthorize(principal)
         access = self.services.workspace_access
         if isinstance(query, GetPublication):
             publication = access.document_publication(principal, query.document_id)
-            self.state.dependency(principal, execution_key, query.document_id, Capability.PUBLISH)
+            if execution_key is not None:
+                self.state.dependency(
+                    principal, execution_key, query.document_id, Capability.PUBLISH
+                )
             return (
                 PublicationState.model_validate(publication).model_dump(mode="json")
                 if publication
@@ -47,10 +51,15 @@ class PublicationOperations:
         )
         document = self.services.documents.get_document(document_id)
         self.services.authorization.require(principal, Capability.PUBLISH, document.path)
-        self.state.dependency(principal, execution_key, document_id, Capability.PUBLISH)
-        self.state.before_write(
-            principal, execution_key, query.operation_key, document_id, resource_type="publication"
-        )
+        if execution_key is not None:
+            self.state.dependency(principal, execution_key, document_id, Capability.PUBLISH)
+            self.state.before_write(
+                principal,
+                execution_key,
+                query.operation_key,
+                document_id,
+                resource_type="publication",
+            )
 
         mutate: Callable[[], Publication]
         if isinstance(query, CreatePublication):
@@ -87,7 +96,7 @@ class PublicationOperations:
             )
         digest = request_hash(query.model_dump(exclude={"operation_key"}))
 
-        def record_commit(connection: sqlite3.Connection) -> None:
+        def committed_id(connection: sqlite3.Connection) -> str | None:
             record = IdempotencyStore.lookup(
                 connection, actor_id=principal.actor_id, key=query.operation_key
             )
@@ -97,10 +106,26 @@ class PublicationOperations:
                 and record.operation == kind
                 and record.request_hash == digest
             ):
+                return record.resource_id
+            return None
+
+        if execution_key is None:
+            try:
+                publication = mutate()
+            except SangamError as error:
+                with self.state.database.connection() as connection:
+                    committed = committed_id(connection)
+                raise McpMutationError(
+                    error, query.operation_key, "committed" if committed else "rejected"
+                ) from error
+            return PublicationState.model_validate(publication).model_dump(mode="json")
+
+        def record_commit(connection: sqlite3.Connection) -> None:
+            if resource_id := committed_id(connection):
                 connection.execute(
                     "UPDATE mcp_execution_writes SET outcome='committed', resource_id=? "
                     "WHERE actor_id=? AND execution_key=? AND operation_key=?",
-                    (record.resource_id, principal.actor_id, execution_key, query.operation_key),
+                    (resource_id, principal.actor_id, execution_key, query.operation_key),
                 )
 
         try:

@@ -135,6 +135,11 @@ class Unpublish(Input):
 PublicationOperation = GetPublication | CreatePublication | UpdatePublication | Unpublish
 
 
+class PublicationApp(Input):
+    type: Literal["publication"]
+    operation: PublicationOperation
+
+
 class PublicationState(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -518,6 +523,7 @@ class RevisionReadApp(ReadDocument, WorkspaceAction):
 
 AppAction = Annotated[
     DocumentCreateApp
+    | PublicationApp
     | AssistantAppAction
     | RefreshWorkspace
     | CheckpointDraft
