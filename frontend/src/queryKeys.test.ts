@@ -59,6 +59,7 @@ describe('queryKeys', () => {
     expect(queryKeys.chat.source('t1', 'i1', 0)).toEqual(['chat-source', 't1', 'i1', 0])
     expect(queryKeys.chat.effects('t1')).toEqual(['chat-effects', 't1'])
     expect(queryKeys.chat.effectsSummary('t1')).toEqual(['chat-effects-summary', 't1'])
+    expect(queryKeys.chat.proposalsRoot).toEqual(['chat-proposals'])
     expect(queryKeys.chat.workspaceReviewProposals).toEqual(['chat-proposals', 'workspace-review'])
     expect(queryKeys.chat.proposals('d1', 't1')).toEqual(['chat-proposals', 'd1', 't1'])
     expect(queryKeys.chat.proposals(null, null)).toEqual(['chat-proposals', null, null])

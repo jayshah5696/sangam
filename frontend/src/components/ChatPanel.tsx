@@ -28,7 +28,7 @@ import { useChatKitScript } from './useChatKitScript'
 import { ChatEffectTray, DurableEffectStatus } from './ChatEffectTray'
 import { ChatInstructions } from './ChatInstructions'
 import { shortId } from '../chatEffectCopy'
-import { appliedChatEffectQueryKeys } from '../chatInvalidation'
+import { appliedChatEffectQueryKeys, chatProposalQueryKeys } from '../chatInvalidation'
 import { queryKeys } from '../queryKeys'
 
 import { CompletionRow } from './chat/CompletionRow'
@@ -231,9 +231,9 @@ export function ChatPanel({
         queryClient.invalidateQueries({ queryKey: queryKeys.chat.memoryRoot }),
         queryClient.invalidateQueries({ queryKey: queryKeys.chat.task(threadId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.chat.profileApplied(threadId) }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.chat.proposals(activeDocument?.document_id ?? null, threadId),
-        }),
+        ...chatProposalQueryKeys(activeDocument?.document_id ?? null, threadId).map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
       ]),
     [activeDocument?.document_id, queryClient, threadId],
   )

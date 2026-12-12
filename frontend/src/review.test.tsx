@@ -143,9 +143,40 @@ describe('review inbox', () => {
 
     await refreshReviewQueries({ invalidateQueries }, 'document-1')
 
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat-proposals', 'workspace-review'] })
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat-proposals'] })
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['documents'] })
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['document', 'document-1'] })
+  })
+
+  it('refreshes chat proposal lists when a proposal is dismissed from the review inbox', async () => {
+    testProposals = [
+      {
+        proposal_id: 'prop-dismiss-test',
+        document_id: 'doc-1',
+        thread_id: 'thread-1',
+        expected_revision_id: 'rev-1',
+        content: 'Proposed text',
+        summary: 'Dismiss me',
+        rationale: null,
+        judgment_needed: null,
+        status: 'pending',
+        applied_revision_id: null,
+        created_at: new Date().toISOString(),
+        applied_at: null,
+        evidence: null,
+        evidence_status: 'not_recorded',
+        citations: [],
+        sources_retrieved: [],
+      },
+    ]
+
+    render(<ReviewInbox />)
+    fireEvent.click(screen.getByRole('button', { name: /^Dismiss$/ }))
+
+    await waitFor(() => {
+      expect(mockDismissChatProposal).toHaveBeenCalledWith('prop-dismiss-test', '')
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat-proposals'] })
+    })
   })
 
   it('renders editorial two-pane questions: what changed, why, supporting citations, and retrieved sources', () => {

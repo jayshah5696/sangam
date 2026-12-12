@@ -35,7 +35,7 @@ export function reviewableProposals<T extends ProposalStatus>(proposals: T[]): T
 }
 
 export async function refreshReviewQueries(queryClient: ReviewQueryClient, documentId: string) {
-  await queryClient.invalidateQueries({ queryKey: queryKeys.chat.workspaceReviewProposals })
+  await queryClient.invalidateQueries({ queryKey: queryKeys.chat.proposalsRoot })
   await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
   await queryClient.invalidateQueries({ queryKey: queryKeys.document.detail(documentId) })
 }
@@ -160,7 +160,7 @@ function ProposalCard({
       api.dismissChatProposal(proposal.proposal_id, dismissalNote ?? reason),
     onSuccess: async () => {
       setReason('')
-      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.workspaceReviewProposals })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.proposalsRoot })
     },
   })
   const document = documentQuery.data
