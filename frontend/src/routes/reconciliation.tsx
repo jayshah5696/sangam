@@ -2,17 +2,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { api, type ReconciliationConflict } from '../api'
 import { StateMessage } from '../components/ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/reconciliation')({ component: ReconciliationPage })
 
 function ReconciliationPage() {
   const queryClient = useQueryClient()
-  const report = useQuery({ queryKey: ['reconciliation'], queryFn: api.reconciliation })
+  const report = useQuery({ queryKey: queryKeys.reconciliation.root, queryFn: api.reconciliation })
   const refresh = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['reconciliation'] }),
-      queryClient.invalidateQueries({ queryKey: ['documents'] }),
-      queryClient.invalidateQueries({ queryKey: ['folders'] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.reconciliation.root }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.folders.root }),
     ])
   }
   const scan = useMutation({ mutationFn: api.scanWorkspace, onSuccess: refresh })

@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { api, type Document, type TrustedPreviewGrant } from '../api'
 import { attachAppBridge } from '../appBridge'
 import { StateMessage } from './ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 export function TrustedHtmlPreview({
   document,
@@ -20,12 +21,11 @@ export function TrustedHtmlPreview({
   publicationToken?: string
 }) {
   const grant = useQuery({
-    queryKey: [
-      'trusted-preview',
+    queryKey: queryKeys.trustedPreview.grant(
       document?.document_id ?? 'publication',
       revisionId,
       document?.trust_version ?? suppliedGrant?.token,
-    ],
+    ),
     queryFn: () => api.issueTrustedPreview(document!, revisionId),
     enabled: !suppliedGrant && Boolean(document),
     staleTime: 30_000,

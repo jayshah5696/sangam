@@ -39,6 +39,7 @@ import { SelectableHtmlText } from '../SelectableHtmlText'
 import { AlternativeDraftsModal } from './AlternativeDraftsModal'
 import { InteractiveExplanationRail } from './InteractiveExplanationRail'
 import { DocumentAssignmentsRail } from './DocumentAssignmentsRail'
+import { queryKeys } from '../../queryKeys'
 
 const ChatPanel = lazy(() => import('../ChatPanel').then((module) => ({ default: module.ChatPanel })))
 const standardInspectorTabs = ['properties', 'research', 'outline', 'history', 'chat', 'comments'] as const
@@ -74,7 +75,7 @@ export function DocumentInspector({
   const { preferences, updatePreferences } = useTheme()
   const isNarrow = useMediaQuery('(max-width: 900px)')
   const commentsQuery = useQuery({
-    queryKey: ['documents', documentId, 'comments'],
+    queryKey: queryKeys.documents.comments(documentId),
     queryFn: () => api.listComments(documentId),
     enabled: Boolean(documentId),
   })
@@ -114,20 +115,24 @@ export function DocumentInspector({
     updatePreferences({ rightTab: next })
   }
   const historyQuery = useInfiniteQuery({
-    queryKey: ['history', documentId],
+    queryKey: queryKeys.document.history(documentId),
     initialPageParam: '',
     queryFn: ({ pageParam }) => api.revisions(documentId, pageParam),
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: tab === 'history',
   })
-  const tagsQuery = useQuery({ queryKey: ['tags'], queryFn: api.listTags, enabled: tab === 'properties' })
+  const tagsQuery = useQuery({
+    queryKey: queryKeys.tags.root,
+    queryFn: api.listTags,
+    enabled: tab === 'properties',
+  })
   const htmlJavascript = useQuery({
-    queryKey: ['html-javascript-settings'],
+    queryKey: queryKeys.htmlJavascriptSettings.root,
     queryFn: api.getHtmlJavascriptSettings,
     enabled: document.content_type === 'text/html',
   })
   const publicationQuery = useQuery({
-    queryKey: ['publication', documentId],
+    queryKey: queryKeys.publications.forDocument(documentId),
     queryFn: () => api.getDocumentPublication(documentId),
     enabled: tab === 'properties' || tab === 'history',
   })
@@ -146,7 +151,7 @@ export function DocumentInspector({
     mutationFn: ({ revisionId, action }: { revisionId: string; action: 'preview' | 'copy' }) =>
       api.revision(documentId, revisionId).then((revision) => ({ revision, action })),
     onSuccess: ({ revision, action }) => {
-      queryClient.setQueryData(['revision', documentId, revision.revision_id], revision)
+      queryClient.setQueryData(queryKeys.document.revision(documentId, revision.revision_id), revision)
       if (action === 'preview') setPreviewRevision(revision)
       else {
         sessions.updateSession(documentId, {
@@ -162,17 +167,18 @@ export function DocumentInspector({
       if (!publicationQuery.data) throw new Error('Publish the document first')
       return api.exposePublicationRevision(publicationQuery.data.publication_id, revisionId)
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['publication', documentId] }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.publications.forDocument(documentId) }),
   })
   const headings = extractMarkdownHeadings(content)
   const comparisonEnabled = tab === 'history' && Boolean(compareFrom) && compareFrom !== compareTo
   const fromQuery = useQuery({
-    queryKey: ['revision', documentId, compareFrom],
+    queryKey: queryKeys.document.revision(documentId, compareFrom),
     queryFn: () => api.revision(documentId, compareFrom ?? ''),
     enabled: comparisonEnabled,
   })
   const toQuery = useQuery({
-    queryKey: ['revision', documentId, compareTo],
+    queryKey: queryKeys.document.revision(documentId, compareTo),
     queryFn: () => api.revision(documentId, compareTo),
     enabled: comparisonEnabled,
   })
@@ -517,7 +523,7 @@ function PdfReplacementControl({ document }: { document: Document }) {
       )
     },
     onSuccess: async (replacementDocument) => {
-      await queryClient.invalidateQueries({ queryKey: ['documents'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
       workbench.ensureDocumentOpen(replacementDocument.document_id, replacementDocument.title)
       await navigate({
         to: '/documents/$documentId',
@@ -667,7 +673,9 @@ function PublicationEditor({
   const [setupOpen, setSetupOpen] = useState(Boolean(publication))
   const [oneTimeToken, setOneTimeToken] = useState<string | null>(null)
   const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['publication', document.document_id] })
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.publications.forDocument(document.document_id),
+    })
   }
   const status = publicationStatus(publication, document.current_revision_id)
   const { evidence: allEvidence } = useWorkspaceEvidence()
@@ -963,7 +971,7 @@ function MetadataEditor({
     onSuccess: async (tag) => {
       setNewTagName('')
       setSelectedTags((current) => [...current, tag.tag_id])
-      await queryClient.invalidateQueries({ queryKey: ['tags'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tags.root })
     },
   })
   return (
@@ -1075,7 +1083,7 @@ function DocumentSkillControl({ document }: { document: Document }) {
   const queryClient = useQueryClient()
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const skillsQuery = useQuery({
-    queryKey: ['chat-skills'],
+    queryKey: queryKeys.chat.skillsRoot,
     queryFn: () => api.listChatSkills(),
   })
   const skill = skillsQuery.data?.find((s) => s.document_id === document.document_id)
@@ -1084,7 +1092,7 @@ function DocumentSkillControl({ document }: { document: Document }) {
     mutationFn: () => api.registerChatSkill(document.document_id),
     onSuccess: async () => {
       setErrorMessage(null)
-      await queryClient.invalidateQueries({ queryKey: ['chat-skills'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.skillsRoot })
     },
     onError: (error) => {
       setErrorMessage(writeFailureMessage(error, 'Could not register skill.'))
@@ -1095,7 +1103,7 @@ function DocumentSkillControl({ document }: { document: Document }) {
     mutationFn: (skillId: string) => api.unregisterChatSkill(skillId),
     onSuccess: async () => {
       setErrorMessage(null)
-      await queryClient.invalidateQueries({ queryKey: ['chat-skills'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.skillsRoot })
     },
     onError: (error) => {
       setErrorMessage(writeFailureMessage(error, 'Could not unregister skill.'))

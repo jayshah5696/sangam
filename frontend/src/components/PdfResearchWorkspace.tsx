@@ -9,6 +9,7 @@ import {
 import { useDocumentSession, useDocumentSessions, type PdfViewState } from '../documentSessions'
 import { useTheme } from '../theme'
 import { PdfViewer } from './PdfViewer'
+import { queryKeys } from '../queryKeys'
 
 const defaultPdfState: PdfViewState = {
   pageNumber: 1,
@@ -32,7 +33,7 @@ export function PdfResearchWorkspace({ document }: { document: Document }) {
   const pdfState = useMemo(() => session.pdfState ?? initialState, [initialState, session.pdfState])
   const annotationQuery = session.pdfAnnotationQuery ?? ''
   const annotationsQuery = useQuery({
-    queryKey: ['annotations', document.document_id, annotationQuery],
+    queryKey: queryKeys.annotations.list(document.document_id, annotationQuery),
     queryFn: () => api.listAnnotations(document.document_id, annotationQuery),
   })
   const annotations = useMemo(() => annotationsQuery.data ?? [], [annotationsQuery.data])

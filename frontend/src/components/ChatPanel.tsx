@@ -46,6 +46,7 @@ import {
   shortId,
   type EffectReview,
 } from '../chatEffectCopy'
+import { queryKeys } from '../queryKeys'
 
 export { DurableEffectStatus, shortId }
 
@@ -107,19 +108,19 @@ export function ChatPanel({
   const reviewResolver = useRef<((result: Record<string, JsonPayload>) => void) | null>(null)
   const [settledEffectIds, setSettledEffectIds] = useState<Set<string>>(() => new Set())
   const threadIdRef = useRef(threadId)
-  const configQuery = useQuery({ queryKey: ['chat-config'], queryFn: api.chatConfig })
+  const configQuery = useQuery({ queryKey: queryKeys.chat.config, queryFn: api.chatConfig })
   const autonomyModeRef = useRef(configQuery.data?.autonomy_mode ?? 'review')
   useEffect(() => {
     autonomyModeRef.current = configQuery.data?.autonomy_mode ?? 'review'
   }, [configQuery.data?.autonomy_mode])
   const script = useChatKitScript(configQuery.isSuccess)
   const proposalsQuery = useQuery({
-    queryKey: ['chat-proposals', activeDocument?.document_id ?? null, threadId],
+    queryKey: queryKeys.chat.proposals(activeDocument?.document_id ?? null, threadId),
     queryFn: () => api.listChatProposals(activeDocument?.document_id, threadId ?? undefined),
     enabled: configQuery.isSuccess,
   })
   const effectsQuery = useQuery({
-    queryKey: ['chat-effects', threadId],
+    queryKey: queryKeys.chat.effects(threadId),
     queryFn: () =>
       api.listChatEffects(threadId ?? undefined, [
         'pending_approval',
@@ -131,7 +132,7 @@ export function ChatPanel({
     enabled: configQuery.isSuccess && Boolean(threadId),
   })
   const summaryQuery = useQuery({
-    queryKey: ['chat-effects-summary', threadId],
+    queryKey: queryKeys.chat.effectsSummary(threadId),
     queryFn: async () => {
       try {
         return await api.getChatEffectsSummary(threadId!)
@@ -194,8 +195,8 @@ export function ChatPanel({
         setDismissingEffectId(effect.effect_id)
         await api.acknowledgeChatEffects([effect.effect_id])
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] }),
-          queryClient.invalidateQueries({ queryKey: ['chat-effects-summary', threadId] }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(threadId) }),
         ])
       } finally {
         setDismissingEffectId(null)
@@ -213,8 +214,8 @@ export function ChatPanel({
       setClearingResolved(true)
       await api.acknowledgeChatEffects(failedIds)
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-effects-summary', threadId] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(threadId) }),
       ])
     } finally {
       setClearingResolved(false)
@@ -222,7 +223,7 @@ export function ChatPanel({
   }, [effectsQuery.data, queryClient, threadId])
   const removeEffectFromPendingCache = useCallback(
     (effectId: string) => {
-      queryClient.setQueryData<ChatEffect[]>(['chat-effects', threadId], (effects) =>
+      queryClient.setQueryData<ChatEffect[]>(queryKeys.chat.effects(threadId), (effects) =>
         effects?.filter((effect) => effect.effect_id !== effectId),
       )
     },
@@ -231,12 +232,12 @@ export function ChatPanel({
   const refreshProposals = useCallback(
     () =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['chat-profile'] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-memory'] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-task', threadId] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-profile-applied', threadId] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.profileRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.memoryRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.task(threadId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.profileApplied(threadId) }),
         queryClient.invalidateQueries({
-          queryKey: ['chat-proposals', activeDocument?.document_id ?? null, threadId],
+          queryKey: queryKeys.chat.proposals(activeDocument?.document_id ?? null, threadId),
         }),
       ]),
     [activeDocument?.document_id, queryClient, threadId],
@@ -264,7 +265,7 @@ export function ChatPanel({
   const discardThreadReviews = useCallback(
     (discardedThreadId: string | null) => {
       if (discardedThreadId) {
-        const queryKey = ['chat-effects', discardedThreadId] as const
+        const queryKey = queryKeys.chat.effects(discardedThreadId)
         const effects = queryClient.getQueryData<ChatEffect[]>(queryKey) ?? []
         const discardedIds = effects
           .filter((effect) => effect.status === 'pending_approval')
@@ -345,7 +346,7 @@ export function ChatPanel({
       void api
         .decideChatEffect(pending, 'approve', 'YOLO autonomy mode')
         .catch(() => undefined)
-        .finally(() => queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] }))
+        .finally(() => queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }))
       return
     }
     let active = true
@@ -364,7 +365,9 @@ export function ChatPanel({
         if (previousThreadId) {
           void api
             .cancelChatRun(previousThreadId)
-            .finally(() => queryClient.invalidateQueries({ queryKey: ['chat-effects', previousThreadId] }))
+            .finally(() =>
+              queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(previousThreadId) }),
+            )
         }
       }
       threadIdRef.current = nextThreadId
@@ -453,8 +456,8 @@ export function ChatPanel({
         } satisfies Record<string, JsonPayload>
         clearPendingReview(payload)
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['chat-effects', current.thread_id] }),
-          queryClient.invalidateQueries({ queryKey: ['chat-effects-summary', current.thread_id] }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(current.thread_id) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(current.thread_id) }),
         ])
         return true
       } catch {
@@ -467,7 +470,7 @@ export function ChatPanel({
     async (effect: ChatEffect, result: Record<string, JsonPayload>) => {
       if (effect.capability_id === 'create_document') {
         setCreatedDocument(documentSchema.parse(result))
-        await queryClient.invalidateQueries({ queryKey: ['documents'] })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
         return
       }
       if (effect.capability_id === 'publish_document') {
@@ -477,9 +480,14 @@ export function ChatPanel({
         if (issued.success && issued.data.token) setPublished(issued.data)
       }
       await Promise.all(
-        ['publication', 'documents', 'folders', 'projects', 'project', 'annotations'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
+        [
+          queryKeys.publications.forDocumentRoot,
+          queryKeys.documents.root,
+          queryKeys.folders.root,
+          queryKeys.projects.root,
+          queryKeys.projects.detailRoot,
+          queryKeys.annotations.root,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       )
     },
     [queryClient],
@@ -497,7 +505,7 @@ export function ChatPanel({
       reviewResolver.current = null
       removeEffectFromPendingCache(effect.effect_id)
       setReview(null)
-      await queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
     } catch {
       if (!(await reconcileEffectAfterDecisionFailure(effect))) setDecisionError(true)
     } finally {
@@ -519,7 +527,7 @@ export function ChatPanel({
     } catch {
       setResumeErrorIds((effectIds) => new Set(effectIds).add(effect.effect_id))
     } finally {
-      await queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
       setResumingEffectId(null)
     }
   }

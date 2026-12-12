@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
 import { BookOpen, FileText, Link2, StickyNote } from 'lucide-react'
 import { api, type Document, type DocumentSummary, type ProjectDetail } from '../../api'
+import { queryKeys } from '../../queryKeys'
 
 interface DocumentSourcesAndNotesProps {
   document: Document
@@ -13,13 +14,13 @@ export function DocumentSourcesAndNotes({ document, enabled = true }: DocumentSo
   const search = useSearch({ strict: false }) as { project?: string }
 
   const backlinksQuery = useQuery<DocumentSummary[]>({
-    queryKey: ['backlinks', document.document_id],
+    queryKey: queryKeys.backlinks.forDocument(document.document_id),
     queryFn: () => api.getBacklinks(document.document_id),
     enabled,
   })
 
   const projectQuery = useQuery<ProjectDetail | null>({
-    queryKey: ['project', search?.project],
+    queryKey: queryKeys.projects.detail(search?.project),
     queryFn: () => (search?.project ? api.getProject(search.project) : null),
     enabled: enabled && Boolean(search?.project),
   })

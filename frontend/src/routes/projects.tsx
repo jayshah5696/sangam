@@ -25,6 +25,7 @@ import { HOME_PROJECT_KEY, useProjectResume } from '../projectResume'
 import { useWorkbench } from '../workbench'
 import { findGroup, type LayoutNode } from '../workbenchLayout'
 import { useDocumentSessions } from '../documentSessions'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/projects')({
   validateSearch: z.object({ project: z.string().optional() }),
@@ -43,7 +44,7 @@ function ProjectsPage() {
   const { project } = Route.useSearch()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
-  const projects = useQuery({ queryKey: ['projects'], queryFn: api.listProjects })
+  const projects = useQuery({ queryKey: queryKeys.projects.root, queryFn: api.listProjects })
   const open = (id: string) => {
     localStorage.setItem(HOME_PROJECT_KEY, id)
     void navigate({ to: '/projects', search: { project: id } })
@@ -126,8 +127,8 @@ export function CreateProjectDialog({
     mutationFn: () => api.createProject({ name: name.trim(), description: description.trim() || null }, key),
     onSuccess: async (p) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['projects'] }),
-        queryClient.invalidateQueries({ queryKey: ['documents'] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects.root }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
       ])
       onCreated(p)
     },
@@ -201,10 +202,13 @@ function ProjectView({ projectId }: { projectId: string }) {
   const [description, setDescription] = useState('')
   const [threadId, setThreadId] = useState('')
   const [annotationId, setAnnotationId] = useState('')
-  const detail = useQuery({ queryKey: ['project', projectId], queryFn: () => api.getProject(projectId) })
-  const threads = useQuery({ queryKey: ['project-available-threads'], queryFn: api.listProjectThreads })
+  const detail = useQuery({
+    queryKey: queryKeys.projects.detail(projectId),
+    queryFn: () => api.getProject(projectId),
+  })
+  const threads = useQuery({ queryKey: queryKeys.projects.availableThreads, queryFn: api.listProjectThreads })
   const annotations = useQuery({
-    queryKey: ['project-available-annotations', projectId, detail.data?.version],
+    queryKey: queryKeys.projects.availableAnnotations(projectId, detail.data?.version),
     queryFn: async () =>
       (
         await Promise.all(
@@ -216,14 +220,13 @@ function ProjectView({ projectId }: { projectId: string }) {
     enabled: Boolean(detail.data),
   })
   const draftContents = useQuery({
-    queryKey: [
-      'project-drafts-content',
+    queryKey: queryKeys.projects.draftsContent(
       projectId,
       detail.data?.documents
         .filter((d) => d.role === 'draft')
         .map((d) => `${d.document_id}:${d.current_revision_id ?? ''}`)
         .join(','),
-    ],
+    ),
     queryFn: async () => {
       const drafts = (detail.data?.documents ?? []).filter((d) => d.role === 'draft')
       return Promise.all(
@@ -241,8 +244,8 @@ function ProjectView({ projectId }: { projectId: string }) {
   })
   const refresh = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['project', projectId] }),
-      queryClient.invalidateQueries({ queryKey: ['projects'] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(projectId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.root }),
     ])
   }
   const change = useMutation({
@@ -803,7 +806,7 @@ function AddDocumentDialog({
   const [role, setRole] = useState<ProjectRole>('source')
   const [notes, setNotes] = useState('')
   const [page, setPage] = useState('')
-  const docs = useQuery({ queryKey: ['documents', 'all'], queryFn: api.listDocuments })
+  const docs = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
   const available =
     docs.data?.filter((d) => !project.documents.some((member) => member.document_id === d.document_id)) ?? []
   const mutation = useMutation({

@@ -4,6 +4,7 @@ import { api } from '../../api'
 import { AssignmentStatus } from '../projects/ProjectAssignments'
 import { StateMessage } from '../ui/StateMessage'
 import { Bot, Play } from 'lucide-react'
+import { queryKeys } from '../../queryKeys'
 
 export function DocumentAssignmentsRail({ documentId }: { documentId: string }) {
   const queryClient = useQueryClient()
@@ -12,7 +13,7 @@ export function DocumentAssignmentsRail({ documentId }: { documentId: string }) 
   const [key, setKey] = useState(() => crypto.randomUUID())
 
   const assignmentsQuery = useQuery({
-    queryKey: ['document-assignments', documentId],
+    queryKey: queryKeys.assignments.forDocument(documentId),
     queryFn: () => api.listDocumentAssignments(documentId),
     refetchInterval: (query) =>
       query.state.data?.some((a) => a.status === 'running' || a.status === 'queued') ? 2000 : false,
@@ -34,7 +35,7 @@ export function DocumentAssignmentsRail({ documentId }: { documentId: string }) 
     onSuccess: async () => {
       setStarting(false)
       setKey(crypto.randomUUID())
-      await queryClient.invalidateQueries({ queryKey: ['document-assignments', documentId] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.assignments.forDocument(documentId) })
     },
   })
 

@@ -58,6 +58,7 @@ import type { MarkdownEditorHandle } from '../MarkdownEditor'
 import { PublicationStatusBadge } from './PublicationStatusBadge'
 import { ConflictRecoveryNotice } from './ConflictRecoveryNotice'
 import { DraftRecoveryNotice, offlineRecoveryMessage } from './DraftRecoveryNotice'
+import { queryKeys } from '../../queryKeys'
 
 const MarkdownPreview = lazy(() =>
   import('../MarkdownPreview').then((module) => ({ default: module.MarkdownPreview })),
@@ -93,7 +94,8 @@ export function DocumentWorkspace({
   const sessions = useDocumentSessions()
   const session = useDocumentSession(documentId)
   const editorRef = useRef<MarkdownEditorHandle>(null)
-  const document = queryClient.getQueryData<Document>(['document', documentId]) ?? initialDocument
+  const document =
+    queryClient.getQueryData<Document>(queryKeys.document.detail(documentId)) ?? initialDocument
   const content = session.content ?? document.content
   const workspaceRef = useRef<HTMLElement>(null)
   const source = useSourceSelection({ documentId, document, content, workspaceRef })
@@ -101,9 +103,9 @@ export function DocumentWorkspace({
   const saveState = session.saveState
   const mode = session.mode
   const selection = session.selection
-  const documentsQuery = useQuery({ queryKey: ['documents', 'all'], queryFn: api.listDocuments })
+  const documentsQuery = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
   const htmlJavascript = useQuery({
-    queryKey: ['html-javascript-settings'],
+    queryKey: queryKeys.htmlJavascriptSettings.root,
     queryFn: api.getHtmlJavascriptSettings,
     enabled: document.content_type === 'text/html',
   })
@@ -343,13 +345,13 @@ export function DocumentWorkspace({
   }
 
   const conflictHeadQuery = useQuery({
-    queryKey: ['document-conflict-head', documentId],
+    queryKey: queryKeys.document.conflictHead(documentId),
     queryFn: () => api.getDocument(documentId),
     enabled: saveState === 'conflict',
     retry: false,
   })
   const citedHistoryQuery = useQuery({
-    queryKey: ['revision', documentId, citationTarget?.revisionId],
+    queryKey: queryKeys.document.revision(documentId, citationTarget?.revisionId),
     queryFn: () => api.revision(documentId, citationTarget?.revisionId ?? ''),
     enabled: Boolean(citationTarget?.revisionId),
   })
@@ -458,7 +460,7 @@ export function DocumentWorkspace({
                   onCloseGroup={onCloseGroup}
                   onUpdated={(updated) => updateCachedDocument(updated)}
                   onDeleted={async () => {
-                    await queryClient.invalidateQueries({ queryKey: ['documents'] })
+                    await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
                     onDeleted()
                   }}
                 />
@@ -1158,7 +1160,7 @@ export function MobileCompanionBar({ currentDocument }: { currentDocument: Docum
   const candidateDocId = otherGroup?.activeTabId ?? otherTabInGroup?.documentId
 
   const candidateDocQuery = useQuery({
-    queryKey: ['document', candidateDocId],
+    queryKey: queryKeys.document.detail(candidateDocId),
     queryFn: () =>
       candidateDocId ? api.getDocument(candidateDocId) : Promise.reject(new Error('No candidate document')),
     enabled: Boolean(candidateDocId),
@@ -1167,7 +1169,7 @@ export function MobileCompanionBar({ currentDocument }: { currentDocument: Docum
   // SAFETY: In non-strict router context, search params may contain an optional project query parameter.
   const search = useSearch({ strict: false }) as { project?: string }
   const projectQuery = useQuery<ProjectDetail | null>({
-    queryKey: ['project', search?.project],
+    queryKey: queryKeys.projects.detail(search?.project),
     queryFn: () => (search?.project ? api.getProject(search.project) : null),
     enabled: Boolean(search?.project),
   })

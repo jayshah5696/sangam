@@ -21,6 +21,7 @@ import { citationHref } from '../../citationNavigation'
 import { StateMessage } from '../ui/StateMessage'
 import { useOnlineStatus } from '../../useOnlineStatus'
 import { ActivityFilters as FilterControls } from './ActivityFilters'
+import { queryKeys } from '../../queryKeys'
 
 const pageSize = 50
 
@@ -38,7 +39,7 @@ export function ActivityHistory({
   onSearchChange: (patch: Partial<ActivitySearch>) => void
 }) {
   const events = useQuery({
-    queryKey: ['activity', filters, search.page, refreshKey],
+    queryKey: queryKeys.activity.list(filters, search.page, refreshKey),
     queryFn: () => api.listActivity(filters, pageSize, (search.page - 1) * pageSize),
     enabled: !invalidRange,
     placeholderData: keepPreviousData,

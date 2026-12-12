@@ -9,6 +9,7 @@ import { ActivityHistory } from '../components/activity/ActivityHistory'
 import { ActivityInsights } from '../components/activity/ActivityInsights'
 import { activateTabFromKeyboard } from '../components/tabKeyboard'
 import { StateMessage } from '../components/ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/activity')({
   validateSearch: activitySearchSchema,
@@ -37,13 +38,14 @@ function ActivityPage() {
     ...range,
   }
   const summary = useQuery({
-    queryKey: ['activity-summary', filters, refresh.key],
+    queryKey: queryKeys.activity.summary(filters, refresh.key),
     queryFn: () => api.activitySummary(filters),
     enabled: search.view === 'insights' && !invalidRange,
     placeholderData: keepPreviousData,
   })
-  const refreshQueryRoot = search.view === 'insights' ? 'activity-summary' : 'activity'
-  const refreshing = useIsFetching({ queryKey: [refreshQueryRoot] }) > 0
+  const refreshQueryKey =
+    search.view === 'insights' ? queryKeys.activity.summaryRoot : queryKeys.activity.root
+  const refreshing = useIsFetching({ queryKey: refreshQueryKey }) > 0
 
   const updateSearch = (patch: Partial<ActivitySearch>) => {
     void navigate({

@@ -14,6 +14,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import { api } from '../api'
+import { queryKeys } from '../queryKeys'
 
 export type SettingsCategory =
   'appearance' | 'workbench' | 'organization' | 'models' | 'agents' | 'operations'
@@ -232,11 +233,11 @@ export function SettingsSidebar({
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const accessHealth = useQuery({
-    queryKey: ['activity-summary', 'access-health'],
+    queryKey: queryKeys.activity.accessHealth,
     queryFn: () => api.activitySummary(),
   })
   const health = useQuery({
-    queryKey: ['health'],
+    queryKey: queryKeys.health.root,
     queryFn: () => api.health(),
   })
   const searchInputRef = useRef<HTMLInputElement>(null)

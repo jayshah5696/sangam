@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ActivitySearch } from '../../activitySearch'
 import { api } from '../../api'
+import { queryKeys } from '../../queryKeys'
 
 export function ActivityFilters({
   search,
@@ -27,7 +28,7 @@ export function ActivityFilters({
   ].filter(Boolean).length
   const [filtersOpen, setFiltersOpen] = useState(activeFilterCount > 0)
   const directory = useQuery({
-    queryKey: ['activity-filter-directory'],
+    queryKey: queryKeys.activity.filterDirectory,
     queryFn: async () => {
       const [summary, tokens] = await Promise.all([api.activitySummary(), api.listAgentTokens()])
       const actorNames = new Map(summary.actors.map((actor) => [actor.actor_id, actor.actor_display_name]))
