@@ -28,6 +28,7 @@ import { useChatKitScript } from './useChatKitScript'
 import { ChatEffectTray, DurableEffectStatus } from './ChatEffectTray'
 import { ChatInstructions } from './ChatInstructions'
 import { shortId } from '../chatEffectCopy'
+import { appliedChatEffectQueryKeys } from '../chatInvalidation'
 import { queryKeys } from '../queryKeys'
 
 import { CompletionRow } from './chat/CompletionRow'
@@ -474,14 +475,7 @@ export function ChatPanel({
         if (issued.success && issued.data.token) setPublished(issued.data)
       }
       await Promise.all(
-        [
-          queryKeys.publications.forDocumentRoot,
-          queryKeys.documents.root,
-          queryKeys.folders.root,
-          queryKeys.projects.root,
-          queryKeys.projects.detailRoot,
-          queryKeys.annotations.root,
-        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+        appliedChatEffectQueryKeys().map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       )
     },
     [queryClient],
