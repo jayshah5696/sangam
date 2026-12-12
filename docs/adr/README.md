@@ -6,7 +6,7 @@ Sangam records non-obvious implementation decisions in this directory instead of
 
 | ADR | Title | Primary modules |
 | --- | --- | --- |
-| [0001](0001-lock-ordering-and-mutation-admission.md) | Lock ordering, audit admission backpressure, and shutdown draining | `access.py`, `mutations.py`, `activity.py`, `api.py`, `storage_ownership.py`, `chat_runtime.py`, `chat_store.py`, `pdf_runtime.py`, `mcp_server.py` |
+| [0001](0001-lock-ordering-and-mutation-admission.md) | Lock ordering, audit admission backpressure, and shutdown draining | `access.py`, `access_base.py`, `mutations.py`, `activity.py`, `api.py`, `storage_ownership.py`, `chat_runtime.py`, `chat_store.py`, `pdf_runtime.py`, `mcp_server.py` |
 | [0002](0002-security-boundaries-and-redaction.md) | Security boundaries, secret redaction, CSP isolation, and SSRF controls | `access.py`, `security.py`, `api.py`, `api_chat.py`, `authorization.py`, `document_assets.py`, `chat_profiles.py`, `chat_effects.py`, `ssrf_client.py`, `monty_worker.py`, `SelectableHtmlText.tsx` |
 | [0003](0003-chat-runtime-proposals-and-assignments.md) | Chat runtime authority refresh, proposal lifecycle, and assignment durability | `chat.py`, `chat_capabilities.py`, `chat_continuity.py`, `chat_effects.py`, `chat_models.py`, `chat_proposals.py`, `assignments.py`, `assistant_requests.py`, `provider_connections.py` |
 | [0004](0004-search-passages-pdf-and-publishing.md) | Search passage extraction, PDF durability, and revision-pinned publishing | `service.py`, `search_passages.py`, `pdf_research.py`, `pdf_runtime.py`, `publication.py`, `conditions.py`, `schemas.py` |
