@@ -169,7 +169,7 @@ benchmark-search-startup count="250" baseline_source="":
 
 # Type-check the entire Python application.
 typecheck:
-    uv run mypy src/sangam
+    uv run mypy src/sangam scripts/openapi_compatibility.py
 
 # Check browser client formatting, build, lint, and unit tests.
 test-frontend:
