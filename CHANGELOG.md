@@ -7,6 +7,16 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 See the generated notes attached to each GitHub Release.
 
+## [0.15.0] - 2026-12-11
+
+### Added
+
+- Preview HTML drafts inside the MCP App and publish saved revisions through scoped publication controls. New publications default to private, and updates and withdrawals use revision checks and idempotency keys (#610).
+
+### Changed
+
+- This release adds no database migrations.
+
 ## [0.14.7] - 2026-12-07
 
 ### Fixed
@@ -717,7 +727,8 @@ This patch adds no database migrations, security changes, or configuration steps
   GHCR images, blocking vulnerability scans, SBOM and provenance attestations,
   keyless signing, and GitHub Release assets.
 
-[Unreleased]: https://github.com/jayshah5696/sangam/compare/v0.14.3...HEAD
+[Unreleased]: https://github.com/jayshah5696/sangam/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/jayshah5696/sangam/compare/v0.14.7...v0.15.0
 [0.14.3]: https://github.com/jayshah5696/sangam/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/jayshah5696/sangam/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/jayshah5696/sangam/compare/v0.14.0...v0.14.1

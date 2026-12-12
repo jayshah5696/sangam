@@ -9423,7 +9423,7 @@
   "info": {
     "description": "Revision-aware document workspace API for humans and scoped agents. Read a document immediately before changing it, send its current revision as expected_revision_id, and give every intended mutation an Idempotency-Key.",
     "title": "Sangam API",
-    "version": "0.14.7"
+    "version": "0.15.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -39723,7 +39723,7 @@
     }
   },
   "x-sangam-baseline-review": {
-    "date": "2026-12-08",
-    "reason": "Update API version metadata for Sangam 0.14.7"
+    "date": "2026-12-12",
+    "reason": "Release 0.15.0 version metadata only; API operations and schemas are unchanged"
   }
 }
