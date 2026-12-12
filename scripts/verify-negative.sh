@@ -14,17 +14,17 @@ SANGAM_VERIFY_BENCHMARK_NEGATIVE=stream-error \
   ./scripts/control-sangam.sh benchmark 3 >"$stream_error_report" 2>&1
 stream_error_result=$?
 set -e
-if [[ $invalid_result -eq 0 ]] || ! rg -q "positive integer" "$invalid_report"; then
+if [[ $invalid_result -eq 0 ]] || ! grep -Eq "positive integer" "$invalid_report"; then
   echo "Negative verification proof failed; expected the positive-count guard." >&2
   cat "$invalid_report" >&2
   exit 1
 fi
-if [[ $mismatch_result -eq 0 ]] || ! rg -q "did not return the expected benchmark document" "$mismatch_report"; then
+if [[ $mismatch_result -eq 0 ]] || ! grep -Eq "did not return the expected benchmark document" "$mismatch_report"; then
   echo "Negative verification proof failed; expected exact document identity validation." >&2
   cat "$mismatch_report" >&2
   exit 1
 fi
-if [[ $stream_error_result -eq 0 ]] || ! rg -q "streaming encountered error event|streaming stream ended without a completed assistant response" "$stream_error_report"; then
+if [[ $stream_error_result -eq 0 ]] || ! grep -Eq "streaming encountered error event|streaming stream ended without a completed assistant response" "$stream_error_report"; then
   echo "Negative verification proof failed; expected rejection of SSE error event and missing assistant response." >&2
   cat "$stream_error_report" >&2
   exit 1
