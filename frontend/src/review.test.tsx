@@ -34,6 +34,7 @@ const mockApplyChatProposal = vi.fn().mockResolvedValue(stubProposal)
 const mockDismissChatProposal = vi.fn().mockResolvedValue(stubProposal)
 
 let testProposals: ChatProposal[] = []
+const queriedKeys = vi.hoisted((): unknown[][] => [])
 const testDocument = {
   document_id: 'doc-1',
   current_revision_id: 'rev-1',
@@ -44,6 +45,7 @@ const testDocument = {
 
 vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+    queriedKeys.push([...queryKey])
     if (queryKey[0] === 'chat-proposals') {
       return { data: testProposals, isLoading: false, isError: false }
     }
@@ -136,6 +138,12 @@ describe('review inbox', () => {
   it('gives an honest empty state when the workspace has no pending proposals', () => {
     render(<ReviewInbox />)
     expect(screen.getByText('Nothing needs review')).toBeTruthy()
+  })
+
+  it('reads the document list from the shared documents cache entry', () => {
+    render(<ReviewInbox />)
+    expect(queriedKeys).toContainEqual(['documents', 'all'])
+    expect(queriedKeys).not.toContainEqual(['documents'])
   })
 
   it('refreshes proposal and document state after a failed apply', async () => {

@@ -45,7 +45,7 @@ export function ReviewInbox() {
     queryKey: queryKeys.chat.workspaceReviewProposals,
     queryFn: () => api.listChatProposals(),
   })
-  const documents = useQuery({ queryKey: queryKeys.documents.root, queryFn: api.listDocuments })
+  const documents = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
   const reviewable = reviewableProposals(proposals.data ?? [])
   const documentsById = useMemo(
     () => new Map((documents.data ?? []).map((document) => [document.document_id, document])),
