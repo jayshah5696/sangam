@@ -24,6 +24,7 @@ const stubProposal: ChatProposal = {
   judgment_needed: null,
   citations: [],
   sources_retrieved: [],
+  sources_retrieved_truncated: false,
   status: 'applied',
   evidence_status: 'not_recorded',
   evidence: null,
@@ -175,6 +176,7 @@ describe('review inbox', () => {
             page_number: null,
             annotation_id: null,
             revision_id: 'rev-src-1',
+            available: true,
           },
         ],
         sources_retrieved: [
@@ -186,6 +188,7 @@ describe('review inbox', () => {
             revision_id: 'rev-src-2',
           },
         ],
+        sources_retrieved_truncated: false,
       },
     ]
 
@@ -226,6 +229,7 @@ describe('review inbox', () => {
         evidence_status: 'not_recorded',
         citations: [],
         sources_retrieved: [],
+        sources_retrieved_truncated: false,
       },
     ]
 
@@ -284,6 +288,7 @@ describe('review inbox', () => {
         evidence_status: 'not_recorded',
         citations: [],
         sources_retrieved: [],
+        sources_retrieved_truncated: false,
       },
     ]
 
@@ -337,6 +342,7 @@ describe('review inbox', () => {
         evidence_status: 'unavailable',
         citations: [],
         sources_retrieved: [],
+        sources_retrieved_truncated: false,
       },
     ]
 

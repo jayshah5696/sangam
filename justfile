@@ -192,6 +192,10 @@ verify-openapi:
 update-openapi-baseline reason:
     uv run python scripts/verify_openapi_contract.py --update-baseline --reason {{ quote(reason) }}
 
+# Regenerate the frontend Zod schemas and types from the reviewed OpenAPI baseline.
+generate-api-schemas:
+    pnpm --dir frontend run generate:api
+
 # Run the security consolidation failure cases against real temporary storage.
 test-security:
     uv run pytest tests/test_security_contracts.py
