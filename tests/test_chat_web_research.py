@@ -10,9 +10,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
+from test_chat import create_thread_with_model
 from test_chat_end_to_end import assistant_text, script_model
 from test_chat_parity import human
-from test_chat import create_thread_with_model
 
 from sangam.chat_capabilities import WebSearchInput
 from sangam.chat_models import Call, Say

@@ -11,9 +11,9 @@ from uuid import uuid4
 import pytest
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
+from test_chat import create_thread
 from test_mcp_assistant import output
 from test_mcp_workspace import execute, rpc, seed
-from test_chat import create_thread
 
 from sangam.api import create_app
 from sangam.chat_actions import ActionDigest

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from conftest import headers
 from fastapi.testclient import TestClient
-from test_pdf_research import import_pdf, text_pdf
 from test_karakeep import configure_fake
+from test_pdf_research import import_pdf, text_pdf
 
 
 def human_events(client: TestClient, **filters: str) -> list[dict]:

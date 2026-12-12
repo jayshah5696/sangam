@@ -14,8 +14,8 @@ from typing import Any, cast
 import pytest
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
-from test_chat_capability_lifecycle import set_chat_autonomy
 from test_chat import chatkit_request, create_thread_with_model
+from test_chat_capability_lifecycle import set_chat_autonomy
 
 from sangam.chat_models import Call, Say, ScriptedModelProvider, Step
 

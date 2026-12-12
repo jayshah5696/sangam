@@ -10,9 +10,9 @@ from agents.tool_context import ToolContext as AgentsToolContext
 from chatkit.agents import AgentContext
 from conftest import headers, issue_agent_token, run_in_app
 from fastapi.testclient import TestClient
+from test_chat import create_thread
 from test_chat_capability_lifecycle import prepare_effect, prepare_run, set_chat_autonomy
 from test_pdf_research import import_pdf, text_pdf
-from test_chat import create_thread
 
 from sangam.chat import agent_instructions
 from sangam.chat_capabilities import CreateDocumentInput

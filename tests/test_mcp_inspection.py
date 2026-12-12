@@ -11,9 +11,9 @@ from uuid import uuid4
 import pytest
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
+from test_chat import install_fake_model
 from test_mcp_assistant import output
 from test_mcp_workspace import execute, seed
-from test_chat import install_fake_model
 
 from sangam.api import create_app
 from sangam.config import Settings

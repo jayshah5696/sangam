@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from conftest import headers, issue_agent_token
 from fastapi.testclient import TestClient
-from test_chat_capability_lifecycle import prepare_effect, prepare_run, set_chat_autonomy
 from test_chat import create_thread
+from test_chat_capability_lifecycle import prepare_effect, prepare_run, set_chat_autonomy
 
 from sangam.chat_capabilities import CreateDocumentInput
 from sangam.errors import AuthenticationError, AuthorizationError
