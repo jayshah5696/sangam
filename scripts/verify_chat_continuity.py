@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
-import uuid
-from pathlib import Path
 
-import httpx
+from verify_common import (
+    api_client,
+    database_path,
+    idempotency_headers,
+    idempotency_key,
+    write_evidence,
+)
 
 from sangam.chat_continuity import HistoryPage, TaskState
 
 
 def main() -> None:
     checks: list[str] = []
-    api = httpx.Client(base_url=os.environ["SANGAM_API_URL"] + "/api/v1", timeout=180)
-    db = sqlite3.connect(os.environ["SANGAM_DATABASE_PATH"])
+    api = api_client(timeout=180)
+    db = sqlite3.connect(database_path())
     config = api.get("/chat/config").raise_for_status().json()
     model = config["default_model"]
     assert config["autonomy_mode"] == "review", config["autonomy_mode"]
@@ -51,9 +54,7 @@ def main() -> None:
         events = [
             json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
         ]
-        (
-            Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / f"continuity-turn-{turn_number}.json"
-        ).write_text(json.dumps(events, indent=2), encoding="utf-8")
+        write_evidence(f"continuity-turn-{turn_number}.json", events, newline=False)
         errors = [event for event in events if event["type"] == "error"]
         assert not errors, errors
         if thread_id is None:
@@ -106,7 +107,7 @@ def main() -> None:
         "text": "At most 120 words",
         "expected_version": steered.version,
     }
-    key = str(uuid.uuid4())
+    key = idempotency_key()
     corrected = TaskState.model_validate(
         api.put(f"/chat/threads/{thread}/task", json=body, headers={"Idempotency-Key": key})
         .raise_for_status()
@@ -198,7 +199,7 @@ def main() -> None:
         api.post(
             "/projects",
             json={"name": "Continuity proof", "create_brief": False},
-            headers={"Idempotency-Key": str(uuid.uuid4())},
+            headers=idempotency_headers(),
         )
         .raise_for_status()
         .json()
@@ -231,7 +232,7 @@ def main() -> None:
                 "label": "Disposable proof",
                 "scopes": [{"capability": "read"}, {"capability": "search"}],
             },
-            headers={"Idempotency-Key": str(uuid.uuid4())},
+            headers=idempotency_headers(),
         )
         .raise_for_status()
         .json()
@@ -260,7 +261,7 @@ def main() -> None:
     assert api.get("/chat/history", params=scoped).raise_for_status().json()["entries"]
     api.delete(
         f"/projects/{project['project_id']}/threads/{born}",
-        headers={"Idempotency-Key": str(uuid.uuid4())},
+        headers=idempotency_headers(),
     ).raise_for_status()
     assert api.get("/chat/history", params=scoped).raise_for_status().json()["entries"] == []
     checks.append("removing a conversation also clears its initial project binding from recall")
@@ -272,8 +273,7 @@ def main() -> None:
         "project_id": project["project_id"],
         "source_item_id": source.item_id,
     }
-    path = Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / "chat-continuity.json"
-    path.write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+    path = write_evidence("chat-continuity.json", evidence, newline=False)
     print(json.dumps({"passed": len(checks), "evidence": str(path), "thread_id": thread}))
 
 

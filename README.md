@@ -124,7 +124,7 @@ just serve      # API on 127.0.0.1:8000, Vite on 127.0.0.1:5173
 just test       # Python lint, format, mypy, OpenAPI, pytest + frontend build, lint, vitest
 just test-docs  # docs links, repo references, Mermaid fences, markdownlint
 just test-e2e   # Playwright browser and accessibility suite
-just check      # full local gate: test, test-docs, compose, distribution, package smoke
+just check      # CI minus browser tests and Docker: test, docs, restore drill, live proofs, compose, distribution, package smoke
 ```
 
 ## Security

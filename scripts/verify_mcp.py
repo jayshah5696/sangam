@@ -6,10 +6,8 @@ import asyncio
 import base64
 import hashlib
 import json
-import os
 import sqlite3
 from contextlib import asynccontextmanager
-from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -21,6 +19,7 @@ from mcp.client.subscriptions import ResourceUpdated
 from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 from mcp_demo import seed_demo
+from verify_common import api_url, database_path, idempotency_headers, write_evidence
 
 
 async def verify_events(base: str, token: str, workspace: dict) -> dict:
@@ -126,7 +125,7 @@ async def verify_skill_events(base: str, token: str, rest: httpx.AsyncClient, sk
             source = (await rest.get(f"/api/v1/documents/{info['skill_id']}")).json()
             changed = await rest.patch(
                 f"/api/v1/documents/{info['skill_id']}",
-                headers={"Idempotency-Key": str(uuid4())},
+                headers=idempotency_headers(),
                 json={
                     "expected_revision_id": source["current_revision_id"],
                     "content": source["content"] + "\nReport the observed revision.\n",
@@ -201,7 +200,7 @@ async def verify_proposals(base: str, token: str, rest: httpx.AsyncClient) -> di
     """Prove canonical proposals, document commits and native resource invalidations."""
     created = await rest.post(
         "/api/v1/documents",
-        headers={"Idempotency-Key": str(uuid4())},
+        headers=idempotency_headers(),
         json={
             "title": "MCP proposal proof",
             "path": "mcp-demo/proposal-proof.md",
@@ -289,7 +288,7 @@ async def verify_proposals(base: str, token: str, rest: httpx.AsyncClient) -> di
             assert (await rest.get(f"/api/v1/documents/{document['document_id']}")).json()[
                 "current_revision_id"
             ] == applied["applied_revision_id"]
-    with sqlite3.connect(os.environ["SANGAM_DATABASE_PATH"]) as database:
+    with sqlite3.connect(database_path()) as database:
         row = database.execute(
             "SELECT owner_actor_id, thread_id, execution_key FROM chat_proposals "
             "WHERE proposal_id=?",
@@ -306,7 +305,7 @@ async def verify_proposals(base: str, token: str, rest: httpx.AsyncClient) -> di
 
 
 async def verify() -> None:
-    base = os.environ["SANGAM_API_URL"]
+    base = api_url()
     document, companion, pdf, issued = await asyncio.to_thread(seed_demo, base)
     async with httpx.AsyncClient(base_url=base, timeout=30) as rest:
         for path in ("/mcp", "/mcp/"):
@@ -512,7 +511,7 @@ async def verify() -> None:
             trashed = await rest.request(
                 "DELETE",
                 f"/api/v1/documents/{companion.document_id}",
-                headers={"Idempotency-Key": str(uuid4())},
+                headers=idempotency_headers(),
                 json={"expected_revision_id": companion.current_revision_id},
             )
             trashed.raise_for_status()
@@ -544,7 +543,7 @@ async def verify() -> None:
             await rest.post("/mcp/", headers={"Authorization": f"Bearer {issued.token}"}, json={})
         ).status_code == 401
         await verify_event_revocation(base, rest, document.document_id)
-    with sqlite3.connect(os.environ["SANGAM_DATABASE_PATH"]) as database:
+    with sqlite3.connect(database_path()) as database:
         assert database.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         count = database.execute(
             "SELECT count(*) FROM idempotency_keys WHERE idempotency_key = 'mcp-live-write'"
@@ -580,8 +579,7 @@ async def verify() -> None:
             "SQLite integrity and one committed operation key",
         ],
     }
-    target = Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / "mcp-slice.json"
-    target.write_text(json.dumps(report, indent=2) + "\n")
+    target = write_evidence("mcp-slice.json", report)
     print(json.dumps(report, indent=2))
     print(f"Evidence: {target}")
 
