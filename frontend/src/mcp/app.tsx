@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { MarkdownEditor } from '../components/MarkdownEditor'
+import { HtmlPreview } from '../components/HtmlPreview'
+import { PublicationPanel } from './PublicationPanel'
 import { StateMessage } from '../components/ui/StateMessage'
 import { PdfPane } from './PdfPane'
 import { ProposalReview } from './ProposalReview'
@@ -19,6 +21,7 @@ import {
   type Workspace,
   type ViewLocation,
   type ProposalAction,
+  type PublicationAction,
   type CreationAction,
   type AssistantAction,
   type AssistantSelection,
@@ -32,6 +35,7 @@ type SaveAttempt = { request: Extract<AppAction, { type: 'save' }>; content: str
 type WorkspaceAction = Exclude<
   AppAction,
   | ProposalAction
+  | PublicationAction
   | CreationAction
   | AssistantAction
   | { type: 'search' | 'pdf_bytes' | 'pdf_page' | 'pdf_search' | 'pdf_annotations' | 'pdf_note' }
@@ -48,6 +52,7 @@ function DocumentApp() {
   const [navigating, setNavigating] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [htmlView, setHtmlView] = useState<'source' | 'preview' | 'publication'>('source')
   const [reviewProposalId, setReviewProposalId] = useState<string | null>(null)
   const [creationOpen, setCreationOpen] = useState(false)
   const [creationGeneration, setCreationGeneration] = useState(0)
@@ -97,7 +102,10 @@ function DocumentApp() {
         next.comparison = current.current.comparison
       }
     }
-    if (current.current?.workspace_id !== next.workspace_id) location.current = next.location
+    if (current.current?.workspace_id !== next.workspace_id) {
+      location.current = next.location
+      setHtmlView('source')
+    }
     current.current = next
     setWorkspace(next)
     if (replaceText) {
@@ -836,7 +844,47 @@ function DocumentApp() {
             aria-label="Document editor"
             hidden={reviewOpen || creationOpen || assistantOpen}
           >
-            {workspace.document.content_type === 'application/pdf' && workspace.location.kind === 'pdf' ? (
+            {workspace.document.content_type === 'text/html' && (
+              <div className="mcp-review-toolbar" role="group" aria-label="HTML document view">
+                <div className="mcp-controls">
+                  <button
+                    className="secondary-action"
+                    aria-pressed={htmlView === 'source'}
+                    onClick={() => setHtmlView('source')}
+                  >
+                    Source
+                  </button>
+                  <button
+                    className="secondary-action"
+                    aria-pressed={htmlView === 'preview'}
+                    onClick={() => setHtmlView('preview')}
+                  >
+                    Preview
+                  </button>
+                  {workspace.can_publish && (
+                    <button
+                      className="secondary-action"
+                      aria-pressed={htmlView === 'publication'}
+                      onClick={() => setHtmlView('publication')}
+                    >
+                      Publication
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {workspace.document.content_type === 'text/html' && htmlView === 'preview' ? (
+              <HtmlPreview content={text} />
+            ) : workspace.document.content_type === 'text/html' &&
+              htmlView === 'publication' &&
+              workspace.can_publish ? (
+              <PublicationPanel
+                key={workspace.workspace_id}
+                app={app}
+                document={workspace.document}
+                dirty={dirty || workspace.conflict || sharedConflict || busy}
+              />
+            ) : workspace.document.content_type === 'application/pdf' && workspace.location.kind === 'pdf' ? (
               <PdfPane
                 key={workspace.workspace_id}
                 app={app}

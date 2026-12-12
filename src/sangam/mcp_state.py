@@ -430,6 +430,10 @@ class McpState:
                 and row["base_revision_id"] != document.current_revision_id,
                 "can_update": document.content_type in TEXT_DOCUMENT_TYPES
                 and self.services.authorization.allows(principal, Capability.UPDATE, document.path),
+                "can_publish": document.content_type in TEXT_DOCUMENT_TYPES
+                and self.services.authorization.allows(
+                    principal, Capability.PUBLISH, document.path
+                ),
                 "document": {
                     "annotation_version": self.annotation_version(document.document_id)
                     if document.content_type == "application/pdf"

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { z } from 'zod'
 
 const documentSchema = z.object({
@@ -10,6 +10,21 @@ const documentSchema = z.object({
   content: z.string(),
 })
 const tokenSchema = z.object({ token: z.string() })
+async function replaceHtmlSource(
+  page: Page,
+  editor: Locator,
+  browserName: string,
+  original: string,
+  revised: string,
+) {
+  await editor.click()
+  await editor.press(browserName === 'webkit' ? 'Meta+A' : 'ControlOrMeta+A')
+  await expect
+    .poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString()))
+    .toBe(original)
+  await page.keyboard.insertText(revised)
+  await expect(editor).toHaveText(revised)
+}
 test.use({ video: 'on' })
 test.afterEach(async ({ request }) => {
   const reset = await request.post('/__e2e/mcp-assistant/reset')
@@ -183,14 +198,10 @@ test('App creates an HTML document and saves edits as source', async ({
   await app.getByRole('button', { name: 'Create document', exact: true }).click()
   const editor = app.getByRole('textbox', { name: 'Document content' })
   await expect(editor).toHaveText('<h1>HTML body</h1>')
+  await expect(app.getByRole('button', { name: 'Preview', exact: true })).toBeVisible()
+  await expect(app.getByRole('button', { name: 'Publication', exact: true })).toHaveCount(0)
   await expect(app.getByRole('heading', { name: 'HTML body', exact: true })).toHaveCount(0)
-  await editor.click()
-  await editor.press(browserName === 'webkit' ? 'Meta+A' : 'ControlOrMeta+A')
-  await expect
-    .poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString()))
-    .toBe('<h1>HTML body</h1>')
-  await page.keyboard.insertText('<h1>Revised HTML body</h1>')
-  await expect(editor).toHaveText('<h1>Revised HTML body</h1>')
+  await replaceHtmlSource(page, editor, browserName, '<h1>HTML body</h1>', '<h1>Revised HTML body</h1>')
   await app.getByRole('button', { name: 'Save', exact: true }).click()
   const search = await request.get(`/api/v1/search?q=${suffix}`)
   const hit = z
@@ -208,6 +219,118 @@ test('App creates an HTML document and saves edits as source', async ({
     path: testInfo.outputPath('mcp-html-editor.png'),
     scale: 'css',
   })
+})
+
+test('HTML preview preserves drafts and publication pins the saved revision across retry and withdrawal', async ({
+  page,
+  request,
+  browserName,
+}, testInfo) => {
+  const slug = `guide-${randomUUID()}`
+  const original = '<h1>First edition</h1>'
+  const created = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': slug },
+    data: { title: slug, path: `pages/${slug}.html`, content: original, content_type: 'text/html' },
+  })
+  const document = documentSchema.parse(await created.json())
+  const issued = await request.post('/api/v1/agent-tokens', {
+    data: {
+      actor_id: `agent:${slug}`,
+      display_name: 'Publisher',
+      label: slug,
+      scopes: ['read', 'search', 'update', 'publish'].map((capability) => ({
+        capability,
+        path_prefix: 'pages/',
+      })),
+    },
+  })
+  await page.goto('/mcp-host.html')
+  await page.getByLabel('Sangam API key').fill(tokenSchema.parse(await issued.json()).token)
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await page.getByLabel('Find a document').fill(slug)
+  await page.getByRole('button', { name: 'Search documents', exact: true }).click()
+  await page.getByRole('button', { name: `Open ${slug}`, exact: true }).click()
+  const app = page.frameLocator('iframe[title="Sangam document workspace"]')
+  const button = (name: string) => app.getByRole('button', { name, exact: true })
+  const published = () => request.get(`/api/v1/publications/${slug}/content`)
+  const liveRevision = async () =>
+    z.object({ revision_id: z.string() }).parse(await (await published()).json()).revision_id
+  await button('Publication').click()
+  await app.getByLabel('Publication slug').fill(slug)
+  await expect(app.getByLabel('Audience')).toHaveValue('private')
+  await app.getByLabel('Audience').selectOption('public')
+  await button('Publish revision').click()
+  await expect(app.getByText('Published', { exact: true })).toBeVisible()
+  expect(await liveRevision()).toBe(document.current_revision_id)
+
+  await button('Source').click()
+  const revised = '<h1>Second edition</h1><script type="application/json">{}</script>'
+  await replaceHtmlSource(
+    page,
+    app.getByRole('textbox', { name: 'Document content' }),
+    browserName,
+    original,
+    revised,
+  )
+  await button('Preview').click()
+  const preview = app.frameLocator('iframe[title="Safe HTML preview"]')
+  await expect(preview.getByRole('heading', { name: 'Second edition' })).toBeVisible()
+  await expect(preview.locator('script')).toHaveCount(0)
+  await expect(app.locator('iframe[title="Safe HTML preview"]')).toHaveAttribute('sandbox', '')
+  await page.screenshot({ path: testInfo.outputPath('html-preview.png'), scale: 'css' })
+  await button('Publication').click()
+  await expect(button('Update publication')).toBeDisabled()
+  expect(await liveRevision()).toBe(document.current_revision_id)
+  await button('Save').click()
+  await expect(button('Update publication')).toBeEnabled()
+  const saved = documentSchema.parse(
+    await (await request.get(`/api/v1/documents/${document.document_id}`)).json(),
+  )
+  expect(saved.content).toBe(revised)
+  expect(await liveRevision()).toBe(document.current_revision_id)
+
+  const update = z.object({
+    params: z.object({
+      arguments: z.object({
+        action: z.object({
+          type: z.literal('publication'),
+          operation: z.object({
+            revision_id: z.literal(saved.current_revision_id),
+            expected_version: z.number(),
+            operation_key: z.string(),
+          }),
+        }),
+      }),
+    }),
+  })
+  const keys: string[] = []
+  await page.route('**/mcp/', async (route) => {
+    if (route.request().method() === 'POST') {
+      const parsed = update.safeParse(route.request().postDataJSON())
+      if (parsed.success) {
+        keys.push(parsed.data.params.arguments.action.operation.operation_key)
+        if (keys.length === 1) {
+          await route.fetch()
+          await route.abort('failed')
+          return
+        }
+      }
+    }
+    await route.continue()
+  })
+  await button('Update publication').click()
+  await button('Retry publication change').click()
+  await expect(button('Update publication')).toBeEnabled()
+  expect(keys).toHaveLength(2)
+  expect(keys[1]).toBe(keys[0])
+  expect(await liveRevision()).toBe(saved.current_revision_id)
+  await button('Unpublish').scrollIntoViewIfNeeded()
+  await expect(button('Unpublish')).toBeInViewport()
+  expect(await app.locator('html').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('html-publication.png'), scale: 'css' })
+  await button('Unpublish').click()
+  await expect(app.getByText('Unpublished', { exact: true })).toBeVisible()
+  expect((await published()).status()).toBe(404)
 })
 
 test('App assistant retains an accepted request, continues its conversation, and reviews the resulting proposal', async ({

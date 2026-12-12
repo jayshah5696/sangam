@@ -1,5 +1,5 @@
 from conftest import issue_agent_token
-from test_mcp_slice import execute, rpc
+from test_mcp_slice import app_action, execute, rpc, seed
 
 
 def test_html_document_and_publication_lifecycle(client):
@@ -70,3 +70,38 @@ def test_html_document_and_publication_lifecycle(client):
     )
     assert not withdrawn["active"]
     assert client.get("/api/v1/publications/lantern-proof/content").status_code == 404
+
+
+def test_app_publication_requires_path_grant_and_rejects_a_stale_withdrawal(client):
+    document = seed(client, "pages/guide.md")
+    document_id = document["document_id"]
+    publisher = issue_agent_token(client, capabilities=("read", "publish"), path_prefix="pages")
+    other = issue_agent_token(
+        client, actor_id="agent:other", capabilities=("read", "publish"), path_prefix="other"
+    )
+
+    def call(token, operation):
+        return app_action(client, token, {"type": "publication", "operation": operation})[
+            "structuredContent"
+        ]
+
+    create = {
+        "document_id": document_id,
+        "revision_id": document["current_revision_id"],
+        "slug": "guide",
+        "access_policy": "private",
+        "operation_key": "publish-guide",
+    }
+    assert call(other, create)["error"]["code"] == "forbidden"
+    assert call(publisher, {"document_id": document_id}) == {"publication": None}
+    publication = call(publisher, create)["publication"]
+    version = {"publication_id": publication["publication_id"], "expected_version": 0}
+    update = {**create, **version, "access_policy": "public", "operation_key": "update-guide"}
+    del update["document_id"]
+    assert call(publisher, update)["publication"]["version"] == 1
+    withdrawal = {**version, "operation_key": "withdraw-guide"}
+    assert call(other, withdrawal)["error"]["code"] == "forbidden"
+    stale = call(publisher, withdrawal)
+    assert stale["error"]["code"] == "revision_conflict"
+    assert stale["mutation"] == {"outcome": "rejected", "operation_key": "withdraw-guide"}
+    assert client.get("/api/v1/publications/guide/content").status_code == 200

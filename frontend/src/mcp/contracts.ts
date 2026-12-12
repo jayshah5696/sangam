@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { chatProposalSchema } from '../api'
+import { chatProposalSchema, publicationSchema } from '../api'
 
 export const textDocumentTypeSchema = z.enum(['text/markdown', 'text/html'])
 
@@ -38,6 +38,7 @@ const documentViewSchema = z.object({
   draft: z.string().nullable(),
   conflict: z.boolean(),
   can_update: z.boolean(),
+  can_publish: z.boolean().default(false),
   can_annotate: z.boolean(),
   document: documentSchema,
   saved_revision_id: z.string().optional(),
@@ -261,7 +262,31 @@ export type ProposalAction =
       length: number
     }
 
+export const appPublicationSchema = publicationSchema.pick({
+  publication_id: true,
+  active: true,
+  slug: true,
+  version: true,
+  revision_id: true,
+  access_policy: true,
+  url: true,
+})
+export const publicationReplySchema = z.object({ publication: appPublicationSchema.nullable() })
+type PublishFields = {
+  slug: string
+  access_policy: 'private' | 'public'
+  revision_id: string
+  operation_key: string
+}
+type PublicationVersion = { publication_id: string; expected_version: number }
+export type PublicationWrite =
+  | (PublishFields & { document_id: string })
+  | (PublishFields & PublicationVersion)
+  | (PublicationVersion & { operation_key: string })
+export type PublicationAction = { type: 'publication'; operation: { document_id: string } | PublicationWrite }
+
 export type AppAction =
+  | PublicationAction
   | CreationAction
   | AssistantAction
   | ProposalAction

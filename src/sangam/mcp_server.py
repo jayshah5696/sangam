@@ -86,6 +86,7 @@ from sangam.mcp_models import (
     ProposalDismissApp,
     ProposalListApp,
     ProposalReadApp,
+    PublicationApp,
     PublicationState,
     ReadConversation,
     ReadDiff,
@@ -263,7 +264,7 @@ OPERATIONS: dict[str, tuple[type[OperationInput], str, str, str, str]] = {
         "documents_search",
         "read",
         "search, read",
-        "Search permitted Markdown and PDF documents. Paginate with offset; "
+        "Search permitted Markdown, HTML and PDF documents. Paginate with offset; "
         "results are current revision metadata.",
     ),
     "documents.read": (
@@ -623,7 +624,7 @@ class SangamMcp:
             additional_document_ids: list[str] | None = None,
             layout_id: str | None = None,
         ) -> CallToolResult:
-            """Open a Markdown/PDF App, or reopen an explicit recoverable workspace."""
+            """Open Markdown, HTML or PDF documents in the App, or restore a workspace."""
             try:
                 principal = self.principal(self.credential(ctx))
                 self.state.cleanup()
@@ -663,6 +664,11 @@ class SangamMcp:
             """Typed document App interactions under the connection's current grants."""
             try:
                 principal = self.principal(self.credential(ctx))
+                if isinstance(action, PublicationApp):
+                    publication = await self.blocking(
+                        partial(self.publications.invoke, principal, action.operation)
+                    )
+                    return result({"publication": publication})
                 if isinstance(
                     action,
                     (AssistantSubmitApp, AssistantGetApp, AssistantCancelApp, AssistantMessagesApp),
