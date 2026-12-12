@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2, AlertTriangle, Terminal, Sparkles, Check } from 'lucide-react'
 import { api, writeFailureMessage, type SkillSummary } from '../api'
 import { StateMessage } from './ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 export function ChatSkills({ projectId }: { projectId?: string }) {
   const queryClient = useQueryClient()
@@ -10,7 +11,7 @@ export function ChatSkills({ projectId }: { projectId?: string }) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const skillsQuery = useQuery({
-    queryKey: ['chat-skills', projectId],
+    queryKey: queryKeys.chat.skills(projectId),
     queryFn: () => api.listChatSkills(projectId),
   })
 
@@ -18,7 +19,7 @@ export function ChatSkills({ projectId }: { projectId?: string }) {
     mutationFn: (skillId: string) => api.unregisterChatSkill(skillId),
     onSuccess: async () => {
       setErrorMessage(null)
-      await queryClient.invalidateQueries({ queryKey: ['chat-skills'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.skillsRoot })
     },
     onError: (error) => {
       setErrorMessage(writeFailureMessage(error, 'Could not unregister skill.'))

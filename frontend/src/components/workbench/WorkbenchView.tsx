@@ -47,6 +47,7 @@ import { ResizeHandle } from '../ResizeHandle'
 import { activateTabFromKeyboard } from '../tabKeyboard'
 import { StateMessage } from '../ui/StateMessage'
 import { EditorGroupErrorBoundary } from './EditorGroupErrorBoundary'
+import { queryKeys } from '../../queryKeys'
 
 export function WorkbenchView({ routeDocumentId }: { routeDocumentId: string }) {
   const workbench = useWorkbench()
@@ -144,7 +145,7 @@ function EditorGroupView({ group }: { group: GroupNode }) {
   const activeDocumentId = group.activeTabId
   const showInspector = group.id === workbench.activeGroupId && (groups.length === 1 || isMobile)
   const activeDocumentQuery = useQuery({
-    queryKey: ['document', activeDocumentId],
+    queryKey: queryKeys.document.detail(activeDocumentId),
     queryFn: () =>
       activeDocumentId ? api.getDocument(activeDocumentId) : Promise.reject(new Error('No active document')),
     enabled: Boolean(activeDocumentId),
@@ -265,7 +266,7 @@ function GroupInspector({ documentId }: { documentId: string }) {
   const sheetWasOpenRef = useRef(false)
   const sheetTriggerRef = useRef<HTMLElement | null>(null)
   const documentQuery = useQuery({
-    queryKey: ['document', documentId],
+    queryKey: queryKeys.document.detail(documentId),
     queryFn: () => api.getDocument(documentId),
     placeholderData: keepPreviousData,
   })
@@ -299,7 +300,7 @@ function GroupInspector({ documentId }: { documentId: string }) {
     sheetTriggerRef.current = null
   }, [documentId, isNarrow, preferences.rightVisible, sessions, updatePreferences])
   const pdfAnnotationsQuery = useQuery({
-    queryKey: ['annotations', documentId, session.pdfAnnotationQuery ?? ''],
+    queryKey: queryKeys.annotations.list(documentId, session.pdfAnnotationQuery ?? ''),
     queryFn: () => api.listAnnotations(documentId, session.pdfAnnotationQuery ?? ''),
     enabled: document?.content_type === 'application/pdf',
   })
@@ -654,7 +655,7 @@ function DocumentLoader({
   onDeleted: () => void
 }) {
   const documentQuery = useQuery({
-    queryKey: ['document', documentId],
+    queryKey: queryKeys.document.detail(documentId),
     queryFn: () => api.getDocument(documentId),
   })
   if (documentQuery.isLoading) return <StateMessage kind="loading" title="Opening document" />
@@ -722,7 +723,7 @@ function MobileSurfaceTabItem({
   const navigate = useNavigate()
   const activeDocId = group.activeTabId
   const docQuery = useQuery({
-    queryKey: ['document', activeDocId],
+    queryKey: queryKeys.document.detail(activeDocId),
     queryFn: () =>
       activeDocId ? api.getDocument(activeDocId) : Promise.reject(new Error('No active document')),
     enabled: Boolean(activeDocId),

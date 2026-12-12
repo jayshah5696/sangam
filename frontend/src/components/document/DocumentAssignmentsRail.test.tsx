@@ -63,6 +63,9 @@ describe('DocumentAssignmentsRail', () => {
     max_budget_cents: 500,
     consumed_budget_cents: 120,
     error: null,
+    actor_id: 'user:owner',
+    consumed_input: 0,
+    resume_after_restart: false,
     created_at: '2026-10-06T10:00:00Z',
     updated_at: '2026-10-06T10:00:45Z',
   }

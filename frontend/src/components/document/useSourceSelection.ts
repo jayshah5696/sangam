@@ -9,6 +9,7 @@ import { workspaceEvidenceStore } from '../../workspaceEvidenceState'
 import type { EditorSelectionAnchor } from '../MarkdownEditor'
 import { overlayContainer } from '../ui/overlayContainer'
 import type { TextSelectionAnchor } from './TextSelectionToolbar'
+import { queryKeys } from '../../queryKeys'
 
 /**
  * What the reader has selected in one document, and what they can do with it.
@@ -109,7 +110,7 @@ export function useSourceSelection({
         end: textLocator.end,
         body,
       })
-      void queryClient.invalidateQueries({ queryKey: ['documents', documentId, 'comments'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.documents.comments(documentId) })
       setCaptureError(null)
     } catch (error) {
       setCaptureError(error instanceof Error ? error.message : String(error))
@@ -177,7 +178,7 @@ export function useSourceSelection({
     const occurrence = surface ? preceding.toString().split(text).length - 1 : 0
     const revisionId = container.closest<HTMLElement>('[data-source-revision]')?.dataset.sourceRevision
     const historical = revisionId
-      ? queryClient.getQueryData<Revision>(['revision', documentId, revisionId])
+      ? queryClient.getQueryData<Revision>(queryKeys.document.revision(documentId, revisionId))
       : undefined
     const rect = range.getBoundingClientRect()
     if (revisionId && !historical) return

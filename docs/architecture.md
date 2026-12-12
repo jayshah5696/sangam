@@ -29,12 +29,21 @@ checks. Scoped API tokens can write directly within their grants.
   Every change is attributed to an actor.
 - **Operation:** One call through `WorkspaceAccessService.audited`. Each
   operation declares its ledger name and whether it reads or writes (`reads(...)`
-  or `writes(...)` in `src/sangam/access.py`).
+  or `writes(...)`, defined in `src/sangam/access_base.py` and re-exported from
+  `src/sangam/access.py`).
 
 ## Write path
 
 Workspace actions share an access and audit boundary. Document writes use a
 common commit path.
+
+`WorkspaceAccessService` in `src/sangam/access.py` is the only entry point. It
+owns the document read and write core and composes one class per domain:
+`access_pdf.py` (PDF import, pages, annotations), `access_comments.py`,
+`access_publications.py`, `access_folders.py` (folders and tags), and
+`access_organization.py` (snapshots and plans). Every domain class extends
+`AccessBoundary` in `access_base.py`, the single home of `audited`, the
+authorization helpers, and the admission retry signal.
 
 1. **Access and audit (`WorkspaceAccessService.audited`).** Every write records
    exactly one activity-ledger row, either inside the first transaction it

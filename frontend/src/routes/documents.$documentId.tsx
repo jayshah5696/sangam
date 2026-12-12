@@ -5,6 +5,7 @@ import { api } from '../api'
 import { useDocumentSessions } from '../documentSessions'
 import { StateMessage } from '../components/ui/StateMessage'
 import { WorkbenchView } from '../components/workbench/WorkbenchView'
+import { queryKeys } from '../queryKeys'
 
 const documentSearch = z.object({
   project: z.string().optional(),
@@ -39,7 +40,7 @@ function DocumentContext({
   const sessions = useDocumentSessions()
   const needsContext = Boolean(search.project || search.page || search.annotation)
   const context = useQuery({
-    queryKey: ['project-document-context', documentId, search.project, search.page, search.annotation],
+    queryKey: queryKeys.document.projectContext(documentId, search.project, search.page, search.annotation),
     enabled: needsContext,
     gcTime: 0,
     staleTime: Infinity,

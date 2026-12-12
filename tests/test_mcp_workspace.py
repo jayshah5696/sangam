@@ -18,7 +18,7 @@ from uuid import uuid4
 import pytest
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
-from test_phase_five_pdf_research import import_pdf, text_pdf
+from test_pdf_research import import_pdf, text_pdf
 
 from sangam.api import create_app
 from sangam.config import Settings

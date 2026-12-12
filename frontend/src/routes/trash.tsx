@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { api, type DocumentSummary } from '../api'
 import { StateMessage } from '../components/ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/trash')({ component: TrashPage })
 
 function TrashPage() {
-  const trash = useQuery({ queryKey: ['trash'], queryFn: api.listDeletedDocuments })
+  const trash = useQuery({ queryKey: queryKeys.trash.root, queryFn: api.listDeletedDocuments })
   return (
     <section className="utility-page">
       <header className="utility-header">
@@ -46,8 +47,8 @@ function DeletedDocument({ document }: { document: DocumentSummary }) {
     mutationFn: () => api.restore(document, document.current_revision_id),
     onSuccess: async (restored) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['trash'] }),
-        queryClient.invalidateQueries({ queryKey: ['documents'] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trash.root }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
       ])
       await navigate({ to: '/documents/$documentId', params: { documentId: restored.document_id } })
     },

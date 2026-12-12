@@ -174,13 +174,6 @@ class PdfOperations:
             self.state.dependency(
                 principal, execution_key, operation.document_id, Capability.UPDATE
             )
-            self.state.before_write(
-                principal,
-                execution_key,
-                operation.operation_key,
-                operation.document_id,
-                resource_type="annotation",
-            )
 
         def record_target(connection: sqlite3.Connection) -> None:
             if execution_key:
@@ -199,7 +192,15 @@ class PdfOperations:
                         ),
                     )
 
-        try:
+        with self.state.reserved_write(
+            principal,
+            execution_key,
+            operation.operation_key,
+            operation.document_id,
+            release_on=(AuthorizationError, ConflictError, IdempotencyError, ValidationError),
+            resource_type="annotation",
+            confirm=True,
+        ):
             with self.state.database.commit_hook(record_target):
                 note = self.services.workspace_access.create_annotation(
                     principal,
@@ -215,12 +216,6 @@ class PdfOperations:
                 )
             with self.state.database.transaction() as connection:
                 record_target(connection)
-            if execution_key:
-                self.state.confirm_write(principal, execution_key, operation.operation_key)
-        except (AuthorizationError, ConflictError, IdempotencyError, ValidationError):
-            if execution_key:
-                self.state.reject_write(principal, execution_key, operation.operation_key)
-            raise
         return PdfAnnotationWrite(
             **note.model_dump(), operation_key=operation.operation_key
         ).model_dump(mode="json")

@@ -1,22 +1,18 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { TypographyOption } from '@openai/chatkit'
 import { ChatKit, useChatKit } from '@openai/chatkit-react'
-import { ChevronDown, ExternalLink, FileText, FolderInput, History, Plus, Square, X } from 'lucide-react'
+import { FileText, History, Plus, Square, X } from 'lucide-react'
 import {
   api,
   documentSchema,
   issuedPublicationSchema,
-  organizationOperationSchema,
   type ChatEffect,
-  type ChatProposal,
   type Document,
   type IssuedPublication,
   type JsonPayload,
-  type OrganizationOperation,
-  type Publication,
 } from '../api'
 import {
   announceCitationNavigation,
@@ -27,37 +23,37 @@ import {
   type CitationTarget,
 } from '../citationNavigation'
 import { themeMode, uiFonts, useTheme } from '../theme'
-import { OneTimeSecret } from './OneTimeSecret'
 import { StateMessage } from './ui/StateMessage'
-import { RevisionMergeView } from './RevisionMergeView'
-import {
-  ChatCreateConfirmation,
-  parseCreateConfirmation,
-  type CreateConfirmationRequest,
-} from './ChatCreateConfirmation'
 import { useChatKitScript } from './useChatKitScript'
 import { ChatEffectTray, DurableEffectStatus } from './ChatEffectTray'
-import { ChatEffectConfirmation } from './ChatEffectConfirmation'
 import { ChatInstructions } from './ChatInstructions'
-import {
-  organizationOperationDetail,
-  organizationOperationTitle,
-  describeEffectReview,
-  shortId,
-  type EffectReview,
-} from '../chatEffectCopy'
+import { shortId } from '../chatEffectCopy'
+import { appliedChatEffectQueryKeys, chatProposalQueryKeys } from '../chatInvalidation'
+import { queryKeys } from '../queryKeys'
 
-export { DurableEffectStatus, shortId }
+import { CompletionRow } from './chat/CompletionRow'
+import { PendingReviewCard, reviewViewFor, type PendingReview } from './chat/PendingReviewCard'
+import { ProposalReviewList } from './chat/ProposalReview'
+import { PublishedFromChat } from './chat/PublishedFromChat'
+import {
+  parsePublishConfirmation,
+  PublishConfirmationCard,
+  type PublishConfirmationInput,
+  type PublishConfirmationRequest,
+} from './chat/PublishConfirmation'
+
+export {
+  CompletionRow,
+  DurableEffectStatus,
+  parsePublishConfirmation,
+  PublishConfirmationCard,
+  shortId,
+  type PublishConfirmationInput,
+  type PublishConfirmationRequest,
+}
 
 const SELECTION_LIMIT = 20_000
 const THREAD_STORAGE_KEY = 'sangam.chat-thread.workspace'
-
-export type PublishConfirmationRequest = {
-  documentId: string
-  documentTitle: string
-  slug: string
-  accessPolicy: Publication['access_policy']
-}
 
 export function ChatPanel({
   document,
@@ -107,19 +103,19 @@ export function ChatPanel({
   const reviewResolver = useRef<((result: Record<string, JsonPayload>) => void) | null>(null)
   const [settledEffectIds, setSettledEffectIds] = useState<Set<string>>(() => new Set())
   const threadIdRef = useRef(threadId)
-  const configQuery = useQuery({ queryKey: ['chat-config'], queryFn: api.chatConfig })
+  const configQuery = useQuery({ queryKey: queryKeys.chat.config, queryFn: api.chatConfig })
   const autonomyModeRef = useRef(configQuery.data?.autonomy_mode ?? 'review')
   useEffect(() => {
     autonomyModeRef.current = configQuery.data?.autonomy_mode ?? 'review'
   }, [configQuery.data?.autonomy_mode])
   const script = useChatKitScript(configQuery.isSuccess)
   const proposalsQuery = useQuery({
-    queryKey: ['chat-proposals', activeDocument?.document_id ?? null, threadId],
+    queryKey: queryKeys.chat.proposals(activeDocument?.document_id ?? null, threadId),
     queryFn: () => api.listChatProposals(activeDocument?.document_id, threadId ?? undefined),
     enabled: configQuery.isSuccess,
   })
   const effectsQuery = useQuery({
-    queryKey: ['chat-effects', threadId],
+    queryKey: queryKeys.chat.effects(threadId),
     queryFn: () =>
       api.listChatEffects(threadId ?? undefined, [
         'pending_approval',
@@ -131,7 +127,7 @@ export function ChatPanel({
     enabled: configQuery.isSuccess && Boolean(threadId),
   })
   const summaryQuery = useQuery({
-    queryKey: ['chat-effects-summary', threadId],
+    queryKey: queryKeys.chat.effectsSummary(threadId),
     queryFn: async () => {
       try {
         return await api.getChatEffectsSummary(threadId!)
@@ -194,8 +190,8 @@ export function ChatPanel({
         setDismissingEffectId(effect.effect_id)
         await api.acknowledgeChatEffects([effect.effect_id])
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] }),
-          queryClient.invalidateQueries({ queryKey: ['chat-effects-summary', threadId] }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(threadId) }),
         ])
       } finally {
         setDismissingEffectId(null)
@@ -213,8 +209,8 @@ export function ChatPanel({
       setClearingResolved(true)
       await api.acknowledgeChatEffects(failedIds)
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-effects-summary', threadId] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(threadId) }),
       ])
     } finally {
       setClearingResolved(false)
@@ -222,7 +218,7 @@ export function ChatPanel({
   }, [effectsQuery.data, queryClient, threadId])
   const removeEffectFromPendingCache = useCallback(
     (effectId: string) => {
-      queryClient.setQueryData<ChatEffect[]>(['chat-effects', threadId], (effects) =>
+      queryClient.setQueryData<ChatEffect[]>(queryKeys.chat.effects(threadId), (effects) =>
         effects?.filter((effect) => effect.effect_id !== effectId),
       )
     },
@@ -231,13 +227,13 @@ export function ChatPanel({
   const refreshProposals = useCallback(
     () =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['chat-profile'] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-memory'] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-task', threadId] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-profile-applied', threadId] }),
-        queryClient.invalidateQueries({
-          queryKey: ['chat-proposals', activeDocument?.document_id ?? null, threadId],
-        }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.profileRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.memoryRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.task(threadId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.profileApplied(threadId) }),
+        ...chatProposalQueryKeys(activeDocument?.document_id ?? null, threadId).map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
       ]),
     [activeDocument?.document_id, queryClient, threadId],
   )
@@ -264,7 +260,7 @@ export function ChatPanel({
   const discardThreadReviews = useCallback(
     (discardedThreadId: string | null) => {
       if (discardedThreadId) {
-        const queryKey = ['chat-effects', discardedThreadId] as const
+        const queryKey = queryKeys.chat.effects(discardedThreadId)
         const effects = queryClient.getQueryData<ChatEffect[]>(queryKey) ?? []
         const discardedIds = effects
           .filter((effect) => effect.status === 'pending_approval')
@@ -345,7 +341,7 @@ export function ChatPanel({
       void api
         .decideChatEffect(pending, 'approve', 'YOLO autonomy mode')
         .catch(() => undefined)
-        .finally(() => queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] }))
+        .finally(() => queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }))
       return
     }
     let active = true
@@ -364,7 +360,9 @@ export function ChatPanel({
         if (previousThreadId) {
           void api
             .cancelChatRun(previousThreadId)
-            .finally(() => queryClient.invalidateQueries({ queryKey: ['chat-effects', previousThreadId] }))
+            .finally(() =>
+              queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(previousThreadId) }),
+            )
         }
       }
       threadIdRef.current = nextThreadId
@@ -453,8 +451,8 @@ export function ChatPanel({
         } satisfies Record<string, JsonPayload>
         clearPendingReview(payload)
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['chat-effects', current.thread_id] }),
-          queryClient.invalidateQueries({ queryKey: ['chat-effects-summary', current.thread_id] }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(current.thread_id) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(current.thread_id) }),
         ])
         return true
       } catch {
@@ -467,7 +465,7 @@ export function ChatPanel({
     async (effect: ChatEffect, result: Record<string, JsonPayload>) => {
       if (effect.capability_id === 'create_document') {
         setCreatedDocument(documentSchema.parse(result))
-        await queryClient.invalidateQueries({ queryKey: ['documents'] })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
         return
       }
       if (effect.capability_id === 'publish_document') {
@@ -477,9 +475,7 @@ export function ChatPanel({
         if (issued.success && issued.data.token) setPublished(issued.data)
       }
       await Promise.all(
-        ['publication', 'documents', 'folders', 'projects', 'project', 'annotations'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
+        appliedChatEffectQueryKeys().map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       )
     },
     [queryClient],
@@ -497,7 +493,7 @@ export function ChatPanel({
       reviewResolver.current = null
       removeEffectFromPendingCache(effect.effect_id)
       setReview(null)
-      await queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
     } catch {
       if (!(await reconcileEffectAfterDecisionFailure(effect))) setDecisionError(true)
     } finally {
@@ -519,7 +515,7 @@ export function ChatPanel({
     } catch {
       setResumeErrorIds((effectIds) => new Set(effectIds).add(effect.effect_id))
     } finally {
-      await queryClient.invalidateQueries({ queryKey: ['chat-effects', threadId] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
       setResumingEffectId(null)
     }
   }
@@ -730,81 +726,6 @@ export function ChatPanel({
   )
 }
 
-export type PublishConfirmationInput = {
-  document_id?: string
-  document_title?: string
-  slug?: string
-  access_policy?: string
-}
-
-const publishConfirmationParamsSchema = z.object({
-  document_id: z.string().trim().min(1).max(200),
-  document_title: z.string().trim().optional(),
-  slug: z.string().trim().min(1).max(200),
-  access_policy: z.enum(['private', 'unlisted', 'public']),
-})
-
-export function parsePublishConfirmation(
-  params: PublishConfirmationInput | null | undefined,
-): PublishConfirmationRequest | null {
-  const result = publishConfirmationParamsSchema.safeParse(params)
-  if (!result.success) {
-    return null
-  }
-  return {
-    documentId: result.data.document_id,
-    documentTitle: result.data.document_title || 'Untitled document',
-    slug: result.data.slug,
-    accessPolicy: result.data.access_policy,
-  }
-}
-
-export function PublishConfirmationCard({
-  request,
-  publishing,
-  error,
-  onApprove,
-  onCancel,
-}: {
-  request: PublishConfirmationRequest
-  publishing: boolean
-  error: boolean
-  onApprove: () => void
-  onCancel: () => void
-}) {
-  const titleId = useId()
-  const reach = {
-    private: 'Only authenticated Sangam users can open it.',
-    unlisted: 'Anyone with the one-time access link can open it.',
-    public: 'Anyone who knows or discovers the URL can open it.',
-  }[request.accessPolicy]
-  return (
-    <section className="chat-effect-confirmation" role="alertdialog" aria-labelledby={titleId}>
-      <div>
-        <p className="section-label">External side effect</p>
-        <strong id={titleId}>Publish “{request.documentTitle}”?</strong>
-        <span>
-          Chat requested <b>{request.accessPolicy}</b> access at <code>/p/{request.slug}</code>. {reach}
-        </span>
-        <small>No publication is created unless you approve this exact request.</small>
-        {error && (
-          <p className="error-text" role="alert">
-            Publishing failed. Nothing was confirmed to the assistant; retry or cancel.
-          </p>
-        )}
-      </div>
-      <div className="chat-effect-actions">
-        <button autoFocus type="button" className="primary-button" disabled={publishing} onClick={onApprove}>
-          {publishing ? 'Publishing…' : `Approve ${request.accessPolicy} publication`}
-        </button>
-        <button type="button" className="secondary-action" disabled={publishing} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </section>
-  )
-}
-
 export function CreatedFromChat({
   document,
   onDismiss,
@@ -825,226 +746,6 @@ export function CreatedFromChat({
       onOpen={() => void navigate({ href: `/documents/${document.document_id}` })}
       onDismiss={onDismiss}
     />
-  )
-}
-
-function PublishedFromChat({ result, onDismiss }: { result: IssuedPublication; onDismiss: () => void }) {
-  const href = result.url
-  if (result.token) {
-    return (
-      <OneTimeSecret
-        compact
-        title="Publication approved · copy this link now"
-        description="The access token is shown only in your browser and is not returned to the assistant."
-        value={`${href}#token=${result.token}`}
-        copyLabel="Copy publication link"
-        dismissLabel="I saved it"
-        onDismiss={onDismiss}
-      />
-    )
-  }
-  return (
-    <CompletionRow
-      label="Publication created"
-      detail={result.access_policy}
-      openLabel="Open publication"
-      href={href}
-      onDismiss={onDismiss}
-    />
-  )
-}
-
-type ReviewView =
-  | { kind: 'publish'; request: PublishConfirmationRequest }
-  | { kind: 'create'; request: CreateConfirmationRequest }
-  | { kind: 'organization'; operations: OrganizationOperation[] }
-  | { kind: 'generic'; review: EffectReview }
-type PendingReview = { effect: ChatEffect; view: ReviewView }
-
-/** The card for an effect, or null when its preview cannot be shown exactly. */
-function reviewViewFor(effect: ChatEffect): ReviewView | null {
-  if (effect.capability_id === 'publish_document') {
-    const request = parsePublishConfirmation(effect.preview)
-    return request && { kind: 'publish', request }
-  }
-  if (effect.capability_id === 'create_document') {
-    const request = parseCreateConfirmation(effect.preview)
-    return request && { kind: 'create', request }
-  }
-  if (effect.capability_id === 'apply_workspace_organization_plan') {
-    const parsed = z.array(organizationOperationSchema).safeParse(effect.preview.operations)
-    return parsed.success ? { kind: 'organization', operations: parsed.data } : null
-  }
-  const review = describeEffectReview(effect)
-  return review && { kind: 'generic', review }
-}
-
-function PendingReviewCard({
-  review,
-  deciding,
-  error,
-  onApprove,
-  onCancel,
-}: {
-  review: PendingReview
-  deciding: boolean
-  error: boolean
-  onApprove: () => void
-  onCancel: () => void
-}) {
-  const { view, effect } = review
-  if (view.kind === 'publish')
-    return (
-      <PublishConfirmationCard
-        request={view.request}
-        publishing={deciding}
-        error={error}
-        onApprove={onApprove}
-        onCancel={onCancel}
-      />
-    )
-  if (view.kind === 'create')
-    return (
-      <ChatCreateConfirmation
-        request={view.request}
-        pending={deciding}
-        error={error}
-        onApprove={onApprove}
-        onCancel={onCancel}
-      />
-    )
-  if (view.kind === 'organization')
-    return (
-      <OrganizationPlanConfirmation
-        effect={effect}
-        operations={view.operations}
-        pending={deciding}
-        error={error}
-        onApprove={onApprove}
-        onCancel={onCancel}
-      />
-    )
-  return (
-    <ChatEffectConfirmation
-      effect={effect}
-      review={view.review}
-      pending={deciding}
-      error={error}
-      onApprove={onApprove}
-      onCancel={onCancel}
-    />
-  )
-}
-
-function OrganizationPlanConfirmation({
-  effect,
-  operations,
-  pending,
-  error,
-  onApprove,
-  onCancel,
-}: {
-  effect: ChatEffect
-  operations: OrganizationOperation[]
-  pending: boolean
-  error: boolean
-  onApprove: () => void
-  onCancel: () => void
-}) {
-  const titleId = useId()
-  const expires = new Date(effect.expires_at).toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-  })
-  return (
-    <section
-      className="chat-effect-confirmation organization-plan-review"
-      role="alertdialog"
-      aria-labelledby={titleId}
-    >
-      <header>
-        <p className="section-label">Workspace effect</p>
-        <h3 id={titleId}>
-          Review {operations.length} organization change{operations.length === 1 ? '' : 's'}
-        </h3>
-        <p>
-          Requested by {effect.requested_by} · expires at {expires}
-        </p>
-      </header>
-      <details open={operations.length <= 6}>
-        <summary>
-          <FolderInput size="var(--icon-inline)" /> Inspect exact plan
-          <ChevronDown size="var(--icon-inline)" />
-        </summary>
-        <ol className="organization-plan-operations">
-          {operations.map((operation, index) => (
-            <li key={`${operation.kind}-${index}`}>
-              <strong>{organizationOperationTitle(operation)}</strong>
-              <span>{organizationOperationDetail(operation)}</span>
-            </li>
-          ))}
-        </ol>
-      </details>
-      {error && (
-        <p className="error-text" role="alert">
-          The decision could not be completed. Refresh the plan before trying again.
-        </p>
-      )}
-      <div className="chat-effect-actions">
-        <button type="button" className="secondary-action" disabled={pending} onClick={onCancel}>
-          Cancel task
-        </button>
-        <button autoFocus type="button" className="primary-button" disabled={pending} onClick={onApprove}>
-          {pending ? 'Applying…' : 'Approve exact plan'}
-        </button>
-      </div>
-    </section>
-  )
-}
-
-export function CompletionRow({
-  label,
-  detail,
-  openLabel,
-  href,
-  onOpen,
-  onDismiss,
-}: {
-  label: string
-  detail?: React.ReactNode
-  openLabel: string
-  href?: string
-  onOpen?: () => void
-  onDismiss: () => void
-}) {
-  const openControl = href ? (
-    <a className="secondary-action" href={href} target="_blank" rel="noreferrer">
-      <ExternalLink size="var(--icon-inline)" />
-      {openLabel}
-    </a>
-  ) : (
-    <button type="button" className="secondary-action" onClick={onOpen}>
-      {openLabel}
-    </button>
-  )
-  return (
-    <div className="chat-effect-complete" role="status">
-      <div className="chat-effect-complete-copy">
-        <strong>{label}</strong>
-        {detail && <span>{detail}</span>}
-      </div>
-      <div className="chat-effect-complete-actions">
-        {openControl}
-        <button
-          type="button"
-          className="secondary-action"
-          title="Dismiss banner (document is saved)"
-          onClick={onDismiss}
-        >
-          Dismiss
-        </button>
-      </div>
-    </div>
   )
 }
 
@@ -1169,141 +870,6 @@ export function SelectionChip({ selectedText }: { selectedText: string }) {
         </p>
       )}
     </details>
-  )
-}
-
-function ProposalReviewList({
-  proposals,
-  document,
-  onDocumentUpdated,
-  onChanged,
-}: {
-  proposals: ChatProposal[]
-  document: Document
-  onDocumentUpdated: (document: Document, replaceContent?: boolean) => void
-  onChanged: () => void
-}) {
-  const reviewable = proposals.filter(
-    (proposal) => proposal.status === 'pending' || proposal.status === 'stale',
-  )
-  if (reviewable.length === 0) return null
-  return (
-    <section className="chat-proposals" aria-label="Chat edit proposals">
-      <p className="section-label">Review proposed edits</p>
-      {reviewable.map((proposal) => (
-        <ProposalReview
-          key={proposal.proposal_id}
-          proposal={proposal}
-          document={document}
-          onDocumentUpdated={onDocumentUpdated}
-          onChanged={onChanged}
-        />
-      ))}
-    </section>
-  )
-}
-
-function ProposalReview({
-  proposal,
-  document,
-  onDocumentUpdated,
-  onChanged,
-}: {
-  proposal: ChatProposal
-  document: Document
-  onDocumentUpdated: (document: Document, replaceContent?: boolean) => void
-  onChanged: () => void
-}) {
-  const [dismissing, setDismissing] = useState(false)
-  const [reason, setReason] = useState('')
-  const apply = useMutation({
-    mutationFn: () => api.applyChatProposal(proposal),
-    onSuccess: async () => {
-      onDocumentUpdated(await api.getDocument(document.document_id), true)
-      onChanged()
-    },
-    onError: onChanged,
-  })
-  const dismiss = useMutation({
-    mutationFn: () => api.dismissChatProposal(proposal.proposal_id, reason),
-    onSuccess: onChanged,
-  })
-  const reload = useMutation({
-    mutationFn: () => api.getDocument(document.document_id),
-    onSuccess: (nextDocument) => {
-      onDocumentUpdated(nextDocument, true)
-      onChanged()
-    },
-  })
-  const current = document.current_revision_id === proposal.expected_revision_id
-  const isStale = proposal.status === 'stale' || apply.isError
-  const busy = apply.isPending || dismiss.isPending || reload.isPending
-  return (
-    <article className="chat-proposal">
-      <header>
-        <strong>{proposal.summary ?? 'Proposed document edit'}</strong>
-        <span className={`scope-badge ${current && !isStale ? 'workspace' : ''}`}>
-          {isStale ? 'Document changed' : current ? 'Ready to review' : 'Document changed'}
-        </span>
-      </header>
-      <RevisionMergeView original={document.content} modified={proposal.content} />
-      {isStale && (
-        <div className="chat-proposal-stale">
-          <p className="error-text" role="alert">
-            The document changed while you were reviewing, so this edit can no longer apply. Reload to see the
-            current text, then ask again if you still want the change.
-          </p>
-          <button className="secondary-action" disabled={busy} onClick={() => reload.mutate()}>
-            {reload.isPending ? 'Reloading…' : 'Reload document'}
-          </button>
-        </div>
-      )}
-      {dismissing ? (
-        <div className="chat-proposal-dismiss">
-          <label>
-            Reason for dismissing (optional)
-            <input
-              value={reason}
-              maxLength={500}
-              placeholder="e.g. Wrong section, or I edited it myself"
-              onChange={(event) => setReason(event.target.value)}
-              autoFocus
-            />
-          </label>
-          <div className="chat-proposal-actions">
-            <button className="primary-button" disabled={busy} onClick={() => dismiss.mutate()}>
-              {dismiss.isPending ? 'Dismissing…' : 'Confirm dismiss'}
-            </button>
-            <button
-              className="secondary-action"
-              disabled={busy}
-              onClick={() => {
-                setDismissing(false)
-                setReason('')
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="chat-proposal-actions">
-          {!isStale && (
-            <button className="primary-button" disabled={!current || busy} onClick={() => apply.mutate()}>
-              {apply.isPending ? 'Applying…' : 'Apply reviewed edit'}
-            </button>
-          )}
-          <button className="secondary-action" disabled={busy} onClick={() => setDismissing(true)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {dismiss.isError && (
-        <p className="error-text" role="alert">
-          The proposal could not be dismissed.
-        </p>
-      )}
-    </article>
   )
 }
 

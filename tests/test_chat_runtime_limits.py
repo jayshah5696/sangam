@@ -5,7 +5,7 @@ import threading
 
 import pytest
 from starlette.requests import Request
-from test_phase_seven_chat import create_thread, install_fake_model
+from test_chat import create_thread, install_fake_model
 
 from sangam.api_chat import _LeasedStreamingResponse
 from sangam.chat_context import ChatRequestContext

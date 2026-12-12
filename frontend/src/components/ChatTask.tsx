@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, type TaskNote, type TaskState } from '../api'
 import { StateMessage } from './ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 /** Task context stays in the context dialog; opening it never resumes work. */
 export function ChatTask({
@@ -12,7 +13,7 @@ export function ChatTask({
   sourceMessageId?: string
 }) {
   const query = useQuery({
-    queryKey: ['chat-task', threadId],
+    queryKey: queryKeys.chat.task(threadId),
     queryFn: () => api.chatTask(threadId ?? ''),
     enabled: Boolean(threadId),
   })
@@ -141,7 +142,7 @@ function TaskField({ note, state, onDismiss }: { note: TaskNote; state: TaskStat
       setEditing(false)
       if (current) trigger.current?.focus()
       else onDismiss()
-      queryClient.setQueryData(['chat-task', state.thread_id], saved)
+      queryClient.setQueryData(queryKeys.chat.task(state.thread_id), saved)
     },
   })
   return (
@@ -207,7 +208,7 @@ function TaskField({ note, state, onDismiss }: { note: TaskNote; state: TaskStat
               setBaseline({ text: note.text, version: state.version })
               setDraft(note.text)
               save.reset()
-              void queryClient.invalidateQueries({ queryKey: ['chat-task', state.thread_id] })
+              void queryClient.invalidateQueries({ queryKey: queryKeys.chat.task(state.thread_id) })
             }}
           >
             Discard changes
@@ -236,7 +237,7 @@ function TaskSource({
   const [open, setOpen] = useState(initiallyOpen)
   const [offset, setOffset] = useState(0)
   const source = useQuery({
-    queryKey: ['chat-source', threadId, itemId, offset],
+    queryKey: queryKeys.chat.source(threadId, itemId, offset),
     queryFn: () => api.readChatHistory(threadId, itemId, offset),
     enabled: open,
   })

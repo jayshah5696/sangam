@@ -25,7 +25,7 @@ from chatkit.types import (
 )
 from conftest import headers
 from fastapi.testclient import TestClient
-from test_phase_five_pdf_research import import_pdf, text_pdf
+from test_pdf_research import import_pdf, text_pdf
 
 import sangam.pdf_parser as pdf_parser
 from sangam.activity import ActivityService, AuditReservation, _estimate_value_bound

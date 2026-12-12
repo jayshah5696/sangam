@@ -55,6 +55,7 @@ import {
   workspaceBasename,
   type WorkspaceTreeAdapter,
 } from '../workspaceTree'
+import { queryKeys } from '../queryKeys'
 
 type CreateMode = { kind: 'file' | 'folder' } | null
 
@@ -86,7 +87,7 @@ export function FileExplorerPanel() {
   const workbenchActions = useWorkbenchActions()
   const activeDocumentId = findGroup(workbench.root, workbench.activeGroupId)?.activeTabId
   const documents = useInfiniteQuery({
-    queryKey: ['documents', 'tree'],
+    queryKey: queryKeys.documents.tree,
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api.listDocumentsPage(pageParam),
     getNextPageParam: (lastPage, pages) => (lastPage.hasMore ? pages.length * DOCUMENT_PAGE_SIZE : undefined),
@@ -95,8 +96,8 @@ export function FileExplorerPanel() {
     () => documents.data?.pages.flatMap((page) => page.items) ?? [],
     [documents.data],
   )
-  const folders = useQuery({ queryKey: ['folders'], queryFn: api.listFolders })
-  const tags = useQuery({ queryKey: ['tags'], queryFn: api.listTags })
+  const folders = useQuery({ queryKey: queryKeys.folders.root, queryFn: api.listFolders })
+  const tags = useQuery({ queryKey: queryKeys.tags.root, queryFn: api.listTags })
   const adapter = useMemo(
     () => buildWorkspaceTreeAdapter(documentItems, folders.data ?? []),
     [documentItems, folders.data],
@@ -134,8 +135,8 @@ export function FileExplorerPanel() {
 
   const refresh = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['documents'] }),
-      queryClient.invalidateQueries({ queryKey: ['folders'] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.folders.root }),
     ])
   }
 
@@ -263,7 +264,7 @@ export function FileExplorerPanel() {
         setError(null)
         setSelectedTreePaths([])
       }
-      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ['trash'] })])
+      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: queryKeys.trash.root })])
     },
     onError: async (cause) => {
       setError(writeFailureMessage(cause, 'The selected documents could not be moved to Trash.'))

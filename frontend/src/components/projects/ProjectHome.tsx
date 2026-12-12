@@ -6,6 +6,7 @@ import { StateMessage } from '../ui/StateMessage'
 import { projectDraft, useProjectResume } from '../../projectResume'
 import { CreateProjectDialog } from '../../routes/projects'
 import { ProjectBriefing, ProjectReviews } from './ProjectAssignments'
+import { queryKeys } from '../../queryKeys'
 
 export function ProjectHome({
   projects,
@@ -19,13 +20,13 @@ export function ProjectHome({
   const [creating, setCreating] = useState(false)
   const { resume, openDocument } = useProjectResume()
   const project = useQuery({
-    queryKey: ['project', selectedId],
+    queryKey: queryKeys.projects.detail(selectedId),
     queryFn: () => api.getProject(selectedId),
     enabled: Boolean(selectedId),
     refetchOnMount: 'always',
   })
   const proposals = useQuery({
-    queryKey: ['chat-proposals', 'workspace-review'],
+    queryKey: queryKeys.chat.workspaceReviewProposals,
     queryFn: () => api.listChatProposals(),
   })
   const resumeMutation = useMutation({ mutationFn: () => api.getProject(selectedId).then(resume) })

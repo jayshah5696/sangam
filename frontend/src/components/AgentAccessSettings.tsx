@@ -7,6 +7,7 @@ import { ModalDialog } from './ui/ModalDialog'
 import { OneTimeSecret } from './OneTimeSecret'
 import { mcpSettingsQuery, mcpSetup } from './McpAccessSettings'
 import { StateMessage } from './ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 type Capability = TokenScope['capability']
 
@@ -193,10 +194,10 @@ function prefixesFromScopes(scopes: TokenScope[]): ScopePrefixes {
 
 export function AgentAccessSettings() {
   const queryClient = useQueryClient()
-  const tokens = useQuery({ queryKey: ['agent-tokens'], queryFn: api.listAgentTokens })
+  const tokens = useQuery({ queryKey: queryKeys.agentTokens.root, queryFn: api.listAgentTokens })
   const mcp = useQuery(mcpSettingsQuery)
   const health = useQuery({
-    queryKey: ['activity-summary', 'access-health'],
+    queryKey: queryKeys.activity.accessHealth,
     queryFn: () =>
       api.activitySummary({ since: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString() }),
   })
@@ -268,8 +269,8 @@ export function AgentAccessSettings() {
     onSuccess: async (token) => {
       setValidationAttempted(false)
       setIssued(token)
-      await queryClient.invalidateQueries({ queryKey: ['agent-tokens'] })
-      await queryClient.invalidateQueries({ queryKey: ['activity-summary'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
     },
   })
 
@@ -278,8 +279,8 @@ export function AgentAccessSettings() {
     onSuccess: async (token) => {
       setRotating(null)
       setIssued(token)
-      await queryClient.invalidateQueries({ queryKey: ['agent-tokens'] })
-      await queryClient.invalidateQueries({ queryKey: ['activity-summary'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
     },
   })
 
@@ -296,16 +297,16 @@ export function AgentAccessSettings() {
     },
     onSuccess: async () => {
       setEditing(null)
-      await queryClient.invalidateQueries({ queryKey: ['agent-tokens'] })
-      await queryClient.invalidateQueries({ queryKey: ['activity-summary'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
     },
   })
 
   const revoke = useMutation({
     mutationFn: (tokenId: string) => api.revokeAgentToken(tokenId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['agent-tokens'] })
-      await queryClient.invalidateQueries({ queryKey: ['activity-summary'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
     },
   })
 

@@ -28,6 +28,7 @@ import { api } from '../api'
 import { useDocumentSessions } from '../documentSessions'
 import { canSplitActiveGroup } from '../splitPolicy'
 import { findGroup, useWorkbench } from '../workbench'
+import { queryKeys } from '../queryKeys'
 
 type Command = {
   id: string
@@ -53,7 +54,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
   const activeGroup = findGroup(workbench.root, workbench.activeGroupId)
   const activeDocumentId = activeGroup?.activeTabId
   const documents = useQuery({
-    queryKey: ['documents', 'all'],
+    queryKey: queryKeys.documents.all,
     queryFn: api.listDocuments,
     enabled: open,
   })
@@ -74,7 +75,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
     onSuccess: async (document) => {
       createKeyRef.current = null
       sessions.openForWriting(document)
-      await queryClient.invalidateQueries({ queryKey: ['documents'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
       workbench.ensureDocumentOpen(document.document_id, document.title, workbench.activeGroupId)
       await navigate({ to: '/documents/$documentId', params: { documentId: document.document_id } })
     },

@@ -4,6 +4,7 @@ import { Inbox } from 'lucide-react'
 import { api, type DocumentSummary } from '../../api'
 import { INBOX_FOLDER } from '../../capture'
 import { StateMessage } from '../ui/StateMessage'
+import { queryKeys } from '../../queryKeys'
 
 const VISIBLE = 6
 
@@ -34,7 +35,7 @@ function inboxState(document: DocumentSummary): InboxState {
 export function InboxSection({ onCapture }: { onCapture: () => void }) {
   const queryClient = useQueryClient()
   const documents = useQuery({
-    queryKey: ['documents', 'all'],
+    queryKey: queryKeys.documents.all,
     queryFn: api.listDocuments,
     refetchInterval: (query) =>
       query.state.data?.some(
@@ -47,7 +48,7 @@ export function InboxSection({ onCapture }: { onCapture: () => void }) {
   })
   const retry = useMutation({
     mutationFn: (documentId: string) => api.retryPdfExtraction(documentId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['documents'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
   })
   const items = (documents.data ?? [])
     .filter((document) => document.path?.startsWith(`${INBOX_FOLDER}/`))

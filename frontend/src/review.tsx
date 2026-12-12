@@ -23,10 +23,11 @@ import { RevisionMergeView } from './components/RevisionMergeView'
 import { StateMessage } from './components/ui/StateMessage'
 import { useWorkbench } from './workbench'
 import { AssignmentStatus } from './components/projects/ProjectAssignments'
+import { queryKeys } from './queryKeys'
 
 type ProposalStatus = Pick<ChatProposal, 'status'>
 type ReviewQueryClient = {
-  invalidateQueries: (filters: { queryKey: readonly string[] }) => Promise<void>
+  invalidateQueries: (filters: { queryKey: readonly unknown[] }) => Promise<void>
 }
 
 export function reviewableProposals<T extends ProposalStatus>(proposals: T[]): T[] {
@@ -34,17 +35,17 @@ export function reviewableProposals<T extends ProposalStatus>(proposals: T[]): T
 }
 
 export async function refreshReviewQueries(queryClient: ReviewQueryClient, documentId: string) {
-  await queryClient.invalidateQueries({ queryKey: ['chat-proposals', 'workspace-review'] })
-  await queryClient.invalidateQueries({ queryKey: ['documents'] })
-  await queryClient.invalidateQueries({ queryKey: ['document', documentId] })
+  await queryClient.invalidateQueries({ queryKey: queryKeys.chat.proposalsRoot })
+  await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
+  await queryClient.invalidateQueries({ queryKey: queryKeys.document.detail(documentId) })
 }
 
 export function ReviewInbox() {
   const proposals = useQuery({
-    queryKey: ['chat-proposals', 'workspace-review'],
+    queryKey: queryKeys.chat.workspaceReviewProposals,
     queryFn: () => api.listChatProposals(),
   })
-  const documents = useQuery({ queryKey: ['documents'], queryFn: api.listDocuments })
+  const documents = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
   const reviewable = reviewableProposals(proposals.data ?? [])
   const documentsById = useMemo(
     () => new Map((documents.data ?? []).map((document) => [document.document_id, document])),
@@ -115,11 +116,11 @@ function ProposalCard({
   const [showIntervening, setShowIntervening] = useState(false)
   const [refreshKey, setRefreshKey] = useState(() => crypto.randomUUID())
   const fresh = useQuery({
-    queryKey: ['assignment', proposal.proposal_id],
+    queryKey: queryKeys.assignments.detail(proposal.proposal_id),
     queryFn: async () => {
       const assignments = await api.proposalAssignments(proposal.proposal_id)
       if (assignments.some((assignment) => assignment.status === 'completed')) {
-        await queryClient.invalidateQueries({ queryKey: ['chat-proposals', 'workspace-review'] })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.chat.workspaceReviewProposals })
       }
       return assignments
     },
@@ -136,16 +137,16 @@ function ProposalCard({
     onSuccess: async () => {
       setRefreshKey(crypto.randomUUID())
       setShowRevisionPrompt(false)
-      await queryClient.invalidateQueries({ queryKey: ['assignment', proposal.proposal_id] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.assignments.detail(proposal.proposal_id) })
     },
   })
 
   const documentQuery = useQuery({
-    queryKey: ['document', proposal.document_id, 'review'],
+    queryKey: queryKeys.document.review(proposal.document_id),
     queryFn: () => api.getDocument(proposal.document_id),
   })
   const historyQuery = useQuery({
-    queryKey: ['document', proposal.document_id, 'revision', proposal.expected_revision_id, 'review'],
+    queryKey: queryKeys.document.revisionReview(proposal.document_id, proposal.expected_revision_id),
     queryFn: () => api.revision(proposal.document_id, proposal.expected_revision_id),
     enabled: Boolean(documentQuery.data),
   })
@@ -159,7 +160,7 @@ function ProposalCard({
       api.dismissChatProposal(proposal.proposal_id, dismissalNote ?? reason),
     onSuccess: async () => {
       setReason('')
-      await queryClient.invalidateQueries({ queryKey: ['chat-proposals', 'workspace-review'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.proposalsRoot })
     },
   })
   const document = documentQuery.data
