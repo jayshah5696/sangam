@@ -53,13 +53,6 @@ class PublicationOperations:
         self.services.authorization.require(principal, Capability.PUBLISH, document.path)
         if execution_key is not None:
             self.state.dependency(principal, execution_key, document_id, Capability.PUBLISH)
-            self.state.before_write(
-                principal,
-                execution_key,
-                query.operation_key,
-                document_id,
-                resource_type="publication",
-            )
 
         mutate: Callable[[], Publication]
         if isinstance(query, CreatePublication):
@@ -128,12 +121,16 @@ class PublicationOperations:
                     (resource_id, principal.actor_id, execution_key, query.operation_key),
                 )
 
-        try:
+        with self.state.reserved_write(
+            principal,
+            execution_key,
+            query.operation_key,
+            document_id,
+            release_on=(SangamError,),
+            resource_type="publication",
+        ):
             with self.state.database.commit_hook(record_commit):
                 publication = mutate()
             with self.state.database.transaction() as connection:
                 record_commit(connection)
-        except SangamError:
-            self.state.reject_write(principal, execution_key, query.operation_key)
-            raise
         return PublicationState.model_validate(publication).model_dump(mode="json")

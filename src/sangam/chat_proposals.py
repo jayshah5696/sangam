@@ -7,6 +7,7 @@ import re
 import sqlite3
 import uuid
 from dataclasses import dataclass, replace
+from functools import partial
 from threading import Lock
 from typing import Annotated, Literal
 
@@ -29,7 +30,7 @@ from sangam.errors import (
     ValidationError,
     validate_metadata_text,
 )
-from sangam.idempotency import IdempotencyStore, request_hash
+from sangam.idempotency import IdempotencyStore, request_hash, reserved_write
 from sangam.schemas import (
     ChatProposal,
     ChatProposalCitation,
@@ -857,11 +858,42 @@ class ChatProposalService:
             if proposal.expected_revision_id != expected_revision_id:
                 raise ConflictError("The proposal revision does not match the reviewed revision")
             applied_content = content if content is not None else proposal.content
-            reserved = self.repository.reserve_apply(
-                principal, proposal_id, idempotency_key, applied_content
-            )
-            proposal = reserved.proposal
-            try:
+
+            def committed(reserved: ReservedChatProposal) -> bool:
+                return (
+                    self.repository.committed_revision(
+                        principal, reserved.proposal, reserved.idempotency_key, applied_content
+                    )
+                    is not None
+                )
+
+            def release(reserved: ReservedChatProposal, error: Exception) -> None:
+                self.repository.release_apply_reservation(
+                    principal, proposal_id, reserved.idempotency_key
+                )
+                if isinstance(error, ConflictError):
+                    self.repository.mark_stale(principal, proposal_id)
+
+            with reserved_write(
+                partial(
+                    self.repository.reserve_apply,
+                    principal,
+                    proposal_id,
+                    idempotency_key,
+                    applied_content,
+                ),
+                release=release,
+                release_on=(
+                    AuthenticationError,
+                    AuthorizationError,
+                    ConflictError,
+                    IdempotencyError,
+                    NotFoundError,
+                    ValidationError,
+                ),
+                committed=committed,
+            ) as reserved:
+                proposal = reserved.proposal
                 principal = self.identity.reauthorize(principal)
                 if not reserved.recovering:
                     self.workspace.validate_proposed_update(
@@ -886,35 +918,6 @@ class ChatProposalService:
                 )
                 if revision_id is None:
                     raise RuntimeError("Apply completion has no matching committed revision")
-            except ConflictError:
-                if (
-                    self.repository.committed_revision(
-                        principal, proposal, reserved.idempotency_key, applied_content
-                    )
-                    is None
-                ):
-                    self.repository.release_apply_reservation(
-                        principal, proposal_id, reserved.idempotency_key
-                    )
-                    self.repository.mark_stale(principal, proposal_id)
-                raise
-            except (
-                AuthenticationError,
-                AuthorizationError,
-                IdempotencyError,
-                NotFoundError,
-                ValidationError,
-            ):
-                if (
-                    self.repository.committed_revision(
-                        principal, proposal, reserved.idempotency_key, applied_content
-                    )
-                    is None
-                ):
-                    self.repository.release_apply_reservation(
-                        principal, proposal_id, reserved.idempotency_key
-                    )
-                raise
             return self._visible_evidence(
                 principal,
                 self.repository.mark_applied(principal, proposal_id, revision_id),
