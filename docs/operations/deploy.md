@@ -20,8 +20,14 @@ Run the standard verification gates before opening a pull request:
 just test       # Python lint, format, mypy, OpenAPI, pytest + frontend build, lint, vitest
 just test-docs  # Markdown links, repo paths, just recipes, Mermaid, markdownlint
 just test-e2e   # Playwright browser suite (builds frontend first)
-just check      # full local gate: test, test-docs, compose, distribution, package smoke
+just check      # CI minus browser tests and Docker: test, docs, restore drill, live proofs, compose, distribution, package smoke
 ```
+
+CI runs these same recipes, so `just check` plus `just test-e2e` and `just docker-smoke`
+covers every CI job. These live proofs are manual because they run in no workflow:
+`just verify-projects`, `just verify-input-failures`, `just verify-security`,
+`just verify-behavior`, `just verify-eval`, and, with a provider key,
+`just verify-assignments`, `just verify-mcp-assistant`, and `just verify-continuity`.
 
 Set only the values you need to override in `.env`. The example file uses
 container paths under `/data` and `/app`. For native development, leave those

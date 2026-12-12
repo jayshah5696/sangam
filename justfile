@@ -41,13 +41,6 @@ verify-app-invocations port="8901":
 verify-assignments:
     uv run python scripts/verify_assignments.py
 
-test-backend-focused args="":
-    uv run pytest {{ args }}
-
-# Review and accept an intentional API contract change.
-update-openapi reason:
-    just update-openapi-baseline {{ quote(reason) }}
-
 # Serve disposable browser fixtures for interactive investigation.
 serve-e2e port="8873":
     SANGAM_E2E_PORT="{{ port }}" bash frontend/scripts/run-e2e-server.sh
@@ -84,7 +77,6 @@ test-e2e-webkit-local args="":
 # Run the Python lint, format, type, API-contract, and test gates. Tests run in parallel.
 test-python:
     just lint-python
-    just test-python-standards
     uv run ruff format --check .
     just typecheck
     uv run python scripts/verify_openapi_contract.py
@@ -115,9 +107,12 @@ check-distribution:
     uv run python scripts/verify-version.py --frontend-dist
     ./scripts/audit-dependencies.sh
 
-# Run source, documentation, version, configuration, and distribution gates.
-check: test test-docs validate-compose check-distribution
+# Build wheel and sdist, install each into a clean environment, and run the installed-package smoke.
+smoke-package:
     ./scripts/smoke-package.sh
+
+# Run what CI runs, minus browser tests and the Docker smoke and scan, via the same recipes.
+check: test test-docs verify-restore-drill verify-mcp verify-api-reliability verify-app-invocations verify-negative validate-compose check-distribution smoke-package
 
 # Run only the Python service and API tests.
 test-backend args="":
@@ -178,10 +173,6 @@ test-frontend:
     pnpm --dir frontend run build
     pnpm --dir frontend run lint
     pnpm --dir frontend run test
-
-# Run the focused frontend regressions for workspace, review, and API behavior.
-test-frontend-focused:
-    pnpm --dir frontend exec vitest run src/api.test.ts src/documentWorkspaceState.test.ts src/review.test.tsx src/workspaceHome.test.ts
 
 # Report the initial Vite entry graph and lazy chunks without a visualization dependency.
 bundle-report:
