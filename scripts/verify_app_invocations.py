@@ -6,12 +6,12 @@ import os
 import subprocess
 import tempfile
 import threading
-import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import httpx
+from verify_common import api_client, expect_status, idempotency_headers
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ROOT / "scripts" / "control-sangam.sh"
@@ -81,14 +81,14 @@ def request(
     headers: dict[str, str] | None = None,
     expected: tuple[int, ...] = (200, 201),
 ) -> Any:
-    response = client.request(method, path, json=payload, headers=headers or {})
-    if response.status_code not in expected:
-        raise AssertionError(f"{method} {path} returned {response.status_code}: {response.text}")
+    response = expect_status(
+        client.request(method, path, json=payload, headers=headers or {}), expected
+    )
     return response.json() if response.content else None
 
 
 def mutation_headers(name: str) -> dict[str, str]:
-    return {"Idempotency-Key": f"verify-app-{name}-{uuid.uuid4()}"}
+    return idempotency_headers(f"verify-app-{name}-")
 
 
 def manifest() -> dict[str, Any]:
@@ -157,7 +157,7 @@ def main() -> int:
                 run_control("launch", str(args.port), env=env)
                 run_control("doctor", env=env)
                 api = f"http://127.0.0.1:{args.port}"
-                with httpx.Client(base_url=api, timeout=20) as client:
+                with api_client(timeout=20, base_url=api) as client:
                     manifest_doc = request(
                         client,
                         "POST",

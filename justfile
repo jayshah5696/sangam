@@ -27,27 +27,11 @@ test-projects:
 
 # Drive projects against an isolated live server and inspect committed audit/data state.
 verify-projects port="8872":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-projects-control.XXXXXX")"
-    trap './scripts/control-sangam.sh cleanup; rm -rf "$TMPDIR"' EXIT
-    ./scripts/control-sangam.sh launch "{{ port }}"
-    ./scripts/control-sangam.sh doctor
-    source "$TMPDIR/.sangam-active-verification"
-    uv run python scripts/verify_projects.py
+    ./scripts/with-isolated-sangam.sh "{{ port }}" uv run python scripts/verify_projects.py
 
 # Prove malformed input, CLI gateway errors, and backup retention on disposable services.
 verify-input-failures port="8896":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-input-control.XXXXXX")"
-    export SANGAM_BACKUP_RETENTION_COUNT=2
-    unset SANGAM_TOKEN
-    trap './scripts/control-sangam.sh cleanup; rm -rf "$TMPDIR"' EXIT
-    ./scripts/control-sangam.sh launch "{{ port }}"
-    ./scripts/control-sangam.sh doctor
-    source "$TMPDIR/.sangam-active-verification"
-    uv run python scripts/verify_input_failures.py
+    env -u SANGAM_TOKEN SANGAM_BACKUP_RETENTION_COUNT=2 ./scripts/with-isolated-sangam.sh "{{ port }}" uv run python scripts/verify_input_failures.py
 
 # Prove publication mini-app invocation against an isolated Sangam and fake provider.
 verify-app-invocations port="8901":
@@ -115,43 +99,15 @@ build-frontend:
 
 # Drive the MCP slice against an isolated real HTTP server and its canonical database.
 verify-mcp port="8897":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-mcp-proof.XXXXXX")"
-    export SANGAM_MCP_ENABLED=true
-    unset SANGAM_TOKEN
-    trap './scripts/control-sangam.sh cleanup; rm -rf -- "$TMPDIR"' EXIT
-    just verify-control launch "{{ port }}"
-    just verify-control doctor
-    source "$TMPDIR/.sangam-active-verification"
-    uv run python scripts/verify_mcp.py
+    env -u SANGAM_TOKEN SANGAM_MCP_ENABLED=true ./scripts/with-isolated-sangam.sh "{{ port }}" uv run python scripts/verify_mcp.py
 
 # Prove assistant requests through MCP and real configured inference on an isolated server.
 verify-mcp-assistant port="8899":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-assistant-proof.XXXXXX")"
-    export SANGAM_MCP_ENABLED=true
-    unset SANGAM_TOKEN
-    trap './scripts/control-sangam.sh cleanup; rm -rf -- "$TMPDIR"' EXIT
-    just verify-control launch "{{ port }}"
-    just verify-control doctor
-    source "$TMPDIR/.sangam-active-verification"
-    uv run python scripts/verify_mcp_assistant.py
+    env -u SANGAM_TOKEN SANGAM_MCP_ENABLED=true ./scripts/with-isolated-sangam.sh "{{ port }}" uv run python scripts/verify_mcp_assistant.py
 
 # Leave a disposable, seeded local MCP walkthrough running until Ctrl+C.
 mcp-demo port="8873" inference="false": build-frontend
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-mcp-demo.XXXXXX")"
-    export SANGAM_MCP_ENABLED=true
-    unset SANGAM_TOKEN
-    trap './scripts/control-sangam.sh cleanup; rm -rf -- "$TMPDIR"' EXIT
-    just verify-control launch "{{ port }}"
-    just verify-control doctor
-    source "$TMPDIR/.sangam-active-verification"
-    uv run python scripts/mcp_demo.py --inference="{{ inference }}"
-    while kill -0 "$SANGAM_VERIFY_PID" 2>/dev/null; do sleep 1; done
+    env -u SANGAM_TOKEN SANGAM_MCP_ENABLED=true ./scripts/with-isolated-sangam.sh "{{ port }}" bash -c 'uv run python scripts/mcp_demo.py --inference="$1" && while kill -0 "$SANGAM_VERIFY_PID" 2>/dev/null; do sleep 1; done' _ "{{ inference }}"
 
 # Verify settings inventories, version propagation, and dependency audits. Needs a built frontend.
 check-distribution:
@@ -291,80 +247,19 @@ install-browsers browsers="chromium webkit" deps="--with-deps":
 
 # Run empirical verification, performance benchmark, and chat agent evals across isolated Sangam services.
 verify-behavior port="8765" count="25" eval_limit="3":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    trap './scripts/control-sangam.sh cleanup >/dev/null 2>&1 || true' EXIT
-    ./scripts/control-sangam.sh launch "{{ port }}"
-    ./scripts/control-sangam.sh doctor
-    if [[ "${SANGAM_VERIFY_CONTINUITY:-}" == "1" ]]; then
-        source "${TMPDIR:-/tmp}/.sangam-active-verification"
-        uv run python scripts/verify_chat_continuity.py
-    fi
-    ./scripts/control-sangam.sh seed
-    if [[ "${SANGAM_VERIFY_SECURITY:-}" == "1" ]]; then
-        source "${TMPDIR:-/tmp}/.sangam-active-verification"
-        uv run python scripts/verify_security_api.py
-    fi
-    ./scripts/control-sangam.sh benchmark "{{ count }}"
-    ./scripts/control-sangam.sh eval "openai/gpt-5.6-luna" "{{ eval_limit }}"
+    ./scripts/with-isolated-sangam.sh "{{ port }}" ./scripts/verify-behavior.sh "{{ count }}" "{{ eval_limit }}"
 
 # Prove task compaction, steering, corrections and history against a live provider.
 verify-continuity port="8894":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-continuity-control.XXXXXX")"
-    export SANGAM_VERIFY_CONTINUITY=1
-    export SANGAM_CHAT_MAX_CONTEXT_MESSAGES=2
-    trap 'rmdir "$TMPDIR" 2>/dev/null || true' EXIT
-    just verify-behavior "{{ port }}" 25 3
+    env SANGAM_VERIFY_CONTINUITY=1 SANGAM_CHAT_MAX_CONTEXT_MESSAGES=2 just verify-behavior "{{ port }}" 25 3
 
 # Run the canonical behavior harness with private control state and live security proof.
 verify-security port="8893":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-security-control.XXXXXX")"
-    export SANGAM_VERIFY_SECURITY=1
-    trap 'rmdir "$TMPDIR" 2>/dev/null || true' EXIT
-    just verify-behavior "{{ port }}" 25 3
+    env SANGAM_VERIFY_SECURITY=1 just verify-behavior "{{ port }}" 25 3
 
 # Prove the verification harness rejects an invalid benchmark count, mismatched document, and streaming error events.
 verify-negative port="8995":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    trap './scripts/control-sangam.sh cleanup >/dev/null 2>&1 || true' EXIT
-    ./scripts/control-sangam.sh launch "{{ port }}"
-    # shellcheck disable=SC1090
-    source "${TMPDIR:-/tmp}/.sangam-active-verification"
-    invalid_report="$SANGAM_ARTIFACTS_DIR/negative-count.log"
-    mismatch_report="$SANGAM_ARTIFACTS_DIR/negative-document-match.log"
-    stream_error_report="$SANGAM_ARTIFACTS_DIR/negative-stream-error.log"
-    set +e
-    ./scripts/control-sangam.sh benchmark 0 >"$invalid_report" 2>&1
-    invalid_result=$?
-    SANGAM_VERIFY_BENCHMARK_NEGATIVE=wrong-document \
-      ./scripts/control-sangam.sh benchmark 3 >"$mismatch_report" 2>&1
-    mismatch_result=$?
-    SANGAM_VERIFY_BENCHMARK_NEGATIVE=stream-error \
-      ./scripts/control-sangam.sh benchmark 3 >"$stream_error_report" 2>&1
-    stream_error_result=$?
-    set -e
-    if [[ $invalid_result -eq 0 ]] || ! rg -q "positive integer" "$invalid_report"; then
-      echo "Negative verification proof failed; expected the positive-count guard." >&2
-      cat "$invalid_report" >&2
-      exit 1
-    fi
-    if [[ $mismatch_result -eq 0 ]] || ! rg -q "did not return the expected benchmark document" "$mismatch_report"; then
-      echo "Negative verification proof failed; expected exact document identity validation." >&2
-      cat "$mismatch_report" >&2
-      exit 1
-    fi
-    if [[ $stream_error_result -eq 0 ]] || ! rg -q "streaming encountered error event|streaming stream ended without a completed assistant response" "$stream_error_report"; then
-      echo "Negative verification proof failed; expected rejection of SSE error event and missing assistant response." >&2
-      cat "$stream_error_report" >&2
-      exit 1
-    fi
-    echo "Negative verification proof passed: invalid count, wrong document identity, and SSE stream errors rejected."
-    echo "  Evidence saved to: $invalid_report, $mismatch_report, and $stream_error_report"
+    ./scripts/with-isolated-sangam.sh "{{ port }}" ./scripts/verify-negative.sh
 
 # Drive the isolated verification harness without bypassing the canonical interface.
 [positional-arguments]
@@ -377,18 +272,7 @@ verify-doctor:
 
 # Prove chat saturation, bounded revision pages, and concurrent PDF work over HTTP.
 verify-api-reliability port="8896":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    export TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/sangam-api-control.XXXXXX")"
-    export SANGAM_CHAT_MAX_CONCURRENT_RUNS=1
-    export SANGAM_CHAT_MAX_WAITING_RUNS=1
-    export SANGAM_CHAT_QUEUE_WAIT_TIMEOUT_SECONDS=0.5
-    export SANGAM_CHAT_MAX_REQUEST_BYTES=16384
-    trap './scripts/control-sangam.sh cleanup; rm -rf "$TMPDIR"' EXIT
-    ./scripts/control-sangam.sh launch "{{ port }}"
-    ./scripts/control-sangam.sh doctor
-    source "$TMPDIR/.sangam-active-verification"
-    uv run python scripts/verify_api_reliability.py
+    env SANGAM_CHAT_MAX_CONCURRENT_RUNS=1 SANGAM_CHAT_MAX_WAITING_RUNS=1 SANGAM_CHAT_QUEUE_WAIT_TIMEOUT_SECONDS=0.5 SANGAM_CHAT_MAX_REQUEST_BYTES=16384 ./scripts/with-isolated-sangam.sh "{{ port }}" uv run python scripts/verify_api_reliability.py
 
 # Seed rich multi-modal test data into the active verification instance.
 verify-seed:

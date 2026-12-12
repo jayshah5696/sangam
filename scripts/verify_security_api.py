@@ -6,20 +6,24 @@ import json
 import os
 import sqlite3
 import threading
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
+from verify_common import (
+    api_client,
+    database_path,
+    expect_status,
+    idempotency_headers,
+    write_evidence,
+)
 
 
 def main() -> None:
-    base = os.environ["SANGAM_API_URL"] + "/api/v1"
     evidence: list[dict[str, object]] = []
 
     def request(method, path, expected, *, body=None, headers=None):
-        with httpx.Client(base_url=base, timeout=30) as client:
+        with api_client() as client:
             result = client.request(method, path, json=body, headers=headers)
         evidence.append(
             {
@@ -30,11 +34,7 @@ def main() -> None:
                 "operation_id": result.headers.get("X-Operation-ID"),
             }
         )
-        assert result.status_code == expected, (method, path, result.status_code, result.text)
-        return result
-
-    def mutation_headers(**extra):
-        return {"Idempotency-Key": uuid.uuid4().hex, **extra}
+        return expect_status(result, expected)
 
     def create(path, *, content="baseline", content_type="text/markdown"):
         return request(
@@ -47,7 +47,7 @@ def main() -> None:
                 "content": content,
                 "content_type": content_type,
             },
-            headers=mutation_headers(),
+            headers=idempotency_headers(),
         )
 
     def issue(actor, prefix, capabilities):
@@ -92,21 +92,21 @@ def main() -> None:
         url,
         412,
         body={"content": "rejected"},
-        headers=mutation_headers(**agents[0], **{"If-Match": '"*"'}),
+        headers=idempotency_headers(**agents[0], **{"If-Match": '"*"'}),
     )
     request(
         "PATCH",
         url,
         412,
         body={"content": "rejected"},
-        headers=mutation_headers(**agents[0], **{"If-Match": "W/" + etag}),
+        headers=idempotency_headers(**agents[0], **{"If-Match": "W/" + etag}),
     )
     request(
         "PATCH",
         url,
         422,
         body={"content": "rejected"},
-        headers=mutation_headers(**agents[0], **{"If-Match": "malformed"}),
+        headers=idempotency_headers(**agents[0], **{"If-Match": "malformed"}),
     )
     request("GET", url, 304, headers={**agents[0], "If-None-Match": f'"a,b", W/{etag}'})
     for suffix in ["/raw", "/download"]:
@@ -122,11 +122,11 @@ def main() -> None:
 
     def contender(i):
         start.wait(timeout=10)
-        with httpx.Client(base_url=base, timeout=30) as client:
+        with api_client() as client:
             return client.patch(
                 url,
                 json={"content": f"live-writer-{i}"},
-                headers=mutation_headers(**agents[i], **{"If-Match": etag}),
+                headers=idempotency_headers(**agents[i], **{"If-Match": etag}),
             )
 
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -148,9 +148,9 @@ def main() -> None:
             "content": "body rejected",
             "expected_revision_id": document.json()["current_revision_id"],
         },
-        headers=mutation_headers(**agents[0]),
+        headers=idempotency_headers(**agents[0]),
     )
-    replay_headers = mutation_headers(**agents[0], **{"If-Match": "*"})
+    replay_headers = idempotency_headers(**agents[0], **{"If-Match": "*"})
     first = request("PATCH", url, 200, body={"content": "replay"}, headers=replay_headers)
     replay = request("PATCH", url, 200, body={"content": "replay"}, headers=replay_headers)
     assert first.json()["current_revision_id"] == replay.json()["current_revision_id"]
@@ -171,7 +171,7 @@ def main() -> None:
             "category": "proof",
             "tag_ids": [],
         },
-        headers=mutation_headers(**agents[0], **{"If-Match": first.headers["ETag"]}),
+        headers=idempotency_headers(**agents[0], **{"If-Match": first.headers["ETag"]}),
     )
     assert tagged.json()["current_revision_id"] == first.json()["current_revision_id"]
     request("GET", url, 200, headers={**agents[0], "If-None-Match": first.headers["ETag"]})
@@ -184,7 +184,7 @@ def main() -> None:
             "category": "bad",
             "tag_ids": [],
         },
-        headers=mutation_headers(**agents[0], **{"If-Match": first.headers["ETag"]}),
+        headers=idempotency_headers(**agents[0], **{"If-Match": first.headers["ETag"]}),
     )
 
     outside = create("private/denied.md")
@@ -193,7 +193,7 @@ def main() -> None:
         "/documents/" + outside.json()["document_id"],
         403,
         body={"content": "forbidden"},
-        headers=mutation_headers(**agents[0], **{"If-Match": "malformed"}),
+        headers=idempotency_headers(**agents[0], **{"If-Match": "malformed"}),
     )
 
     preview_document = create(
@@ -260,7 +260,7 @@ def main() -> None:
         created = create("proof/" + secret + ".md")
         audit_ids.append(created.json()["document_id"])
     stored_rows = []
-    with sqlite3.connect(os.environ["SANGAM_DATABASE_PATH"]) as connection:
+    with sqlite3.connect(database_path()) as connection:
         for document_id in audit_ids:
             rows = connection.execute(
                 "SELECT path, detail_json FROM operation_events WHERE resource_id = ?",
@@ -290,8 +290,7 @@ def main() -> None:
         "redacted_document_count": len(audit_ids),
         "replay_revision": first.json()["current_revision_id"],
     }
-    path = Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / "security-api.json"
-    path.write_text(json.dumps(report, indent=2) + "\n")
+    path = write_evidence("security-api.json", report)
     print(f"Live security API proof passed: {len(evidence)} observations; evidence: {path}")
 
 
