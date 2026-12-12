@@ -176,6 +176,7 @@ describe('review inbox', () => {
         evidence_status: 'not_recorded',
         citations: [],
         sources_retrieved: [],
+        sources_retrieved_truncated: false,
       },
     ]
 
