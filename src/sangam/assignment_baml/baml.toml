@@ -1,0 +1,10 @@
+[package]
+name = "sangam_assignment_review"
+
+[toolchain]
+version = "0.28.0"
+
+[generator.python]
+output_type = "python/pydantic"
+output_dir = "../../.."
+naming_convention = "language"

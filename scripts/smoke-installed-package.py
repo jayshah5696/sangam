@@ -30,6 +30,11 @@ def main() -> None:
 
         assert version("sangam") == __version__ == app.version
         assert migration_files
+        assert (
+            resources.files("sangam")
+            .joinpath("assignment_baml", "baml_src", "review.baml")
+            .is_file()
+        )
         assert applied == len(migration_files)
         assert app.openapi()["info"]["version"] == __version__
         with TestClient(app) as client:

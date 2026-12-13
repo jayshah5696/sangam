@@ -38,8 +38,8 @@ verify-app-invocations port="8901":
     uv run python scripts/verify_app_invocations.py --port "{{ port }}"
 
 # Run focused backend behavior regressions.
-verify-assignments:
-    uv run python scripts/verify_assignments.py
+verify-assignments baml="0" run="1":
+    SANGAM_ASSIGNMENT_BAML_ENABLED="{{ baml }}" SANGAM_ASSIGNMENT_VERIFY_REPORT="artifacts/assignment-verification-{{ baml }}-{{ run }}.json" uv run python scripts/verify_assignments.py
 
 # Serve disposable browser fixtures for interactive investigation.
 serve-e2e port="8873":

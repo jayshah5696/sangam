@@ -27,9 +27,13 @@ from sangam.security import Principal
 
 def main() -> None:
     port = os.environ.get("SANGAM_ASSIGNMENT_VERIFY_PORT", "8897")
-    report_path = Path("artifacts/assignment-verification.json")
+    mode = os.environ.get("SANGAM_ASSIGNMENT_BAML_ENABLED", "0")
+    report_path = Path(
+        os.environ.get("SANGAM_ASSIGNMENT_VERIFY_REPORT", "artifacts/assignment-verification.json")
+    )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     checks: list[str] = []
+    report: dict[str, object] = {"assignment_baml_enabled": mode == "1", "checks": checks}
     with tempfile.TemporaryDirectory(prefix="sangam-assignments-") as temporary:
         root = Path(temporary)
         env = {
@@ -87,7 +91,6 @@ def main() -> None:
             while time.monotonic() < deadline:
                 assignment = Assignment.model_validate(call("GET", f"/assignments/{assignment_id}"))
                 if assignment.status not in {"queued", "running"}:
-                    assert assignment.status == "completed", assignment.model_dump_json()
                     return assignment
                 time.sleep(0.2)
             raise RuntimeError("Assignment did not settle")
@@ -95,6 +98,7 @@ def main() -> None:
         try:
             start()
             config = call("GET", "/chat/config")
+            report["model"] = config["default_model"]
             assert config["inference_enabled"], (
                 "Configure a live provider before running assignment verification"
             )
@@ -148,12 +152,23 @@ def main() -> None:
                 "document_ids": [source.document_id, draft.document_id],
                 "max_seconds": 180,
             }
+            assignment_started = time.perf_counter()
             assignment = Assignment.model_validate(
                 call("POST", base + "/assignments", body, "review", 201)
             )
             replay = call("POST", base + "/assignments", body, "review", 201)
             assert replay["assignment_id"] == assignment.assignment_id
             assignment = settled(assignment.assignment_id)
+            assignment_elapsed_seconds = time.perf_counter() - assignment_started
+            report.update(
+                {
+                    "assignment_id": assignment.assignment_id,
+                    "assignment_elapsed_seconds": round(assignment_elapsed_seconds, 3),
+                    "input_tokens": assignment.input_tokens,
+                    "output_tokens": assignment.output_tokens,
+                }
+            )
+            assert assignment.status == "completed", assignment.model_dump_json()
             assert assignment.artifact_ids and assignment.input_tokens > 0
             artifact = Document.model_validate(
                 call("GET", f"/documents/{assignment.artifact_ids[0]}")
@@ -223,6 +238,7 @@ def main() -> None:
             assert any(item["proposal_id"] == proposal.proposal_id for item in briefing["changes"])
             boundary = briefing["since"]
             assert call("GET", base + "/briefing")["since"] == boundary
+            refresh_started = time.perf_counter()
             refresh = Assignment.model_validate(
                 call(
                     "POST",
@@ -238,6 +254,15 @@ def main() -> None:
                 )
             )
             refreshed = settled(refresh.assignment_id)
+            refresh_elapsed_seconds = time.perf_counter() - refresh_started
+            report.update(
+                {
+                    "refresh_elapsed_seconds": round(refresh_elapsed_seconds, 3),
+                    "refresh_input_tokens": refreshed.input_tokens,
+                    "refresh_output_tokens": refreshed.output_tokens,
+                }
+            )
+            assert refreshed.status == "completed", refreshed.model_dump_json()
             candidates = call("GET", f"/chat/proposals?document_id={draft.document_id}")
             fresh = next(
                 ChatProposal.model_validate(item)
@@ -288,25 +313,16 @@ def main() -> None:
             )
             with sqlite3.connect(env["SANGAM_DATABASE_PATH"]) as db:
                 assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-            report_path.write_text(
-                json.dumps(
-                    {
-                        "checks": checks,
-                        "model": config["default_model"],
-                        "assignment_id": assignment.assignment_id,
-                        "artifact_id": artifact.document_id,
-                        "input_tokens": assignment.input_tokens,
-                        "output_tokens": assignment.output_tokens,
-                    },
-                    indent=2,
-                )
-                + "\n"
-            )
+            report["artifact_id"] = artifact.document_id
             print(json.dumps({"passed": len(checks), "evidence": str(report_path)}))
+        except BaseException as error:
+            report["error"] = f"{type(error).__name__}: {error}"
+            raise
         finally:
             stop()
             api.close()
             log.close()
+            report_path.write_text(json.dumps(report, indent=2) + "\n")
 
 
 if __name__ == "__main__":
