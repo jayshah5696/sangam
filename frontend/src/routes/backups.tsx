@@ -4,15 +4,16 @@ import { createFileRoute } from '@tanstack/react-router'
 import { Trash2 } from 'lucide-react'
 import { api, type BackupSet } from '../api'
 import { StateMessage } from '../components/ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/backups')({ component: BackupsPage })
 
 function BackupsPage() {
   const queryClient = useQueryClient()
-  const backups = useQuery({ queryKey: ['backups'], queryFn: api.listBackups })
+  const backups = useQuery({ queryKey: queryKeys.backups.root, queryFn: api.listBackups })
   const create = useMutation({
     mutationFn: api.createBackup,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['backups'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.backups.root }),
   })
   return (
     <section className="utility-page">
@@ -63,11 +64,11 @@ function BackupCard({ backup }: { backup: BackupSet }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const verify = useMutation({
     mutationFn: () => api.verifyBackup(backup.backup_id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['backups'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.backups.root }),
   })
   const remove = useMutation({
     mutationFn: () => api.deleteBackup(backup.backup_id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['backups'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.backups.root }),
   })
   const deleting = confirmDelete || remove.isPending || remove.isError
   return (

@@ -13,9 +13,10 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
+from verify_common import api_client
+from verify_common import call as api_call
 
 from sangam.application import build_application_services
 from sangam.assignments import Assignment
@@ -40,7 +41,7 @@ def main() -> None:
         }
         log = (root / "server.log").open("w+")
         process: subprocess.Popen | None = None
-        api = httpx.Client(base_url=f"http://127.0.0.1:{port}/api/v1", timeout=30)
+        api = api_client(base_url=f"http://127.0.0.1:{port}/api/v1")
 
         def start() -> None:
             nonlocal process
@@ -79,11 +80,7 @@ def main() -> None:
                 process.wait(timeout=40)
 
         def call(method: str, path: str, body=None, key: str | None = None, expected: int = 200):
-            response = api.request(
-                method, path, json=body, headers={"Idempotency-Key": key or str(uuid4())}
-            )
-            assert response.status_code == expected, (path, response.status_code, response.text)
-            return response.json()
+            return api_call(api, method, path, body, key=key, expected=expected).json()
 
         def settled(assignment_id: str) -> Assignment:
             deadline = time.monotonic() + 180

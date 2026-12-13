@@ -2,9 +2,7 @@
 
 import asyncio
 import json
-import os
 import sqlite3
-from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
@@ -13,10 +11,11 @@ import httpx2
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp_demo import seed_demo
+from verify_common import api_url, database_path, write_evidence
 
 
 async def verify() -> None:
-    base = os.environ["SANGAM_API_URL"]
+    base = api_url()
     document, companion, _, _ = await asyncio.to_thread(seed_demo, base)
     async with httpx.AsyncClient(base_url=base, timeout=30) as rest:
         config = (await rest.get("/api/v1/chat/config")).raise_for_status().json()
@@ -255,7 +254,7 @@ async def verify() -> None:
             .json()
         )
         assert denied["result"]["isError"]
-    with sqlite3.connect(os.environ["SANGAM_DATABASE_PATH"]) as database:
+    with sqlite3.connect(database_path()) as database:
         assert database.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         assert (
             database.execute(
@@ -299,8 +298,7 @@ async def verify() -> None:
             "SQLite integrity and expected request/run counts",
         ],
     }
-    target = Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / "mcp-assistant.json"
-    target.write_text(json.dumps(report, indent=2) + "\n")
+    target = write_evidence("mcp-assistant.json", report)
     print(json.dumps(report, indent=2))
     print(f"Evidence: {target}")
 

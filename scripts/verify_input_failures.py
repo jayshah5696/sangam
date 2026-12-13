@@ -8,11 +8,17 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import httpx
+from verify_common import (
+    api_client,
+    database_path,
+    idempotency_headers,
+    idempotency_key,
+    write_evidence,
+)
 
 from sangam.errors import ValidationError
 from sangam.web_research import BraveSearchProvider
@@ -105,11 +111,10 @@ def verify_provider_responses() -> int:
 
 def main() -> None:
     run_dir = Path(os.environ["SANGAM_VERIFY_RUN_DIR"])
-    evidence = Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / "input-failures.json"
-    with httpx.Client(base_url=os.environ["SANGAM_API_URL"] + "/api/v1", timeout=30) as api:
+    with api_client() as api:
 
         def post(path: str, body: dict[str, str] | None = None) -> httpx.Response:
-            return api.post(path, json=body, headers={"Idempotency-Key": uuid.uuid4().hex})
+            return api.post(path, json=body, headers=idempotency_headers())
 
         statuses = []
         for url in (
@@ -150,7 +155,7 @@ def main() -> None:
             f"/documents/{document['document_id']}/assets", params={"path": "http://[invalid/"}
         )
         assert asset.status_code == 404, asset.text
-        with sqlite3.connect(os.environ["SANGAM_DATABASE_PATH"]) as database:
+        with sqlite3.connect(database_path()) as database:
             row = database.execute(
                 "SELECT current_revision_id FROM documents WHERE document_id = ?",
                 (document["document_id"],),
@@ -187,13 +192,16 @@ def main() -> None:
         failure_statuses = []
         for target in (attachment, attachments):
             permissions = target.stat().st_mode
+            key = idempotency_key()
             target.chmod(0)
-            key = uuid.uuid4().hex
             try:
-                failed = api.post("/backups", headers={"Idempotency-Key": key})
-                assert failed.status_code == 500, failed.text
-                assert not list(backup_root.glob(".sangam-backup-*"))
-                failure_statuses.append(failed.status_code)
+                if os.access(target, os.R_OK):
+                    failure_statuses.append("skipped: this process bypasses file permissions")
+                else:
+                    failed = api.post("/backups", headers={"Idempotency-Key": key})
+                    assert failed.status_code == 500, failed.text
+                    assert not list(backup_root.glob(".sangam-backup-*"))
+                    failure_statuses.append(failed.status_code)
             finally:
                 target.chmod(permissions)
             recovered = api.post("/backups", headers={"Idempotency-Key": key})
@@ -235,7 +243,7 @@ def main() -> None:
         "attachment_restored_after_permission_recovery": True,
         "malformed_provider_http_responses_rejected": verify_provider_responses(),
     }
-    evidence.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    evidence = write_evidence("input-failures.json", report)
     print(evidence)
     print(json.dumps(report, indent=2))
 

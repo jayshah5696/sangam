@@ -8,6 +8,7 @@ import { HtmlPreview } from '../components/HtmlPreview'
 import { MarkdownPreview } from '../components/MarkdownPreview'
 import { PublicationEvidenceDrawer } from '../components/publication/PublicationEvidenceDrawer'
 import { TrustedHtmlPreview } from '../components/TrustedHtmlPreview'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/p/$slug')({
   validateSearch: z.object({ revision: z.string().optional() }),
@@ -21,7 +22,7 @@ function PublicationPage() {
   const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false)
 
   const publication = useQuery({
-    queryKey: ['publication-content', slug, revision, token],
+    queryKey: queryKeys.publications.content(slug, revision, token),
     queryFn: () => api.getPublicationContent(slug, revision, token),
     retry: false,
   })

@@ -29,6 +29,7 @@ import { useTheme } from '../theme'
 import { useWorkbenchRecovery } from '../workbench'
 import { useMediaQuery } from '../useMediaQuery'
 import { ModalDialog } from '../components/ui/ModalDialog'
+import { queryKeys } from '../queryKeys'
 
 type RouterContext = { queryClient: QueryClient }
 type SidebarMode = 'files' | 'search'
@@ -362,7 +363,7 @@ function WorkspaceFreshness() {
   }, [])
 
   const conflicts = useQuery({
-    queryKey: ['reconciliation'],
+    queryKey: queryKeys.reconciliation.root,
     queryFn: api.reconciliation,
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,

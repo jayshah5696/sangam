@@ -265,7 +265,6 @@ def build_application_services(
         documents=documents,
         pdf_research=pdf_research,
         projects=projects,
-        extractor=karakeep.extractor,
     )
     app_invocation_api_key = (
         settings.app_invocation_openrouter_api_key.get_secret_value()

@@ -5,6 +5,7 @@ import { ChevronDown, FileText, Folder as FolderIcon, X } from 'lucide-react'
 import { api, writeFailureMessage, type Document, type Folder } from '../../api'
 import { defaultFilename, materializePath } from '../../documentWorkspaceState'
 import { StateMessage } from '../ui/StateMessage'
+import { queryKeys } from '../../queryKeys'
 
 interface DocumentLocationControlProps {
   document: Document
@@ -31,14 +32,14 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
   const queryClient = useQueryClient()
 
   const foldersQuery = useQuery<Folder[]>({
-    queryKey: ['folders'],
+    queryKey: queryKeys.folders.root,
     queryFn: () => api.listFolders(),
   })
 
   const materializeMutation = useMutation({
     mutationFn: (targetPath: string) => api.materializeDocument(document, targetPath),
     onSuccess: (updated) => {
-      void queryClient.invalidateQueries({ queryKey: ['documents'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
       onUpdated?.(updated)
       onClose()
     },
@@ -48,7 +49,7 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
   const moveMutation = useMutation({
     mutationFn: (targetPath: string) => api.moveDocument(document, targetPath),
     onSuccess: (updated) => {
-      void queryClient.invalidateQueries({ queryKey: ['documents'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
       onUpdated?.(updated)
       onClose()
     },

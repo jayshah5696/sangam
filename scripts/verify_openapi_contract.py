@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from openapi_compatibility import compare_contracts
 
 from sangam.api import create_app
 from sangam.config import Settings
-from sangam.openapi_compatibility import compare_contracts
 
 ROOT = Path(__file__).resolve().parents[1]
 FINGERPRINT = ROOT / "frontend" / "src" / "generated" / "openapi.sha256"

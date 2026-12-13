@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Archive, ExternalLink, FileText, RefreshCw, Search } from 'lucide-react'
 import { api, type KarakeepImport } from '../api'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/karakeep')({ component: KarakeepConfluence })
 
@@ -11,16 +12,16 @@ function KarakeepConfluence() {
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedImportId, setSelectedImportId] = useState<string | null>(null)
-  const health = useQuery({ queryKey: ['karakeep', 'health'], queryFn: api.karakeepHealth })
-  const imports = useQuery({ queryKey: ['karakeep', 'imports'], queryFn: api.listKarakeepImports })
+  const health = useQuery({ queryKey: queryKeys.karakeep.health, queryFn: api.karakeepHealth })
+  const imports = useQuery({ queryKey: queryKeys.karakeep.imports, queryFn: api.listKarakeepImports })
   const effectiveImportId = selectedImportId ?? imports.data?.[0]?.import_id ?? null
   const bookmarks = useQuery({
-    queryKey: ['karakeep', 'bookmarks', searchQuery],
+    queryKey: queryKeys.karakeep.bookmarks(searchQuery),
     queryFn: () => api.searchKarakeep(searchQuery),
     enabled: Boolean(searchQuery) && health.data?.connected === true,
   })
   const detail = useQuery({
-    queryKey: ['karakeep', 'import', effectiveImportId],
+    queryKey: queryKeys.karakeep.import(effectiveImportId),
     queryFn: () => api.getKarakeepImport(effectiveImportId ?? ''),
     enabled: Boolean(effectiveImportId),
   })
@@ -28,10 +29,10 @@ function KarakeepConfluence() {
   const refreshQueries = async (importId: string) => {
     setSelectedImportId(importId)
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['karakeep', 'imports'] }),
-      queryClient.invalidateQueries({ queryKey: ['karakeep', 'import', importId] }),
-      queryClient.invalidateQueries({ queryKey: ['karakeep', 'bookmarks'] }),
-      queryClient.invalidateQueries({ queryKey: ['documents'] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.karakeep.imports }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.karakeep.import(importId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.karakeep.bookmarksRoot }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
     ])
   }
   const importBookmark = useMutation({

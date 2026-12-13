@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { api, ApiError, collectPages, type ChatEffect, type ChatProposal } from './api'
+import {
+  api,
+  ApiError,
+  collectPages,
+  folderSchema,
+  pdfRectSchema,
+  publicationSchema,
+  type ChatEffect,
+  type ChatProposal,
+} from './api'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -212,6 +221,7 @@ describe('chat proposal requests', () => {
       evidence_status: 'not_recorded',
       citations: [],
       sources_retrieved: [],
+      sources_retrieved_truncated: false,
     }
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
@@ -528,5 +538,53 @@ describe('chat skills requests', () => {
 
     await expect(api.unregisterChatSkill('human:jay:user:code-review')).resolves.toBeUndefined()
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('contract-derived schemas', () => {
+  const folder = {
+    folder_id: 'folder-1',
+    path: 'notes',
+    name: 'notes',
+    category: null,
+    metadata_version: 1,
+    tags: [],
+    document_count: 0,
+    created_at: '2026-07-19T00:00:00Z',
+    updated_at: '2026-07-19T00:00:00Z',
+  }
+
+  it('applies value limits that only the contract states', () => {
+    expect(pdfRectSchema.safeParse({ x: 0.1, y: 0.2, width: 0.3, height: 0.4 }).success).toBe(true)
+    expect(pdfRectSchema.safeParse({ x: 1.5, y: 0.2, width: 0.3, height: 0.4 }).success).toBe(false)
+    expect(folderSchema.safeParse({ ...folder, metadata_version: 1.5 }).success).toBe(false)
+  })
+
+  it('keeps response fields required where the contract lists them as optional', () => {
+    expect(folderSchema.safeParse(folder).success).toBe(true)
+    expect(folderSchema.safeParse({ ...folder, tags: undefined }).success).toBe(false)
+  })
+
+  it('fills collections the workbench reads when a publication omits them', () => {
+    const publication = publicationSchema.parse({
+      publication_id: 'publication-1',
+      document_id: 'document-1',
+      document_title: 'Guide',
+      document_path: null,
+      slug: 'guide',
+      access_policy: 'private',
+      version: 1,
+      active: true,
+      has_active_token: false,
+      created_by: 'user:owner',
+      updated_by: 'user:owner',
+      created_at: '2026-07-19T00:00:00Z',
+      updated_at: '2026-07-19T00:00:00Z',
+      url: '/p/guide',
+      revision_id: 'revision-1',
+      document_revision_id: 'revision-1',
+    })
+    expect(publication.evidence).toEqual([])
+    expect(publication.app_manifest).toBeNull()
   })
 })

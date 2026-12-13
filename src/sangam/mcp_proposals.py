@@ -107,9 +107,6 @@ class ProposalOperations:
             self.state.dependency(principal, execution_key, document_id)
             if not isinstance(operation, DismissProposal):
                 self.state.dependency(principal, execution_key, document_id, Capability.UPDATE)
-            self.state.before_write(
-                principal, execution_key, key, document_id, resource_type=resource_type
-            )
 
         def record_commit(connection: sqlite3.Connection) -> None:
             if not execution_key:
@@ -153,59 +150,73 @@ class ProposalOperations:
                 principal, operation.proposal_id, operation.reason, operation_key=key
             )
 
-        try:
-            with self.state.database.commit_hook(record_commit):
-                proposal = self.services.workspace_access.audited(
-                    principal,
-                    writes(mutation_kind, "proposal"),
-                    mutate,
-                    resource_id=source.proposal_id if source else resource_id,
-                )
-            with self.state.database.transaction() as connection:
-                record_commit(connection)
-        except (
-            AuthorizationError,
-            ConflictError,
-            IdempotencyError,
-            NotFoundError,
-            ValidationError,
-        ) as error:
-            if execution_key:
-                self.state.reject_write(principal, execution_key, key)
-                raise
-            outcome: Literal["rejected", "committed", "unknown"] = "unknown"
+        with self.state.reserved_write(
+            principal,
+            execution_key,
+            key,
+            document_id,
+            release_on=(
+                AuthorizationError,
+                ConflictError,
+                IdempotencyError,
+                NotFoundError,
+                ValidationError,
+            ),
+            resource_type=resource_type,
+        ):
             try:
-                current = self.services.identity.reauthorize(principal)
-                self.services.workspace_access.get_document(current, document_id)
-                with self.state.database.connection() as connection:
-                    committed = IdempotencyStore.lookup(
-                        connection, actor_id=current.actor_id, key=key
+                with self.state.database.commit_hook(record_commit):
+                    proposal = self.services.workspace_access.audited(
+                        principal,
+                        writes(mutation_kind, "proposal"),
+                        mutate,
+                        resource_id=source.proposal_id if source else resource_id,
                     )
-                    reservation = (
-                        connection.execute(
-                            "SELECT apply_idempotency_key FROM chat_proposals WHERE proposal_id=?",
-                            (source.proposal_id,),
-                        ).fetchone()
-                        if source
-                        else None
-                    )
-                if (
-                    committed
-                    and committed.completed
-                    and committed.operation == mutation_kind
-                    and committed.request_hash == digest
-                    and committed.resource_id == resource_id
-                ):
-                    outcome = "committed"
-                elif (
-                    not isinstance(operation, ApplyProposal)
-                    or not reservation
-                    or reservation["apply_idempotency_key"] is None
-                ):
-                    outcome = "rejected"
-            except SangamError:
-                pass
-            raise McpMutationError(error, key, outcome) from error
+                with self.state.database.transaction() as connection:
+                    record_commit(connection)
+            except (
+                AuthorizationError,
+                ConflictError,
+                IdempotencyError,
+                NotFoundError,
+                ValidationError,
+            ) as error:
+                if execution_key:
+                    raise
+                outcome: Literal["rejected", "committed", "unknown"] = "unknown"
+                try:
+                    current = self.services.identity.reauthorize(principal)
+                    self.services.workspace_access.get_document(current, document_id)
+                    with self.state.database.connection() as connection:
+                        committed = IdempotencyStore.lookup(
+                            connection, actor_id=current.actor_id, key=key
+                        )
+                        reservation = (
+                            connection.execute(
+                                "SELECT apply_idempotency_key FROM chat_proposals "
+                                "WHERE proposal_id=?",
+                                (source.proposal_id,),
+                            ).fetchone()
+                            if source
+                            else None
+                        )
+                    if (
+                        committed
+                        and committed.completed
+                        and committed.operation == mutation_kind
+                        and committed.request_hash == digest
+                        and committed.resource_id == resource_id
+                    ):
+                        outcome = "committed"
+                    elif (
+                        not isinstance(operation, ApplyProposal)
+                        or not reservation
+                        or reservation["apply_idempotency_key"] is None
+                    ):
+                        outcome = "rejected"
+                except SangamError:
+                    pass
+                raise McpMutationError(error, key, outcome) from error
         return ProposalWriteResult(
             **metadata(proposal).model_dump(),
             operation_key=key,

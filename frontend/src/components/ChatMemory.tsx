@@ -2,19 +2,20 @@ import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, type ChatMemoryEntry, type ChatMemoryChange } from '../api'
 import { StateMessage } from './ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 /** Facts share profile authority and revisions; they never duplicate standing instructions. */
 export function ChatMemory({ projectId }: { projectId?: string }) {
   const queryClient = useQueryClient()
   const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['chat-memory'] })
-    void queryClient.invalidateQueries({ queryKey: ['chat-profile-applied'] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.chat.memoryRoot })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.chat.profileAppliedRoot })
   }
   const [offset, setOffset] = useState(0)
   const [content, setContent] = useState('')
   const [scope, setScope] = useState('user')
   const memory = useQuery({
-    queryKey: ['chat-memory', projectId, offset],
+    queryKey: queryKeys.chat.memory(projectId, offset),
     queryFn: () => api.chatMemory(projectId, offset),
   })
   const create = useMutation({

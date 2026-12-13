@@ -25,6 +25,7 @@ import { SourceVersionComparisonModal } from './SourceVersionComparisonModal'
 import { ClaimMatrixView } from './ClaimMatrixView'
 import { ModalDialog } from '../ui/ModalDialog'
 import { StateMessage } from '../ui/StateMessage'
+import { queryKeys } from '../../queryKeys'
 
 export function WorkspaceEvidenceRail({ document }: { document?: Document | null }) {
   const navigate = useNavigate()
@@ -32,7 +33,7 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
   const { updatePreferences } = useTheme()
   const { evidence, error, retry, removeEvidence, updateEvidence, replaceEvidenceRevision, clearEvidence } =
     useWorkspaceEvidence()
-  const documentsQuery = useQuery({ queryKey: ['documents', 'all'], queryFn: api.listDocuments })
+  const documentsQuery = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
 
   const [viewMode, setViewMode] = useState<'list' | 'matrix'>('list')
   const [filterQuery, setFilterQuery] = useState('')
@@ -313,7 +314,7 @@ function EvidenceCard({
   }
 
   const sourceDocQuery = useQuery({
-    queryKey: ['document', item.sourceDocumentId],
+    queryKey: queryKeys.document.detail(item.sourceDocumentId),
     queryFn: () => api.getDocument(item.sourceDocumentId),
     enabled: Boolean(item.pinnedRevisionId),
   })

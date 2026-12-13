@@ -16,6 +16,7 @@ import {
 } from '../../capture'
 import { ProjectDialog } from '../projects/ProjectDialog'
 import { StateMessage } from '../ui/StateMessage'
+import { queryKeys } from '../../queryKeys'
 
 type CaptureItem =
   | { id: string; source: 'text'; label: string; text: string }
@@ -50,7 +51,7 @@ export function CaptureDialog({
   const [fetchContent, setFetchContent] = useState(false)
   const [projectId, setProjectId] = useState(defaultProjectId ?? '')
   const [outcomes, setOutcomes] = useState<CaptureOutcome[]>([])
-  const health = useQuery({ queryKey: ['health'], queryFn: () => api.health() })
+  const health = useQuery({ queryKey: queryKeys.health.root, queryFn: () => api.health() })
   const parsedText = parseCaptureText(text)
   const project = projects.find((candidate) => candidate.project_id === projectId)
   const unsupported = files.filter((file) => !captureKindForFile(file))
@@ -70,10 +71,10 @@ export function CaptureDialog({
     },
     onSettled: () =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['documents'] }),
-        queryClient.invalidateQueries({ queryKey: ['folders'] }),
-        queryClient.invalidateQueries({ queryKey: ['projects'] }),
-        queryClient.invalidateQueries({ queryKey: ['project'] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.folders.root }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects.root }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailRoot }),
       ]),
   })
 
@@ -261,7 +262,7 @@ function CaptureResultRow({
   const documentId = outcome.document?.document_id
   const isPdf = outcome.document?.content_type === 'application/pdf'
   const live = useQuery({
-    queryKey: ['document', documentId],
+    queryKey: queryKeys.document.detail(documentId),
     queryFn: () => api.getDocument(documentId ?? ''),
     enabled: Boolean(documentId && isPdf),
     initialData: outcome.document,

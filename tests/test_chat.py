@@ -27,7 +27,7 @@ from openai.types.responses import (
     ResponseTextDoneEvent,
 )
 from pydantic import ValidationError as PydanticValidationError
-from test_phase_five_pdf_research import import_pdf, text_pdf
+from test_pdf_research import import_pdf, text_pdf
 
 from sangam.chat import _AGENT_INSTRUCTIONS, _durable_effect_tool_behavior
 from sangam.chat_capabilities import CAPABILITIES, ProposeUpdateInput, WorkspaceSearchInput

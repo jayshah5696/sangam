@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { api, type Document } from '../api'
 import { adoptDocumentInCache } from '../documentCache'
 import { StateMessage } from '../components/ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 const ChatPanel = lazy(() =>
   import('../components/ChatPanel').then((module) => ({ default: module.ChatPanel })),
@@ -42,14 +43,14 @@ function WorkspaceChat() {
   const navigate = useNavigate({ from: '/chat' })
   const queryClient = useQueryClient()
   const documentQuery = useQuery({
-    queryKey: ['document', search.document],
+    queryKey: queryKeys.document.detail(search.document),
     queryFn: () => api.getDocument(search.document!),
     enabled: Boolean(search.document),
     refetchOnMount: 'always',
   })
   const document = documentQuery.data ?? null
   const historyQuery = useQuery({
-    queryKey: ['revision', search.document, search.revision],
+    queryKey: queryKeys.document.revision(search.document, search.revision),
     queryFn: () => api.revision(search.document!, search.revision!),
     enabled: Boolean(document && search.revision && document.current_revision_id !== search.revision),
   })

@@ -4,6 +4,7 @@ import { api, type Document } from '../../api'
 import { useDocumentSessions } from '../../documentSessions'
 import { publicationStatus } from '../../publicationStatus'
 import { useTheme } from '../../theme'
+import { queryKeys } from '../../queryKeys'
 
 /**
  * Shows near the title whether readers see this draft. When the saved draft has
@@ -13,7 +14,7 @@ export function PublicationStatusBadge({ document }: { document: Document }) {
   const sessions = useDocumentSessions()
   const { updatePreferences } = useTheme()
   const publication = useQuery({
-    queryKey: ['publication', document.document_id],
+    queryKey: queryKeys.publications.forDocument(document.document_id),
     queryFn: () => api.getDocumentPublication(document.document_id),
     enabled: document.content_type !== 'application/pdf',
   })

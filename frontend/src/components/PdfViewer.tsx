@@ -38,6 +38,7 @@ import { citationLink } from '../citationNavigation'
 import { PdfAnnotationPreview } from './PdfAnnotationPreview'
 import { PdfSelectionToolbar, type PdfTextSelection } from './PdfSelectionToolbar'
 import { annotationTypeLabel, type AnnotationDraft } from './pdfResearchTypes'
+import { queryKeys } from '../queryKeys'
 
 GlobalWorkerOptions.workerSrc = workerSource
 
@@ -88,7 +89,9 @@ export function PdfViewer({
         color,
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['annotations', document.document_id] })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.annotations.forDocument(document.document_id),
+      })
       setTextSelection(null)
       window.getSelection()?.removeAllRanges()
     },
@@ -96,7 +99,7 @@ export function PdfViewer({
   const retryExtraction = useMutation({
     mutationFn: () => api.retryPdfExtraction(document.document_id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['document', document.document_id] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.document.detail(document.document_id) })
     },
   })
 
@@ -381,7 +384,9 @@ function PdfPage({
     mutationFn: (annotation: Annotation) => api.deleteAnnotation(annotation),
     onSuccess: async (annotation) => {
       setPreview(null)
-      await queryClient.invalidateQueries({ queryKey: ['annotations', annotation.document_id] })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.annotations.forDocument(annotation.document_id),
+      })
     },
   })
   const width = pageSize.width * scale

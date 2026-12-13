@@ -8,6 +8,7 @@ import { shortRevision } from '../../evidenceCitation'
 import { RevisionMergeView } from '../RevisionMergeView'
 import { ModalDialog } from '../ui/ModalDialog'
 import { StateMessage } from '../ui/StateMessage'
+import { queryKeys } from '../../queryKeys'
 
 export interface AlternativeDraftsModalProps {
   document: Document
@@ -59,7 +60,7 @@ export function AlternativeDraftsModal({
       })
 
       setNewConclusionNote('')
-      await queryClient.invalidateQueries({ queryKey: ['documents'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -74,7 +75,7 @@ export function AlternativeDraftsModal({
       onDocumentUpdated?.(updated)
       setAppliedSuccess(candidate.candidateDocumentId)
       setTimeout(() => setAppliedSuccess(null), 3000)
-      await queryClient.invalidateQueries({ queryKey: ['document', document.document_id] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.document.detail(document.document_id) })
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -194,7 +195,7 @@ function CandidateCard({
   onRemove: () => void
 }) {
   const candidateDocQuery = useQuery({
-    queryKey: ['document', candidate.candidateDocumentId],
+    queryKey: queryKeys.document.detail(candidate.candidateDocumentId),
     queryFn: () => api.getDocument(candidate.candidateDocumentId),
     enabled: isComparing,
   })

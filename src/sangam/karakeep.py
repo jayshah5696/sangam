@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 
 from sangam.errors import (
     ConflictError,
@@ -8,6 +9,7 @@ from sangam.errors import (
     ValidationError,
     validate_metadata_text,
 )
+from sangam.idempotency import reserved_write
 from sangam.karakeep_extraction import KarakeepExtractor
 from sangam.karakeep_gateway import KarakeepGateway
 from sangam.karakeep_repository import (
@@ -100,9 +102,12 @@ class KarakeepService:
         existing = self.repository.find_by_bookmark(bookmark_id)
         if existing and existing.document_id and existing.status in {"current", "review_required"}:
             return self.repository.get_import(existing.import_id)
-        reservation = self.repository.reserve(bookmark_id)
         create_key = self._create_key(bookmark_id)
-        try:
+        with reserved_write(
+            partial(self.repository.reserve, bookmark_id),
+            release=lambda reserved, error: self.repository.mark_failed(reserved.import_id, error),
+            release_on=(Exception,),
+        ) as reservation:
             document_id = self.repository.recover_document_link(
                 reservation.import_id, create_key=create_key
             )
@@ -134,16 +139,16 @@ class KarakeepService:
             self._merge_source_tags(document_id, snapshot.tags, snapshot.content_hash)
             self.repository.complete_initial_import(reservation.import_id, snapshot.snapshot_id)
             return self.repository.get_import(reservation.import_id)
-        except Exception as error:
-            self.repository.mark_failed(reservation.import_id, error)
-            raise
 
     def refresh_import(self, import_id: str) -> KarakeepImportDetail:
         current = self.repository.get_import(import_id)
         if current.document_id is None:
             return self.import_bookmark(current.bookmark_id)
-        self.repository.claim_refresh(import_id)
-        try:
+        with reserved_write(
+            partial(self.repository.claim_refresh, import_id),
+            release=lambda _, error: self.repository.mark_failed(import_id, error),
+            release_on=(Exception,),
+        ):
             source = self._require_client().bookmark(current.bookmark_id)
             snapshot = self.extractor.extract(source)
             snapshot_id = self.repository.store_snapshot(import_id, snapshot)
@@ -151,9 +156,6 @@ class KarakeepService:
             unchanged = self.repository.accepted_content_hash(import_id) == snapshot.content_hash
             self.repository.complete_refresh(import_id, snapshot_id, unchanged=unchanged)
             return self.repository.get_import(import_id)
-        except Exception as error:
-            self.repository.mark_failed(import_id, error)
-            raise
 
     def apply_refresh(
         self,

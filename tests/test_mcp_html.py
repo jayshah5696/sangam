@@ -1,5 +1,5 @@
 from conftest import issue_agent_token
-from test_mcp_slice import app_action, execute, rpc, seed
+from test_mcp_workspace import app_action, execute, rpc, seed
 
 
 def test_html_document_and_publication_lifecycle(client):

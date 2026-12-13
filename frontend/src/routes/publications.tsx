@@ -17,6 +17,7 @@ import { api, ApiError, type IssuedPublication, type Publication } from '../api'
 import { OneTimeSecret } from '../components/OneTimeSecret'
 import { ModalDialog } from '../components/ui/ModalDialog'
 import { StateMessage } from '../components/ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/publications')({ component: PublicationsDashboard })
 
@@ -25,7 +26,7 @@ type StatusFilter = 'all' | 'live' | 'unpublished'
 
 function PublicationsDashboard() {
   const queryClient = useQueryClient()
-  const publications = useQuery({ queryKey: ['publications'], queryFn: api.listPublications })
+  const publications = useQuery({ queryKey: queryKeys.publications.root, queryFn: api.listPublications })
   const [query, setQuery] = useState('')
   const [policy, setPolicy] = useState<PolicyFilter>('all')
   const [status, setStatus] = useState<StatusFilter>('all')
@@ -42,7 +43,7 @@ function PublicationsDashboard() {
       )
     })
   }, [policy, publications.data, query, status])
-  const refresh = async () => queryClient.invalidateQueries({ queryKey: ['publications'] })
+  const refresh = async () => queryClient.invalidateQueries({ queryKey: queryKeys.publications.root })
   const update = useMutation({
     mutationFn: ({
       publication,

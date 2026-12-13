@@ -10,7 +10,7 @@ from conftest import headers, issue_agent_token
 from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
 from pypdf import PdfWriter
-from test_phase_seven_chat import install_fake_model
+from test_chat import install_fake_model
 
 from sangam.capabilities import Capability
 from sangam.chat_capabilities import CreateDocumentInput, WorkspaceSearchInput

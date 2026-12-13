@@ -14,10 +14,10 @@ import pytest
 from agents.models.interface import ModelProvider
 from conftest import issue_agent_token
 from fastapi.testclient import TestClient
+from test_chat import _RecordingResponsesModel, create_thread, install_fake_model
 from test_mcp_assistant import output
-from test_mcp_slice import app_action, execute, rpc, seed
-from test_phase_five_pdf_research import import_pdf, text_pdf
-from test_phase_seven_chat import _RecordingResponsesModel, create_thread, install_fake_model
+from test_mcp_workspace import app_action, execute, rpc, seed
+from test_pdf_research import import_pdf, text_pdf
 
 from sangam.api import create_app
 from sangam.config import Settings

@@ -1039,10 +1039,14 @@ class SangamMcp:
         self.services.authorization.require(principal, Capability.UPDATE, document.path)
         self.state.require_text(document)
         self.state.dependency(principal, execution_key, document.document_id, Capability.UPDATE)
-        self.state.before_write(
-            principal, execution_key, operation.operation_key, document.document_id
-        )
-        try:
+        with self.state.reserved_write(
+            principal,
+            execution_key,
+            operation.operation_key,
+            document.document_id,
+            release_on=(ValidationError, AuthorizationError, ConflictError, IdempotencyError),
+            confirm=True,
+        ):
             saved = self.services.workspace_access.write_document(
                 principal,
                 document_id=document.document_id,
@@ -1052,10 +1056,6 @@ class SangamMcp:
                 ),
                 idempotency_key=operation.operation_key,
             )
-        except (ValidationError, AuthorizationError, ConflictError, IdempotencyError):
-            self.state.reject_write(principal, execution_key, operation.operation_key)
-            raise
-        self.state.confirm_write(principal, execution_key, operation.operation_key)
         return {
             "document_id": saved.document_id,
             "current_revision_id": saved.current_revision_id,

@@ -3,7 +3,9 @@
 import json
 import sqlite3
 import threading
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from uuid import uuid4
 
 from pydantic import JsonValue, TypeAdapter
@@ -13,7 +15,7 @@ from sangam.capabilities import Capability
 from sangam.config import Settings
 from sangam.db import utc_now
 from sangam.errors import AuthorizationError, ConflictError, NotFoundError, ValidationError
-from sangam.idempotency import IdempotencyStore
+from sangam.idempotency import IdempotencyStore, reserved_write
 from sangam.mcp_models import (
     TEXT_DOCUMENT_TYPES,
     WORKSPACE_DOCUMENT_TYPES,
@@ -719,7 +721,40 @@ class McpState:
                 principal, Capability(dependency["capability"]), document.path
             )
 
-    def before_write(
+    def reserved_write(
+        self,
+        principal: Principal,
+        key: str | None,
+        operation_key: str,
+        document_id: str | None,
+        *,
+        release_on: tuple[type[Exception], ...],
+        resource_type: str = "document",
+        confirm: bool = False,
+    ) -> AbstractContextManager[None]:
+        """Track one execution write as pending, then rejected or committed.
+
+        Without an execution key there is no receipt to keep, so nothing is tracked.
+        """
+        if not key:
+            return nullcontext()
+        return reserved_write(
+            partial(
+                self._reserve_write,
+                principal,
+                key,
+                operation_key,
+                document_id,
+                resource_type=resource_type,
+            ),
+            release=lambda _, __: self._reject_write(principal, key, operation_key),
+            release_on=release_on,
+            confirm=(lambda _: self._confirm_write(principal, key, operation_key))
+            if confirm
+            else None,
+        )
+
+    def _reserve_write(
         self,
         principal: Principal,
         key: str,
@@ -743,7 +778,7 @@ class McpState:
                 ),
             )
 
-    def reject_write(self, principal: Principal, key: str, operation_key: str) -> None:
+    def _reject_write(self, principal: Principal, key: str, operation_key: str) -> None:
         with self.database.transaction() as connection:
             connection.execute(
                 "UPDATE mcp_execution_writes SET outcome = 'rejected' "
@@ -752,7 +787,7 @@ class McpState:
                 (principal.actor_id, key, operation_key),
             )
 
-    def confirm_write(self, principal: Principal, key: str, operation_key: str) -> None:
+    def _confirm_write(self, principal: Principal, key: str, operation_key: str) -> None:
         with self.database.transaction() as connection:
             connection.execute(
                 "UPDATE mcp_execution_writes SET outcome = 'committed' "

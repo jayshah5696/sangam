@@ -23,6 +23,7 @@ import { useWorkbench } from '../workbench'
 import { annotationTypeLabel, type AnnotationDraft } from './pdfResearchTypes'
 import { StateMessage } from './ui/StateMessage'
 import { useTheme } from '../theme'
+import { queryKeys } from '../queryKeys'
 
 export function citationMarkdown(
   annotation: Pick<Annotation, 'document_id' | 'annotation_id' | 'page_number' | 'selected_text' | 'note'>,
@@ -43,7 +44,7 @@ export function PdfResearchRail({ document }: { document: Document }) {
   const [query, setQuery] = useState('')
   const [draftId, setDraftId] = useState('')
   const search = useMutation({ mutationFn: (value: string) => api.searchPdf(document.document_id, value) })
-  const documentsQuery = useQuery({ queryKey: ['documents', 'all'], queryFn: api.listDocuments })
+  const documentsQuery = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
   const selectedAnnotation = research
     ? research.annotations.find((annotation) => annotation.annotation_id === research.selectedAnnotationId)
     : undefined
@@ -322,7 +323,7 @@ function AnnotationComposer({
         color,
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['annotations', documentId] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.annotations.forDocument(documentId) })
       onClose()
     },
   })
@@ -380,12 +381,14 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
   const [tags, setTags] = useState(annotation.tags.join(', '))
   const [color, setColor] = useState(annotation.color)
   const history = useQuery({
-    queryKey: ['annotation-history', annotation.annotation_id],
+    queryKey: queryKeys.annotations.history(annotation.annotation_id),
     queryFn: () => api.annotationHistory(annotation.annotation_id),
   })
   const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['annotations', annotation.document_id] })
-    await queryClient.invalidateQueries({ queryKey: ['annotation-history', annotation.annotation_id] })
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.annotations.forDocument(annotation.document_id),
+    })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.annotations.history(annotation.annotation_id) })
   }
   const update = useMutation({
     mutationFn: () =>

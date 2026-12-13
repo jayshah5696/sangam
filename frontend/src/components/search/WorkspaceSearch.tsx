@@ -22,6 +22,7 @@ import {
 import { matchLocationLabel, matchSourceLabel, matchTarget, snippetParts } from '../../searchResults'
 import { workspaceBasename } from '../../workspaceTree'
 import { StateMessage } from '../ui/StateMessage'
+import { queryKeys } from '../../queryKeys'
 
 const TYPE_OPTIONS = [
   { value: '', label: 'All types' },
@@ -42,11 +43,11 @@ export function WorkspaceSearch() {
   const filters = useActiveSearch()
   const deferredFilters = useDeferredValue(filters)
   const views = useSavedViews()
-  const tags = useQuery({ queryKey: ['tags'], queryFn: api.listTags })
+  const tags = useQuery({ queryKey: queryKeys.tags.root, queryFn: api.listTags })
   const [naming, setNaming] = useState<string | null>(null)
   const { save, remove } = useSavedViewMutations()
   const results = useInfiniteQuery({
-    queryKey: ['documents', 'search-panel', deferredFilters],
+    queryKey: queryKeys.documents.searchPanel(deferredFilters),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api.searchDocumentsPage(deferredFilters, pageParam),
     getNextPageParam: (lastPage, pages) => (lastPage.hasMore ? pages.length * DOCUMENT_PAGE_SIZE : undefined),

@@ -11,6 +11,7 @@ import {
   type ProviderConnection,
   type ProviderConnectionInput,
 } from '../api'
+import { queryKeys } from '../queryKeys'
 
 function settingsSignature(data: ChatModelSettingsData): string {
   return JSON.stringify({
@@ -33,9 +34,9 @@ const emptyConnection: ProviderConnectionInput & { connection_id: string } = {
 
 export function ChatModelSettings() {
   const queryClient = useQueryClient()
-  const models = useQuery({ queryKey: ['chat-models'], queryFn: api.chatModels })
-  const connections = useQuery({ queryKey: ['chat-connections'], queryFn: api.chatConnections })
-  const runtime = useQuery({ queryKey: ['chat-config'], queryFn: api.chatConfig })
+  const models = useQuery({ queryKey: queryKeys.chat.models, queryFn: api.chatModels })
+  const connections = useQuery({ queryKey: queryKeys.chat.connections, queryFn: api.chatConnections })
+  const runtime = useQuery({ queryKey: queryKeys.chat.config, queryFn: api.chatConfig })
   const [newConnection, setNewConnection] = useState(emptyConnection)
   const [enabled, setEnabled] = useState<Set<string>>(new Set())
   const [overrides, setOverrides] = useState<Set<string>>(new Set())
@@ -68,9 +69,9 @@ export function ChatModelSettings() {
 
   const invalidate = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['chat-models'] }),
-      queryClient.invalidateQueries({ queryKey: ['chat-connections'] }),
-      queryClient.invalidateQueries({ queryKey: ['chat-config'] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.chat.models }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.chat.connections }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.chat.config }),
     ])
   }
 

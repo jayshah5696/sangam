@@ -14,6 +14,7 @@ import { HOME_PROJECT_KEY } from '../projectResume'
 import { CaptureDialog } from '../components/capture/CaptureDialog'
 import { InboxSection } from '../components/capture/InboxSection'
 import { openSearch, useSavedViews } from '../savedViews'
+import { queryKeys } from '../queryKeys'
 
 const homeSearch = z.object({ capture: z.coerce.boolean().optional() })
 
@@ -45,8 +46,11 @@ function Welcome() {
   const [selection, setSelection] = useState(readHomeSelection)
   const selectedProjectId = selection.id
   const selectionError = selection.error
-  const documents = useQuery({ queryKey: ['documents', 'welcome'], queryFn: () => api.listDocumentsPage() })
-  const projectsQuery = useQuery({ queryKey: ['projects'], queryFn: api.listProjects })
+  const documents = useQuery({
+    queryKey: queryKeys.documents.welcome,
+    queryFn: () => api.listDocumentsPage(),
+  })
+  const projectsQuery = useQuery({ queryKey: queryKeys.projects.root, queryFn: api.listProjects })
   const selected =
     selectedProjectId === ''
       ? undefined
@@ -88,9 +92,9 @@ function Welcome() {
           role: 'draft',
         })
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['documents'] }),
-        queryClient.invalidateQueries({ queryKey: ['projects'] }),
-        queryClient.invalidateQueries({ queryKey: ['project'] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects.root }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailRoot }),
       ])
       workbench.ensureDocumentOpen(document.document_id, document.title)
       await navigate({ to: '/documents/$documentId', params: { documentId: document.document_id } })

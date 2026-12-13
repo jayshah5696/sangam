@@ -10,6 +10,7 @@ import { MarkdownPreview } from '../MarkdownPreview'
 import { ModalDialog } from '../ui/ModalDialog'
 import { StateMessage } from '../ui/StateMessage'
 import { SelectableHtmlText } from '../SelectableHtmlText'
+import { queryKeys } from '../../queryKeys'
 
 export interface SourceComparisonTarget {
   id: string
@@ -46,13 +47,13 @@ export function SourceVersionComparisonModal({
   const [isUpdating, setIsUpdating] = useState(false)
 
   const historyQuery = useQuery({
-    queryKey: ['revision', item.sourceDocumentId, item.pinnedRevisionId],
+    queryKey: queryKeys.document.revision(item.sourceDocumentId, item.pinnedRevisionId),
     queryFn: () => api.revision(item.sourceDocumentId, item.pinnedRevisionId ?? ''),
     enabled: Boolean(item.pinnedRevisionId),
   })
 
   const docQuery = useQuery({
-    queryKey: ['document', item.sourceDocumentId],
+    queryKey: queryKeys.document.detail(item.sourceDocumentId),
     queryFn: () => api.getDocument(item.sourceDocumentId),
   })
 

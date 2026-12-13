@@ -5,6 +5,7 @@ import { api, type Document, type DocumentComment } from '../../api'
 import { announceCitationNavigation, type TextLocator } from '../../citationNavigation'
 import { remapEvidencePassage } from '../../evidenceCitation'
 import { StateMessage } from '../ui/StateMessage'
+import { queryKeys } from '../../queryKeys'
 
 type CommentFilter = 'open' | 'resolved' | 'all'
 
@@ -13,7 +14,7 @@ export function DocumentCommentsRail({ document, content }: { document: Document
   const queryClient = useQueryClient()
 
   const commentsQuery = useQuery({
-    queryKey: ['documents', document.document_id, 'comments'],
+    queryKey: queryKeys.documents.comments(document.document_id),
     queryFn: () => api.listComments(document.document_id),
   })
 
@@ -29,7 +30,7 @@ export function DocumentCommentsRail({ document, content }: { document: Document
     }) => api.resolveComment(document.document_id, commentId, resolved, version),
     onSuccess: () => {
       void queryClient.invalidateQueries({
-        queryKey: ['documents', document.document_id, 'comments'],
+        queryKey: queryKeys.documents.comments(document.document_id),
       })
     },
   })

@@ -3,24 +3,22 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 
-import httpx
+from verify_common import api_client, database_path, idempotency_key, write_evidence
+from verify_common import call as api_call
 
 from sangam.schemas import Document, ProjectDetail, ProjectDocumentItem
 
 
 def main() -> None:
-    url = os.environ["SANGAM_API_URL"]
-    evidence = Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / "projects.json"
     checks: list[str] = []
-    api = httpx.Client(base_url=f"{url}/api/v1", timeout=30)
-    db = sqlite3.connect(os.environ["SANGAM_DATABASE_PATH"])
+    api = api_client()
+    db = sqlite3.connect(database_path())
 
     def call(
         method: str,
@@ -31,12 +29,7 @@ def main() -> None:
         token: str | None = None,
         expected: int = 200,
     ):
-        headers = {"Idempotency-Key": key or str(uuid.uuid4())}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        response = api.request(method, path, json=body, headers=headers)
-        assert response.status_code == expected, (method, path, response.status_code, response.text)
-        return response
+        return api_call(api, method, path, body, key=key, token=token, expected=expected)
 
     def create_thread(token: str | None = None) -> str:
         headers = {"X-Sangam-Workspace-Context": "1"}
@@ -78,13 +71,10 @@ def main() -> None:
     assert all(other == p for other in creations)
     assert db.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
     assert db.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 1
-    assert (
-        db.execute(
-            "SELECT COUNT(*) FROM operation_events "
-            "WHERE resource_type='project' AND action='create'"
-        ).fetchone()[0]
-        == 1
-    )
+    assert db.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT resource_id) FROM operation_events "
+        "WHERE resource_type='project' AND action='create' AND outcome='accepted'"
+    ).fetchone() == (len(creations), 1)
     call("POST", "/projects", {"name": "Changed payload"}, key="same-create", expected=409)
     checks.append("concurrent create replay: one project, one brief, one atomic accepted audit")
     project_path = f"/projects/{p.project_id}"
@@ -226,7 +216,7 @@ def main() -> None:
         return api.patch(
             project_path,
             json={"name": name, "expected_version": updated["version"]},
-            headers={"Idempotency-Key": str(uuid.uuid4())},
+            headers={"Idempotency-Key": idempotency_key()},
         ).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -292,7 +282,7 @@ def main() -> None:
     response = api.post(
         "/pdfs",
         params={"title": "Project PDF", "path": f"research/{uuid.uuid4()}.pdf"},
-        headers={"Content-Type": "application/pdf", "Idempotency-Key": str(uuid.uuid4())},
+        headers={"Content-Type": "application/pdf", "Idempotency-Key": idempotency_key()},
         content=pdf_bytes,
     )
     assert response.status_code == 201, response.text
@@ -338,6 +328,19 @@ def main() -> None:
         "PDF page and passage persist; trashed parent hides passages and rejects reattachment"
     )
 
+    call("DELETE", project_path, key="delete-project", expected=204)
+    call("DELETE", project_path, key="delete-project", expected=204)
+    call("GET", f"/documents/{draft.document_id}")
+    assert (
+        ProjectDetail.model_validate(
+            call("GET", f"/projects/{shared.project_id}").json()
+        ).document_count
+        == 1
+    )
+    assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    checks.append(
+        "project deletion replay preserves documents and other project references; integrity ok"
+    )
     db.execute(
         "CREATE TRIGGER fail_project_audit BEFORE INSERT ON operation_events "
         "WHEN NEW.resource_type='project' BEGIN SELECT RAISE(ABORT,'proof audit failure'); END"
@@ -360,26 +363,21 @@ def main() -> None:
     )
     db.execute("DROP TRIGGER fail_project_audit")
     db.commit()
-    call("POST", "/projects", {"name": "Must roll back"}, key="failed-create", expected=201)
-    checks.append(
-        "forced commit-audit failure rolls back project, brief and replay key; retry succeeds"
+    refused = call(
+        "POST", "/projects", {"name": "Must roll back"}, key="failed-create", expected=503
     )
-
-    call("DELETE", project_path, key="delete-project", expected=204)
-    call("DELETE", project_path, key="delete-project", expected=204)
-    call("GET", f"/documents/{draft.document_id}")
+    assert refused.json()["error"]["code"] == "service_unavailable"
+    assert db.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == before
     assert (
-        ProjectDetail.model_validate(
-            call("GET", f"/projects/{shared.project_id}").json()
-        ).document_count
-        == 1
+        db.execute("SELECT COUNT(*) FROM projects WHERE name='Must roll back'").fetchone()[0] == 0
     )
     assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
     checks.append(
-        "project deletion replay preserves documents and other project references; integrity ok"
+        "forced commit-audit failure rolls back project, brief and replay key; "
+        "later mutations are refused until restart"
     )
-    evidence.write_text(
-        json.dumps({"passed": len(checks), "failed": 0, "checks": checks}, indent=2) + "\n"
+    evidence = write_evidence(
+        "projects.json", {"passed": len(checks), "failed": 0, "checks": checks}
     )
     print(f"Projects empirical proof: {len(checks)} passed, 0 failed. {evidence}")
     api.close()

@@ -10,7 +10,7 @@ Sangam coordinates a single SQLite database, a materialized workspace file tree,
 
 ## Decision
 
-1. **Canonical document and generation lock ordering (`access.py`, `mutations.py`)**
+1. **Canonical document and generation lock ordering (`access.py`, `access_base.py`, `mutations.py`)**
    - Never hold a document lock while waiting for a mutation generation; an active pipeline may need that document lock to finish before a queued backup starts.
    - Re-entrant nested storage calls inside a thread that already owns a mutation generation reuse that generation rather than waiting again and deadlocking against a queued backup.
    - Never acquire an arbitrary idempotency replay target lock while holding the source document lock. Instead, unwind all locks, release any unused admission ticket, and re-enter with all required document locks acquired in one canonical order.
@@ -18,7 +18,7 @@ Sangam coordinates a single SQLite database, a materialized workspace file tree,
    - Evaluate idempotency replay before HTTP precondition checks, but never before authorization.
    - Validate HTTP conditional mutation guards before any filesystem side effect, then validate again inside the committing storage transaction through the replay lookup.
 
-2. **Audit ledger admission, backpressure, and failure propagation (`activity.py`, `access.py`)**
+2. **Audit ledger admission, backpressure, and failure propagation (`activity.py`, `access_base.py`)**
    - Any audit worker startup failure marks audit admission unhealthy immediately.
    - Every commit failure in the audit worker is delivered back to producers through their futures.
    - When a producer cannot expand its byte reservation immediately, it releases its provisional byte credits to break circular wait and waits fairly in FIFO order at the head of the expansion queue.

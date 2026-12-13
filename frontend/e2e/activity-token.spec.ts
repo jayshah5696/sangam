@@ -94,8 +94,10 @@ async function createPublicPublication(request: import('@playwright/test').APIRe
 }
 
 async function openActivityFilters(page: import('@playwright/test').Page) {
-  const actor = page.getByRole('combobox', { name: 'Agent', exact: true })
-  if (!(await actor.isVisible())) await page.locator('.activity-filter-disclosure > summary').click()
+  const disclosure = page.locator('.activity-filter-disclosure')
+  const summary = disclosure.locator('> summary')
+  await summary.waitFor()
+  if ((await disclosure.getAttribute('open')) === null) await summary.click()
 }
 
 async function expectActivitySettingsRail(page: import('@playwright/test').Page) {

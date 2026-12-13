@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfWriter
 from starlette.requests import Request
-from test_phase_five_pdf_research import text_pdf
+from test_pdf_research import text_pdf
 
 from sangam import pdf_parser
 from sangam.errors import ConflictError, ValidationError

@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +19,35 @@ def request_hash(payload: dict[str, Any] | list[Any]) -> str:
         return conditional
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+@contextmanager
+def reserved_write[T](
+    reserve: Callable[[], T],
+    *,
+    release: Callable[[T, Exception], object],
+    release_on: tuple[type[Exception], ...],
+    committed: Callable[[T], bool] | None = None,
+    confirm: Callable[[T], object] | None = None,
+) -> Iterator[T]:
+    """Run one canonical write between a durable reservation and its settlement.
+
+    ``reserve`` claims the write in its own transaction before the body runs, and
+    a failure there leaves nothing to settle. A body failure listed in
+    ``release_on`` releases the claim unless ``committed`` proves the canonical
+    write landed anyway. Every other failure is ambiguous and keeps the claim so
+    a retry reuses it. ``confirm`` settles the claim after the body succeeds, and
+    its own failure never releases.
+    """
+    reservation = reserve()
+    try:
+        yield reservation
+    except release_on as error:
+        if committed is None or not committed(reservation):
+            release(reservation, error)
+        raise
+    if confirm is not None:
+        confirm(reservation)
 
 
 @dataclass(frozen=True)

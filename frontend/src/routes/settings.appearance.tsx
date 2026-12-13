@@ -49,6 +49,7 @@ import {
   type ThemeMode,
 } from '../theme'
 import { useWorkbench } from '../workbench'
+import { queryKeys } from '../queryKeys'
 
 export const Route = createFileRoute('/settings/appearance')({
   beforeLoad: () => {
@@ -71,19 +72,19 @@ export function WorkspaceSettings() {
   const shownMode = modeFilter ?? themeMode(preferences)
   const workbench = useWorkbench()
   const queryClient = useQueryClient()
-  const tags = useQuery({ queryKey: ['tags'], queryFn: api.listTags })
-  const folders = useQuery({ queryKey: ['folders'], queryFn: api.listFolders })
-  const health = useQuery({ queryKey: ['health'], queryFn: () => api.health() })
+  const tags = useQuery({ queryKey: queryKeys.tags.root, queryFn: api.listTags })
+  const folders = useQuery({ queryKey: queryKeys.folders.root, queryFn: api.listFolders })
+  const health = useQuery({ queryKey: queryKeys.health.root, queryFn: () => api.health() })
   const htmlJavascript = useQuery({
-    queryKey: ['html-javascript-settings'],
+    queryKey: queryKeys.htmlJavascriptSettings.root,
     queryFn: api.getHtmlJavascriptSettings,
   })
   const updateHtmlJavascript = useMutation({
     mutationFn: (enabled: boolean) => api.updateHtmlJavascriptSettings(htmlJavascript.data!, enabled),
     onSuccess: (next) => {
-      queryClient.setQueryData(['html-javascript-settings'], next)
-      void queryClient.invalidateQueries({ queryKey: ['trusted-preview'] })
-      void queryClient.invalidateQueries({ queryKey: ['publication-content'] })
+      queryClient.setQueryData(queryKeys.htmlJavascriptSettings.root, next)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.trustedPreview.root })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.publications.contentRoot })
     },
   })
   const [tagName, setTagName] = useState('')
@@ -92,7 +93,7 @@ export function WorkspaceSettings() {
     mutationFn: () => api.createTag(tagName, tagColor),
     onSuccess: async () => {
       setTagName('')
-      await queryClient.invalidateQueries({ queryKey: ['tags'] })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tags.root })
     },
   })
   const reindex = useMutation({ mutationFn: api.rebuildSearch })
@@ -979,7 +980,7 @@ function FolderSettings({ folder, tags }: { folder: Folder; tags: Tag[] }) {
   const [selectedTags, setSelectedTags] = useState(folder.tags.map((tag) => tag.tag_id))
   const update = useMutation({
     mutationFn: () => api.updateFolderMetadata(folder, category || null, selectedTags),
-    onSuccess: async () => queryClient.invalidateQueries({ queryKey: ['folders'] }),
+    onSuccess: async () => queryClient.invalidateQueries({ queryKey: queryKeys.folders.root }),
   })
   return (
     <article className="folder-setting compact-folder-setting">

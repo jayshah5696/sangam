@@ -9,8 +9,10 @@
     "bundle:report": "node scripts/report-bundle.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx}\" \"e2e/**/*.ts\" \"playwright.config.ts\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"e2e/**/*.ts\" \"playwright.config.ts\"",
+    "generate:api": "node scripts/generate-api.mjs",
+    "check:api": "node scripts/generate-api.mjs --check",
     "anti-slop": "oxlint",
-    "lint": "oxlint && eslint . && node scripts/check-ui-system.mjs",
+    "lint": "pnpm run check:api && oxlint && eslint . && node scripts/check-ui-system.mjs",
     "test": "vitest run src tools/oxlint/anti-slop/rules/no-comments.test.ts",
     "test:e2e": "pnpm run build && playwright test",
     "update:screenshots": "pnpm run build && SANGAM_UPDATE_SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts"
@@ -51,6 +53,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@eslint/js": "10.0.1",
+    "@hey-api/openapi-ts": "0.99.0",
     "@oxlint/plugins": "^1.88.0",
     "@playwright/test": "^1.64.1",
     "@tanstack/router-plugin": "1.168.20",
@@ -61,7 +64,6 @@
     "@vitejs/plugin-react": "6.1.1",
     "eslint": "10.12.0",
     "eslint-plugin-react-hooks": "7.1.1",
-    "eslint-plugin-react-refresh": "0.5.7",
     "globals": "17.12.0",
     "jsdom": "30.1.2",
     "markdownlint-cli2": "^0.23.3",

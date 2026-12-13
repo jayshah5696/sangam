@@ -7,17 +7,20 @@ import hashlib
 import http.client
 import io
 import json
-import os
 import selectors
 import socket
 import sqlite3
 import time
-import uuid
-from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
 from pypdf import PdfWriter
+from verify_common import (
+    api_client,
+    api_url,
+    database_path,
+    idempotency_headers,
+    write_evidence,
+)
 
 
 def read_response(connection: socket.socket) -> tuple[int, dict[str, str], bytes]:
@@ -31,11 +34,11 @@ def read_response(connection: socket.socket) -> tuple[int, dict[str, str], bytes
 
 
 def main() -> None:
-    base = os.environ["SANGAM_API_URL"]
+    base = api_url()
     host = urlsplit(base)
-    database = Path(os.environ["SANGAM_DATABASE_PATH"])
+    database = database_path()
     report: dict[str, object] = {}
-    with httpx.Client(base_url=base + "/api/v1", timeout=10) as client:
+    with api_client(timeout=10) as client:
         body = b'{"type":"threads.list","params":{}}'
         sockets: list[socket.socket] = []
         rejected: list[str] = []
@@ -92,7 +95,7 @@ def main() -> None:
 
         created = client.post(
             "/documents",
-            headers={"Idempotency-Key": uuid.uuid4().hex},
+            headers=idempotency_headers(),
             json={"title": "Large revision proof", "content": "first"},
         )
         created.raise_for_status()
@@ -101,7 +104,7 @@ def main() -> None:
         for index in range(24):
             changed = client.patch(
                 f"/documents/{document['document_id']}",
-                headers={"Idempotency-Key": uuid.uuid4().hex},
+                headers=idempotency_headers(),
                 json={
                     "expected_revision_id": document["current_revision_id"],
                     "content": f"revision {index}\n" + "x" * 120000,
@@ -143,7 +146,7 @@ def main() -> None:
         pdf_bytes = source.getvalue()
 
         def upload(index: int) -> str:
-            with httpx.Client(base_url=base + "/api/v1", timeout=10) as uploader:
+            with api_client(timeout=10) as uploader:
                 for _ in range(20):
                     response = uploader.post(
                         "/pdfs",
@@ -180,8 +183,7 @@ def main() -> None:
             attempts = db.execute("SELECT extraction_attempts FROM pdf_documents").fetchall()
             assert all(row[0] == 1 for row in attempts)
         report["pdf_queue"] = {"ready": len(pdf_ids), "attempts": [row[0] for row in attempts]}
-    output = Path(os.environ["SANGAM_ARTIFACTS_DIR"]) / "api-reliability.json"
-    output.write_text(json.dumps(report, indent=2) + "\n")
+    output = write_evidence("api-reliability.json", report)
     print(json.dumps(report, indent=2))
     print(f"Evidence: {output}")
 

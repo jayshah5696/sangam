@@ -4,9 +4,8 @@ import hashlib
 import re
 from dataclasses import dataclass
 
-from markdownify import markdownify
-
 from sangam.errors import ValidationError
+from sangam.html_markdown import html_to_markdown
 from sangam.karakeep_gateway import KarakeepSourceBookmark
 from sangam.schemas import KarakeepAsset
 
@@ -38,20 +37,11 @@ class KarakeepExtractor:
                 "Karakeep source exceeds the configured import limit",
                 details={"max_source_bytes": self.max_source_bytes},
             )
-        if bookmark.source_html:
-            source_html = re.sub(
-                r"<(script|style|noscript)\b[^>]*>.*?</\1\s*>",
-                "",
-                bookmark.source_html,
-                flags=re.IGNORECASE | re.DOTALL,
-            )
-            body = markdownify(
-                source_html,
-                heading_style="ATX",
-                bullets="-",
-            )
-        else:
-            body = bookmark.source_text or bookmark.fallback_text
+        body = (
+            html_to_markdown(bookmark.source_html)
+            if bookmark.source_html
+            else bookmark.source_text or bookmark.fallback_text
+        )
         body = re.sub(r"\n{3,}", "\n\n", body).strip()
         provenance = [
             f"# {self._single_line(bookmark.title)}",

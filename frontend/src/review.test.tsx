@@ -24,6 +24,7 @@ const stubProposal: ChatProposal = {
   judgment_needed: null,
   citations: [],
   sources_retrieved: [],
+  sources_retrieved_truncated: false,
   status: 'applied',
   evidence_status: 'not_recorded',
   evidence: null,
@@ -34,6 +35,7 @@ const mockApplyChatProposal = vi.fn().mockResolvedValue(stubProposal)
 const mockDismissChatProposal = vi.fn().mockResolvedValue(stubProposal)
 
 let testProposals: ChatProposal[] = []
+const queriedKeys = vi.hoisted((): unknown[][] => [])
 const testDocument = {
   document_id: 'doc-1',
   current_revision_id: 'rev-1',
@@ -44,6 +46,7 @@ const testDocument = {
 
 vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+    queriedKeys.push([...queryKey])
     if (queryKey[0] === 'chat-proposals') {
       return { data: testProposals, isLoading: false, isError: false }
     }
@@ -138,14 +141,52 @@ describe('review inbox', () => {
     expect(screen.getByText('Nothing needs review')).toBeTruthy()
   })
 
+  it('reads the document list from the shared documents cache entry', () => {
+    render(<ReviewInbox />)
+    expect(queriedKeys).toContainEqual(['documents', 'all'])
+    expect(queriedKeys).not.toContainEqual(['documents'])
+  })
+
   it('refreshes proposal and document state after a failed apply', async () => {
     const invalidateQueries = vi.fn(async () => undefined)
 
     await refreshReviewQueries({ invalidateQueries }, 'document-1')
 
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat-proposals', 'workspace-review'] })
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat-proposals'] })
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['documents'] })
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['document', 'document-1'] })
+  })
+
+  it('refreshes chat proposal lists when a proposal is dismissed from the review inbox', async () => {
+    testProposals = [
+      {
+        proposal_id: 'prop-dismiss-test',
+        document_id: 'doc-1',
+        thread_id: 'thread-1',
+        expected_revision_id: 'rev-1',
+        content: 'Proposed text',
+        summary: 'Dismiss me',
+        rationale: null,
+        judgment_needed: null,
+        status: 'pending',
+        applied_revision_id: null,
+        created_at: new Date().toISOString(),
+        applied_at: null,
+        evidence: null,
+        evidence_status: 'not_recorded',
+        citations: [],
+        sources_retrieved: [],
+        sources_retrieved_truncated: false,
+      },
+    ]
+
+    render(<ReviewInbox />)
+    fireEvent.click(screen.getByRole('button', { name: /^Dismiss$/ }))
+
+    await waitFor(() => {
+      expect(mockDismissChatProposal).toHaveBeenCalledWith('prop-dismiss-test', '')
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat-proposals'] })
+    })
   })
 
   it('renders editorial two-pane questions: what changed, why, supporting citations, and retrieved sources', () => {
@@ -175,6 +216,7 @@ describe('review inbox', () => {
             page_number: null,
             annotation_id: null,
             revision_id: 'rev-src-1',
+            available: true,
           },
         ],
         sources_retrieved: [
@@ -186,6 +228,7 @@ describe('review inbox', () => {
             revision_id: 'rev-src-2',
           },
         ],
+        sources_retrieved_truncated: false,
       },
     ]
 
@@ -226,6 +269,7 @@ describe('review inbox', () => {
         evidence_status: 'not_recorded',
         citations: [],
         sources_retrieved: [],
+        sources_retrieved_truncated: false,
       },
     ]
 
@@ -284,6 +328,7 @@ describe('review inbox', () => {
         evidence_status: 'not_recorded',
         citations: [],
         sources_retrieved: [],
+        sources_retrieved_truncated: false,
       },
     ]
 
@@ -337,6 +382,7 @@ describe('review inbox', () => {
         evidence_status: 'unavailable',
         citations: [],
         sources_retrieved: [],
+        sources_retrieved_truncated: false,
       },
     ]
 

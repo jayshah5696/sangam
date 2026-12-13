@@ -5,6 +5,7 @@ import { api, type Assignment, type ProjectDetail } from '../../api'
 import { citationHref } from '../../citationNavigation'
 import { StateMessage } from '../ui/StateMessage'
 import { ProjectDialog } from './ProjectDialog'
+import { queryKeys } from '../../queryKeys'
 
 type ProjectDocument = ProjectDetail['documents'][number]
 
@@ -53,9 +54,9 @@ export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
     onSuccess: async () => {
       setKey(crypto.randomUUID())
       setSteering(null)
-      await client.invalidateQueries({ queryKey: ['assignments'] })
-      await client.invalidateQueries({ queryKey: ['assignment'] })
-      await client.invalidateQueries({ queryKey: ['document-assignments'] })
+      await client.invalidateQueries({ queryKey: queryKeys.assignments.root })
+      await client.invalidateQueries({ queryKey: queryKeys.assignments.detailRoot })
+      await client.invalidateQueries({ queryKey: queryKeys.assignments.forDocumentRoot })
     },
   })
   const active = assignment.status === 'running' || assignment.status === 'queued'
@@ -233,14 +234,14 @@ export function ProjectBriefing({
   const client = useQueryClient()
   const [key, setKey] = useState(() => crypto.randomUUID())
   const briefing = useQuery({
-    queryKey: ['project-briefing', project.project_id],
+    queryKey: queryKeys.projects.briefing(project.project_id),
     queryFn: () => api.projectBriefing(project.project_id),
   })
   const visit = useMutation({
     mutationFn: () => api.recordProjectVisit(project.project_id, key),
     onSuccess: async () => {
       setKey(crypto.randomUUID())
-      await client.invalidateQueries({ queryKey: ['project-briefing', project.project_id] })
+      await client.invalidateQueries({ queryKey: queryKeys.projects.briefing(project.project_id) })
     },
   })
   const needsBaseline = briefing.data?.since === null
@@ -339,7 +340,7 @@ export function ProjectBriefing({
 export function ProjectReviews({ project }: { project: ProjectDetail }) {
   const [starting, setStarting] = useState(false)
   const assignments = useQuery({
-    queryKey: ['assignments', project.project_id],
+    queryKey: queryKeys.assignments.forProject(project.project_id),
     queryFn: () => api.listAssignments(project.project_id),
     refetchInterval: (query) =>
       query.state.data?.some((a) => a.status === 'running' || a.status === 'queued') ? 1500 : false,
@@ -395,7 +396,7 @@ function StartReviewDialog({ project, onClose }: { project: ProjectDetail; onClo
         key,
       ),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['assignments', project.project_id] })
+      await client.invalidateQueries({ queryKey: queryKeys.assignments.forProject(project.project_id) })
       onClose()
     },
   })

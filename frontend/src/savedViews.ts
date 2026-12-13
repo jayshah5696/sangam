@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type SavedView, type SearchFilters } from './api'
+import { queryKeys } from './queryKeys'
 
 /**
  * Saved views are named searches stored by the server for the workspace, so
@@ -37,15 +38,13 @@ export function describeFilters(filters: SearchFilters, tagName?: string): strin
   return parts.join(' · ') || 'All documents'
 }
 
-const SAVED_VIEWS_KEY = ['saved-views'] as const
-
 export function useSavedViews(): SavedView[] {
-  return useQuery({ queryKey: SAVED_VIEWS_KEY, queryFn: api.listSavedViews }).data ?? []
+  return useQuery({ queryKey: queryKeys.savedViews.root, queryFn: api.listSavedViews }).data ?? []
 }
 
 export function useSavedViewMutations() {
   const queryClient = useQueryClient()
-  const refresh = () => queryClient.invalidateQueries({ queryKey: SAVED_VIEWS_KEY })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.savedViews.root })
   return {
     save: useMutation({
       mutationFn: ({ name, filters }: { name: string; filters: SearchFilters }) =>

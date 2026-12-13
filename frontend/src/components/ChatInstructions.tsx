@@ -7,6 +7,7 @@ import { ChatMemory } from './ChatMemory'
 import { ChatTask } from './ChatTask'
 import { ChatSkills } from './ChatSkills'
 import { ModalDialog } from './ui/ModalDialog'
+import { queryKeys } from '../queryKeys'
 
 /** One profile editor for both sources; the override is local to the next submitted turn. */
 export function ChatInstructions({
@@ -29,11 +30,11 @@ export function ChatInstructions({
   const contextId = useId()
   const close = useCallback(() => setOpen(false), [])
   const profile = useQuery({
-    queryKey: ['chat-profile', projectId],
+    queryKey: queryKeys.chat.profile(projectId),
     queryFn: () => api.chatProfile(projectId),
   })
   const applied = useQuery({
-    queryKey: ['chat-profile-applied', threadId],
+    queryKey: queryKeys.chat.profileApplied(threadId),
     queryFn: () => api.chatProfile(undefined, threadId ?? undefined),
     enabled: Boolean(threadId),
   })

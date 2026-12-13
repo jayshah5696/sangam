@@ -39,8 +39,6 @@ class DocumentCreates:
                 "content_type": query.content_type,
             }
         )
-        if execution_key:
-            self.state.before_write(principal, execution_key, query.operation_key, None)
 
         def committed(connection: sqlite3.Connection) -> KeyRecord | None:
             record = IdempotencyStore.lookup(
@@ -80,40 +78,42 @@ class DocumentCreates:
                     ),
                 )
 
-        try:
-            with self.state.database.commit_hook(record_commit):
-                document = self.services.workspace_access.create_document(
-                    principal,
-                    title=query.title,
-                    content=query.content,
-                    path=query.path,
-                    content_type=query.content_type,
-                    idempotency_key=query.operation_key,
-                )
-            with self.state.database.transaction() as connection:
-                record_commit(connection)
-                original = committed(connection)
-            if original is None or original.revision_id is None:
-                raise RuntimeError("Creation has no matching canonical commit reference")
-            self.services.authorization.require(principal, Capability.CREATE, document.path)
-        except SangamError as error:
-            if execution_key:
-                self.state.reject_write(principal, execution_key, query.operation_key)
-                raise
-            outcome: Literal["rejected", "committed", "unknown"] = "unknown"
+        with self.state.reserved_write(
+            principal, execution_key, query.operation_key, None, release_on=(SangamError,)
+        ):
             try:
-                current = self.services.identity.reauthorize(principal)
-                with self.state.database.connection() as connection:
-                    known = committed(connection)
-                if known:
-                    target = self.services.documents.get_document(
-                        known.resource_id, include_deleted=True
+                with self.state.database.commit_hook(record_commit):
+                    document = self.services.workspace_access.create_document(
+                        principal,
+                        title=query.title,
+                        content=query.content,
+                        path=query.path,
+                        content_type=query.content_type,
+                        idempotency_key=query.operation_key,
                     )
-                    self.services.authorization.require(current, Capability.CREATE, target.path)
-                outcome = "committed" if known else "rejected"
-            except SangamError:
-                pass
-            raise McpMutationError(error, query.operation_key, outcome) from error
+                with self.state.database.transaction() as connection:
+                    record_commit(connection)
+                    original = committed(connection)
+                if original is None or original.revision_id is None:
+                    raise RuntimeError("Creation has no matching canonical commit reference")
+                self.services.authorization.require(principal, Capability.CREATE, document.path)
+            except SangamError as error:
+                if execution_key:
+                    raise
+                outcome: Literal["rejected", "committed", "unknown"] = "unknown"
+                try:
+                    current = self.services.identity.reauthorize(principal)
+                    with self.state.database.connection() as connection:
+                        known = committed(connection)
+                    if known:
+                        target = self.services.documents.get_document(
+                            known.resource_id, include_deleted=True
+                        )
+                        self.services.authorization.require(current, Capability.CREATE, target.path)
+                    outcome = "committed" if known else "rejected"
+                except SangamError:
+                    pass
+                raise McpMutationError(error, query.operation_key, outcome) from error
         return CreationResult(
             document_id=document.document_id,
             current_revision_id=document.current_revision_id,

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from conftest import headers, issue_agent_token
 from fastapi.testclient import TestClient
-from test_phase_five_pdf_research import text_pdf
+from test_pdf_research import text_pdf
 
 from sangam.application import build_application_services
 from sangam.config import Settings

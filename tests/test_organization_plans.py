@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from conftest import headers, issue_agent_token
 from fastapi.testclient import TestClient
-from test_phase_five_pdf_research import import_pdf, text_pdf
+from test_pdf_research import import_pdf, text_pdf
 
 
 def create_document(client: TestClient, *, title: str, path: str, key: str) -> dict[str, object]:

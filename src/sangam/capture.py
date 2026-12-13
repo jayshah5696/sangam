@@ -6,11 +6,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from markdownify import markdownify
-
 from sangam.access import WorkspaceAccessService
 from sangam.errors import validate_metadata_text
-from sangam.karakeep_extraction import KarakeepExtractor
+from sangam.html_markdown import html_to_markdown
 from sangam.schemas import AddProjectDocument, Document
 from sangam.security import Principal
 from sangam.ssrf_client import SafeCaptureClient
@@ -67,14 +65,12 @@ class CaptureService:
         documents: DocumentService,
         pdf_research: PdfResearchService,
         projects: ProjectService,
-        extractor: KarakeepExtractor,
         capture_client: SafeCaptureClient | None = None,
     ) -> None:
         self.workspace = workspace
         self.documents = documents
         self.pdf_research = pdf_research
         self.projects = projects
-        self.extractor = extractor
         self.client = capture_client or SafeCaptureClient()
 
     def capture_url(
@@ -115,18 +111,7 @@ class CaptureService:
             )
         else:
             if response.content_type == "text/html":
-                raw_html = response.body.decode("utf-8", errors="replace")
-                cleaned_html = re.sub(
-                    r"<(script|style|noscript)\b[^>]*>.*?</\1\s*>",
-                    "",
-                    raw_html,
-                    flags=re.IGNORECASE | re.DOTALL,
-                )
-                converted_body = markdownify(
-                    cleaned_html,
-                    heading_style="ATX",
-                    bullets="-",
-                )
+                converted_body = html_to_markdown(response.body.decode("utf-8", errors="replace"))
             else:
                 converted_body = response.body.decode("utf-8", errors="replace")
 

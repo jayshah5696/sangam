@@ -5,8 +5,12 @@ import { Cable } from 'lucide-react'
 import { z } from 'zod'
 import { api } from '../api'
 import { StateMessage } from './ui/StateMessage'
+import { queryKeys } from '../queryKeys'
 
-export const mcpSettingsQuery = queryOptions({ queryKey: ['mcp-settings'], queryFn: api.getMcpSettings })
+export const mcpSettingsQuery = queryOptions({
+  queryKey: queryKeys.mcpSettings.root,
+  queryFn: api.getMcpSettings,
+})
 
 export function mcpSetup() {
   const url = new URL('/mcp/', window.location.origin)

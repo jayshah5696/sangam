@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { FileText, Link2 } from 'lucide-react'
 
 import { api, type Document, type DocumentSummary } from '../../api'
+import { queryKeys } from '../../queryKeys'
 
 interface DocumentBacklinksProps {
   document: Document
@@ -11,7 +12,7 @@ interface DocumentBacklinksProps {
 
 export function DocumentBacklinks({ document, enabled = true }: DocumentBacklinksProps) {
   const backlinksQuery = useQuery<DocumentSummary[]>({
-    queryKey: ['backlinks', document.document_id],
+    queryKey: queryKeys.backlinks.forDocument(document.document_id),
     queryFn: () => api.getBacklinks(document.document_id),
     enabled,
   })
