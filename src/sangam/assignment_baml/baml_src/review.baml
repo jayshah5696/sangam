@@ -24,8 +24,8 @@ class FindingDraft {
 }
 
 class ReviewDraft {
-    findings: FindingDraft[],
     proposed_content: string?,
+    findings: FindingDraft[],
     rationale: string,
 }
 
@@ -53,6 +53,13 @@ function generate_review(request_json: string, instructions: string) -> ReviewDr
     prompt: `
         ${role("system")}
         ${instructions}
+        For a proposal refresh, apply the feedback in the replacement text itself.
+        When a supplied measured comparison supports the requested revision, include
+        the compared options, measured values with units, and tested conditions in
+        proposed_content. In the weak_claim finding, cite the exact source sentence
+        or sentences that report those values. The proposal displays these quotes
+        as evidence, so cite the measurements as well as any relevant test limits.
+        If the evidence lacks the comparison, state that limit without inventing results.
         ${role("user")}
         ${request_json}
     `

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -173,6 +174,7 @@ def main() -> None:
             artifact = Document.model_validate(
                 call("GET", f"/documents/{assignment.artifact_ids[0]}")
             )
+            report["review_artifact_content"] = artifact.content
             assert "Evidence missing" in artifact.content or "Inspect source" in artifact.content
             checks.append("live provider: project skeptic persisted findings after HTTP detached")
 
@@ -268,6 +270,12 @@ def main() -> None:
                 ChatProposal.model_validate(item)
                 for item in candidates
                 if item["proposal_id"] in refreshed.proposal_ids
+            )
+            report["refresh_proposal_content"] = fresh.content
+            report["refresh_proposal_citations"] = fresh.model_dump(mode="json")["citations"]
+            report["refresh_includes_benchmark_values"] = all(
+                re.search(rf"\b{value}\s*{unit}\b", fresh.content, re.IGNORECASE)
+                for value, unit in ((2, "GB"), (8, "GB"), (12, "ms"), (40, "ms"))
             )
             assert fresh.expected_revision_id == revised.current_revision_id
             assert "Human note: CPU latency matters most." in fresh.content

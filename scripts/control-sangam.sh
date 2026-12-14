@@ -366,6 +366,7 @@ stream_results = {
     "thread_id": None,
     "first_event_ms": 0.0,
     "inter_event_delays_ms": [],
+    "text_delta_times_ms": [],
     "errors": [],
     "error_events": [],
     "completed_cleanly": False,
@@ -424,6 +425,18 @@ def stream_worker():
                     stream_results["latencies"].append((now_t - t_stream_worker_start) * 1000)
                     stream_results["inter_event_delays_ms"].append((now_t - prev_t) * 1000)
                     prev_t = now_t
+
+                    update = ev.get("update")
+                    if (
+                        ev_type == "thread.item.updated"
+                        and isinstance(update, dict)
+                        and update.get("type") == "assistant_message.content_part.text_delta"
+                        and isinstance(update.get("delta"), str)
+                        and update["delta"].strip()
+                    ):
+                        stream_results["text_delta_times_ms"].append(
+                            (now_t - t_stream_worker_start) * 1000
+                        )
 
                     if ev_type == "error":
                         stream_results["error_events"].append(ev)
@@ -658,6 +671,11 @@ elif not chat_assistant_matched:
 if not chat_content_matched:
     errors.append("persisted chat item content in SQLite does not match streamed assistant response")
 
+text_delta_times = stream_results["text_delta_times_ms"]
+text_delta_gaps = [
+    later - earlier for earlier, later in zip(text_delta_times, text_delta_times[1:])
+]
+
 results = {
     "benchmark_count": count,
     "readiness_latency_ms": round(readiness_latency_ms, 2),
@@ -703,6 +721,9 @@ results = {
         "assistant_content_length": len(assistant_text),
         "total_time_seconds": round(stream_results["total_time_seconds"], 3),
         "first_event_latency_ms": round(stream_results["first_event_ms"], 2),
+        "visible_text_delta_count": len(text_delta_times),
+        "first_visible_text_delta_ms": round(text_delta_times[0], 2) if text_delta_times else None,
+        "p90_visible_text_delta_gap_ms": p(text_delta_gaps, 0.90) if text_delta_gaps else None,
         "delays_between_events_ms": {
             "p50": p(delays, 0.50),
             "p90": p(delays, 0.90),
