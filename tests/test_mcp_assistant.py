@@ -8,6 +8,7 @@ provider failure reported as success; restart replay; and review mistaken for a 
 import asyncio
 import json
 from collections.abc import Iterator
+from time import monotonic
 from uuid import uuid4
 
 import pytest
@@ -38,6 +39,16 @@ def output(client: TestClient, token: str, code: str) -> dict:
     return reply["structuredContent"]["output"]
 
 
+def wait_for_assistant(client: TestClient, token: str, result: dict) -> dict:
+    """Wait through the MCP API without making its two-second wait a completion deadline."""
+    deadline = monotonic() + 20
+    while result["status"] == "running" and monotonic() < deadline:
+        key = result["request_key"]
+        result = output(client, token, f"await assistant_wait(request_key={key!r}, wait_seconds=2)")
+    assert result["status"] != "running", result
+    return result
+
+
 def test_assistant_requests_reuse_chat_and_continue_only_known_owned_conversations(
     mcp_client: TestClient,
 ) -> None:
@@ -49,7 +60,7 @@ def test_assistant_requests_reuse_chat_and_continue_only_known_owned_conversatio
         f"await assistant_submit(request_key='{key}', message='Explain this document', "
         f"document_id='{source['document_id']}', wait_seconds=2)"
     )
-    result = output(mcp_client, token, code)
+    result = wait_for_assistant(mcp_client, token, output(mcp_client, token, code))
     assert result["status"] == "completed" and result["answer"] == "First answer"
     assert result["request_key"] == key and result["conversation_id"]
     assert result["run_id"] and result["resource_uri"]
@@ -81,8 +92,9 @@ def test_assistant_requests_reuse_chat_and_continue_only_known_owned_conversatio
         mcp_client,
         token,
         f"await assistant_submit(request_key='{uuid4()}', message='Explain further', "
-        f"conversation_id='{conversation}', wait_seconds=2)",
+        f"conversation_id='{conversation}')",
     )
+    continued = wait_for_assistant(mcp_client, token, continued)
     assert continued["conversation_id"] == conversation
     assert continued["status"] == "completed" and continued["answer"] == "Follow-up answer"
     assert "First answer" in json.dumps(captured[-1])

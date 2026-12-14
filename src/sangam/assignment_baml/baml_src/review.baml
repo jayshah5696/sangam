@@ -53,6 +53,10 @@ function generate_review(request_json: string, instructions: string) -> ReviewDr
     prompt: `
         ${role("system")}
         ${instructions}
+        For the counterexample finding, give a concrete scenario that would
+        undermine the claim. If none was observed, say how a specific untested
+        workload or criterion could reverse the conclusion, and state that the
+        outcome is unknown. Cite the source that establishes the evidence limit.
         For a proposal refresh, apply the feedback in the replacement text itself.
         When a supplied measured comparison supports the requested revision, include
         the compared options, measured values with units, and tested conditions in

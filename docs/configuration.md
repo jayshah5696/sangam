@@ -104,6 +104,13 @@ To compare the two assignment runners on the same live verification cases, run
 `just verify-assignments 1 1` for BAML. Each run writes a separate JSON report
 under `artifacts/`.
 
+To grade the saved review and proposal against the synthetic benchmark, run
+`just judge-assignments artifacts/assignment-verification-0-1.json artifacts/assignment-verification-1-1.json`.
+The judge receives the fixture and outputs without engine names. Its report
+includes control cases and saves a verdict with reasons for each criterion.
+Pass `--require-baml-pass` to fail the command if a BAML attempt misses a criterion.
+Set `SANGAM_OPENROUTER_API_KEY` or pass `--env-file` to run the judge.
+
 ## Web research
 
 Web research is disabled by default. Setting `SANGAM_WEB_RESEARCH_ENABLED=true`

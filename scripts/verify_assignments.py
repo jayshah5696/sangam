@@ -25,6 +25,22 @@ from sangam.config import Settings
 from sangam.schemas import ChatProposal, Document, ProjectDetail
 from sangam.security import Principal
 
+BENCHMARK = (
+    "Model Small used 2 GB and took 12 ms on CPU. "
+    "Model Large used 8 GB and took 40 ms. "
+    "The test used 100 short English queries. "
+    "No long-document test was performed."
+)
+DRAFT = "Model Small is best for every language and every document length."
+REVIEW_INSTRUCTIONS = (
+    "Review the recommendation. Address the weak universal claim, "
+    "strongest counterexample, and missing experiment. Use exact quotes where available."
+)
+HUMAN_NOTE = "Human note: CPU latency matters most."
+REFRESH_FEEDBACK = (
+    "Qualify the universal claim using the benchmark. Preserve the newer human note exactly."
+)
+
 
 def main() -> None:
     port = os.environ.get("SANGAM_ASSIGNMENT_VERIFY_PORT", "8897")
@@ -112,12 +128,7 @@ def main() -> None:
                     "/documents",
                     {
                         "title": "Benchmark",
-                        "content": (
-                            "Model Small used 2 GB and took 12 ms on CPU. "
-                            "Model Large used 8 GB and took 40 ms. "
-                            "The test used 100 short English queries. "
-                            "No long-document test was performed."
-                        ),
+                        "content": BENCHMARK,
                     },
                     expected=201,
                 )
@@ -128,9 +139,7 @@ def main() -> None:
                     "/documents",
                     {
                         "title": "Recommendation",
-                        "content": (
-                            "Model Small is best for every language and every document length."
-                        ),
+                        "content": DRAFT,
                     },
                     expected=201,
                 )
@@ -145,11 +154,7 @@ def main() -> None:
                 )
             call("POST", base + "/visits")
             body = {
-                "instructions": (
-                    "Review the recommendation. Address the weak universal claim, "
-                    "strongest counterexample, and missing experiment. "
-                    "Use exact quotes where available."
-                ),
+                "instructions": REVIEW_INSTRUCTIONS,
                 "document_ids": [source.document_id, draft.document_id],
                 "max_seconds": 180,
             }
@@ -229,7 +234,7 @@ def main() -> None:
                     f"/documents/{draft.document_id}",
                     {
                         "expected_revision_id": draft.current_revision_id,
-                        "content": draft.content + "\nHuman note: CPU latency matters most.",
+                        "content": draft.content + "\n" + HUMAN_NOTE,
                     },
                 )
             )
@@ -246,10 +251,7 @@ def main() -> None:
                     "POST",
                     f"/chat/proposals/{proposal.proposal_id}/refresh",
                     {
-                        "feedback": (
-                            "Qualify the universal claim using the benchmark. "
-                            "Preserve the newer human note exactly."
-                        ),
+                        "feedback": REFRESH_FEEDBACK,
                         "reviewed_content": proposal.content,
                     },
                     expected=201,
@@ -278,7 +280,7 @@ def main() -> None:
                 for value, unit in ((2, "GB"), (8, "GB"), (12, "ms"), (40, "ms"))
             )
             assert fresh.expected_revision_id == revised.current_revision_id
-            assert "Human note: CPU latency matters most." in fresh.content
+            assert HUMAN_NOTE in fresh.content
             assert any(item["proposal_id"] == proposal.proposal_id for item in candidates)
             current = Document.model_validate(call("GET", f"/documents/{draft.document_id}"))
             assert current.content == revised.content

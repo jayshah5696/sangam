@@ -41,6 +41,11 @@ verify-app-invocations port="8901":
 verify-assignments baml="0" run="1":
     SANGAM_ASSIGNMENT_BAML_ENABLED="{{ baml }}" SANGAM_ASSIGNMENT_VERIFY_REPORT="artifacts/assignment-verification-{{ baml }}-{{ run }}.json" uv run python scripts/verify_assignments.py
 
+# Judge saved assignment workflow outputs against the synthetic evidence fixture.
+[positional-arguments]
+judge-assignments +args:
+    uv run python scripts/judge_assignment_evals.py "$@"
+
 # Serve disposable browser fixtures for interactive investigation.
 serve-e2e port="8873":
     SANGAM_E2E_PORT="{{ port }}" bash frontend/scripts/run-e2e-server.sh
