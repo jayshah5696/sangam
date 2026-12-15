@@ -226,6 +226,12 @@ restarts, support steering and pause/stop controls, and produce private
 citation-checked findings documents or fresh proposal candidates. See
 [project-assignments.md](project-assignments.md).
 
+![Assignment and interactive chat request paths through FastAPI](assets/assignment-and-chat-architecture.png)
+
+The assignment worker uses BAML by default to review the pinned sources or
+refresh the proposal. Sangam validates exact citations and persists the result.
+Interactive chat uses ChatKit and the OpenAI Agents SDK.
+
 ## PDF research
 
 PDFs are imported immutably with SHA-256 tracking. Background workers extract

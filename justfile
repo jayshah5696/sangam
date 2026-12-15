@@ -38,7 +38,7 @@ verify-app-invocations port="8901":
     uv run python scripts/verify_app_invocations.py --port "{{ port }}"
 
 # Run focused backend behavior regressions.
-verify-assignments baml="0" run="1":
+verify-assignments baml="1" run="1":
     SANGAM_ASSIGNMENT_BAML_ENABLED="{{ baml }}" SANGAM_ASSIGNMENT_VERIFY_REPORT="artifacts/assignment-verification-{{ baml }}-{{ run }}.json" uv run python scripts/verify_assignments.py
 
 # Judge saved assignment workflow outputs against the synthetic evidence fixture.

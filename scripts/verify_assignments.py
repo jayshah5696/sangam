@@ -44,13 +44,15 @@ REFRESH_FEEDBACK = (
 
 def main() -> None:
     port = os.environ.get("SANGAM_ASSIGNMENT_VERIFY_PORT", "8897")
-    mode = os.environ.get("SANGAM_ASSIGNMENT_BAML_ENABLED", "0")
     report_path = Path(
         os.environ.get("SANGAM_ASSIGNMENT_VERIFY_REPORT", "artifacts/assignment-verification.json")
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     checks: list[str] = []
-    report: dict[str, object] = {"assignment_baml_enabled": mode == "1", "checks": checks}
+    report: dict[str, object] = {
+        "assignment_baml_enabled": Settings().assignment_baml_enabled,
+        "checks": checks,
+    }
     with tempfile.TemporaryDirectory(prefix="sangam-assignments-") as temporary:
         root = Path(temporary)
         env = {

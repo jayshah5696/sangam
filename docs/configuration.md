@@ -68,7 +68,7 @@ for required production values.
 | `SANGAM_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible inference endpoint URL. |
 | `SANGAM_OPENROUTER_HTTP_REFERER` | None | Public HTTPS origin sent to OpenRouter. Required by `deploy/compose.prod.yaml`. |
 | `SANGAM_OPENROUTER_APP_TITLE` | `Sangam` | Application title header sent to OpenRouter. |
-| `SANGAM_ASSIGNMENT_BAML_ENABLED` | `false` | Use native BAML for project assignment and proposal refresh inference. The pilot uses the workspace's configured model and connection. |
+| `SANGAM_ASSIGNMENT_BAML_ENABLED` | `true` | Use native BAML for project and document reviews and proposal refreshes with the workspace's configured model and connection. Set to `false` to select the OpenAI Agents SDK for these workflows. |
 | `SANGAM_APP_INVOCATION_OPENROUTER_API_KEY` | None | Optional dedicated OpenRouter key for published mini-app invocation. Falls back to `SANGAM_OPENROUTER_API_KEY` when unset. |
 | `SANGAM_APP_INVOCATION_TIMEOUT_SECONDS` | `30.0` | Provider timeout for one published mini-app invocation (5 to 30). |
 | `SANGAM_APP_INVOCATION_ALLOWED_MODELS` | `["openai/gpt-6-luna-decisions"]` | JSON list of decision models permitted in published mini-app manifests. Must not be empty or contain duplicates. |
@@ -100,8 +100,8 @@ the server returns HTTP `422`. Streaming responses hold their concurrency slot
 until the stream completes or the client disconnects.
 
 To compare the two assignment runners on the same live verification cases, run
-`just verify-assignments 0 1` for the default runner and
-`just verify-assignments 1 1` for BAML. Each run writes a separate JSON report
+`just verify-assignments 1 1` for BAML and
+`just verify-assignments 0 1` for the OpenAI Agents SDK. Each run writes a separate JSON report
 under `artifacts/`.
 
 To grade the saved review and proposal against the synthetic benchmark, run

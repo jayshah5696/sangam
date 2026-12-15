@@ -7,6 +7,15 @@ import pytest
 
 from sangam.assignment_baml import review_assignment
 from sangam.assignments import ReviewResult
+from sangam.config import Settings
+
+
+def test_assignment_baml_defaults_on_and_can_be_disabled(monkeypatch):
+    monkeypatch.delenv("SANGAM_ASSIGNMENT_BAML_ENABLED", raising=False)
+    assert Settings(_env_file=None).chat_server_config().assignment_baml_enabled
+
+    monkeypatch.setenv("SANGAM_ASSIGNMENT_BAML_ENABLED", "false")
+    assert not Settings(_env_file=None).chat_server_config().assignment_baml_enabled
 
 
 @pytest.mark.parametrize(
