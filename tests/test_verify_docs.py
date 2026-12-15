@@ -90,6 +90,7 @@ def test_verify_docs_enforces_adr_index_and_repo_hygiene(tmp_path: Path) -> None
             "docs/pr-evidence/999/shot.png",
             "docs/assets/crisp-workspace.png",
             "docs/assets/chat-capability-lifecycle.html",
+            "docs/assets/assignment-and-chat-architecture.png",
             "docs/assets/scratch.png",
             ".audit/log.tsv",
             "AUDIT.md",
@@ -105,3 +106,4 @@ def test_verify_docs_enforces_adr_index_and_repo_hygiene(tmp_path: Path) -> None
     assert "case-insensitive path collision" in joined
     assert "docs/assets/crisp-workspace.png" not in joined
     assert "docs/assets/chat-capability-lifecycle.html" not in joined
+    assert "docs/assets/assignment-and-chat-architecture.png" not in joined

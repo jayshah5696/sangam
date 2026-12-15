@@ -31,6 +31,7 @@ class ChatServerConfig:
     max_concurrent_runs: int
     max_waiting_runs: int
     queue_wait_timeout_seconds: float
+    assignment_baml_enabled: bool = True
     web_research_enabled: bool = False
     web_search_api_key: str | None = None
 
@@ -91,6 +92,7 @@ class Settings(BaseSettings):
     chat_max_concurrent_runs: int = Field(default=4, ge=1, le=32)
     chat_max_waiting_runs: int = Field(default=8, ge=0, le=256)
     chat_queue_wait_timeout_seconds: float = Field(default=5.0, ge=0.1, le=60.0)
+    assignment_baml_enabled: bool = True
     web_research_enabled: bool = False
     brave_search_api_key: SecretStr | None = None
     auth_mode: Literal["single_user", "trusted_proxy", "cloudflare_access"] = "single_user"
@@ -223,6 +225,7 @@ class Settings(BaseSettings):
             max_concurrent_runs=self.chat_max_concurrent_runs,
             max_waiting_runs=self.chat_max_waiting_runs,
             queue_wait_timeout_seconds=self.chat_queue_wait_timeout_seconds,
+            assignment_baml_enabled=self.assignment_baml_enabled,
             web_research_enabled=self.web_research_enabled,
             web_search_api_key=(
                 self.brave_search_api_key.get_secret_value() if self.brave_search_api_key else None

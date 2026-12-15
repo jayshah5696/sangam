@@ -14,6 +14,10 @@ Thumbs.db
 .envrc
 .direnv/
 
+# BAML runtime data and generated SDK
+.baml/
+/baml_sdk/
+
 # Python environments, bytecode, caches, and reports
 .venv/
 venv/
