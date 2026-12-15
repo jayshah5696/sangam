@@ -7,6 +7,20 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 See the generated notes attached to each GitHub Release.
 
+## [0.15.1] - 2026-12-15
+
+### Changed
+
+- Use native BAML by default for project and document reviews and proposal refreshes. Sangam uses the workspace's configured model and validates exact source quotes before saving results. Set `SANGAM_ASSIGNMENT_BAML_ENABLED=false` to use the OpenAI Agents SDK for assignment inference (#613).
+- Simplify backend services, browser query keys, chat and inspector components, and the live verification harness (#612).
+
+### Fixed
+
+- Make the MCP assistant continuation test wait for durable completion under CI load (#613).
+
+This release adds no database migrations and requires no new secrets. Follow the
+[release checklist](docs/operations/release-checklist.md) before upgrading.
+
 ## [0.15.0] - 2026-12-11
 
 ### Added
@@ -727,7 +741,8 @@ This patch adds no database migrations, security changes, or configuration steps
   GHCR images, blocking vulnerability scans, SBOM and provenance attestations,
   keyless signing, and GitHub Release assets.
 
-[Unreleased]: https://github.com/jayshah5696/sangam/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/jayshah5696/sangam/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/jayshah5696/sangam/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/jayshah5696/sangam/compare/v0.14.7...v0.15.0
 [0.14.3]: https://github.com/jayshah5696/sangam/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/jayshah5696/sangam/compare/v0.14.1...v0.14.2
