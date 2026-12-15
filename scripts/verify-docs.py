@@ -29,7 +29,8 @@ FORBIDDEN_HYGIENE_PREFIXES = (
 )
 FORBIDDEN_HYGIENE_FILES = {"AUDIT.md"}
 CANONICAL_DOC_ASSET_RE = re.compile(
-    r"^docs/assets/(?:crisp-[a-z0-9-]+\.png|chat-capability-lifecycle\.(?:html|png))$"
+    r"^docs/assets/(?:crisp-[a-z0-9-]+\.png|chat-capability-lifecycle\.(?:html|png)"
+    r"|assignment-and-chat-architecture\.png)$"
 )
 AD_HOC_DOC_ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".html"}
 ADR_FILE_RE = re.compile(r"^\d{4}-[a-z0-9-]+\.md$")
