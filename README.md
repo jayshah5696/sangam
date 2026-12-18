@@ -19,9 +19,9 @@ ledger records workspace mutations and agent reads. Chat suggests edits to
 existing documents as proposals. Review mode leaves them pending for review.
 YOLO mode can apply them under the requester's authority.
 
-![Sangam demo: opening a document, searching the workspace, reviewing agent activity](./docs/assets/demo.gif)
+[![Sangam demo: project research, exact citations, proposal review, publishing, MCP, and activity](./docs/assets/sangam-overview.gif)](./docs/assets/sangam-overview.mp4)
 
-[Watch demo video (MP4)](./docs/assets/demo.mp4)
+[Watch the full product tour (MP4)](./docs/assets/sangam-overview.mp4)
 
 ## What Sangam does
 
