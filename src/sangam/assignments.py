@@ -18,7 +18,7 @@ from sangam.assignment_baml import review_assignment as baml_review_assignment
 from sangam.authorization import AuthorizationPolicy
 from sangam.chat import SangamChatServer
 from sangam.chat_capabilities import ProposalCitationInput
-from sangam.db import utc_now
+from sangam.db import DatabasePoll, utc_now
 from sangam.errors import (
     ConflictError,
     NotFoundError,
@@ -983,16 +983,20 @@ class AssignmentService:
         self._task = asyncio.create_task(self._drain())
 
     async def _drain(self) -> None:
+        poll = DatabasePoll(self.database)
         while not self._stop.is_set():
             lease = None
             try:
-                lease = await self.chat.admission.acquire()
-                assignment = await self.chat.admission.run_sync(self.claim)
-                if assignment:
-                    await self.execute(assignment)
+                if poll.due():
+                    lease = await self.chat.admission.acquire()
+                    assignment = await self.chat.admission.run_sync(self.claim)
+                    if assignment:
+                        await self.execute(assignment)
+                        poll.retry()
             except ServiceUnavailableError:
-                pass
+                poll.retry()
             except Exception:
+                poll.retry()
                 logger.exception("Assignment queue iteration failed")
             finally:
                 if lease:

@@ -307,8 +307,14 @@ class SanitizingLogFilter(logging.Filter):
                     else arg
                     for arg in record.args
                 )
-        record.msg = sanitize_sensitive_text(record.getMessage())
-        record.args = ()
+        structured_access = (
+            record.name == "uvicorn.access"
+            and isinstance(record.args, tuple)
+            and len(record.args) == 5
+        )
+        if not structured_access:
+            record.msg = sanitize_sensitive_text(record.getMessage())
+            record.args = ()
         if record.exc_info and not record.exc_text:
             record.exc_text = logging.Formatter().formatException(record.exc_info)
         if record.exc_text:

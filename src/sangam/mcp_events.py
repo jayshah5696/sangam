@@ -19,14 +19,18 @@ from mcp.types import INVALID_PARAMS, SubscriptionFilter, SubscriptionsListenReq
 from pydantic import JsonValue
 from starlette.requests import Request
 
+from sangam.db import Database, DatabasePoll
 from sangam.errors import SangamError
 
 
 class ResourceSubscriptions:
     """Bounded listeners with independent authority and SDK-owned wire framing."""
 
-    def __init__(self, read: Callable[[str, str], dict[str, JsonValue]]) -> None:
+    def __init__(
+        self, read: Callable[[str, str], dict[str, JsonValue]], database: Database
+    ) -> None:
         self.read = read
+        self.database = database
         self.active = 0
 
     def snapshot(self, token: str, uris: list[str]) -> dict[str, str]:
@@ -61,6 +65,8 @@ class ResourceSubscriptions:
         if not isinstance(ctx.request, Request):
             raise MCPError(INVALID_PARAMS, "An authenticated HTTP connection is required")
         token = ctx.request.headers.get("authorization", "").partition(" ")[2].strip()
+        poll = DatabasePoll(self.database)
+        poll.due()
         try:
             previous = await asyncio.to_thread(self.snapshot, token, uris)
         except SangamError as error:
@@ -73,6 +79,8 @@ class ResourceSubscriptions:
             nonlocal previous
             while True:
                 await asyncio.sleep(1)
+                if not poll.due():
+                    continue
                 try:
                     current = await asyncio.to_thread(self.snapshot, token, uris)
                 except SangamError:

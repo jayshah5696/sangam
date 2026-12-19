@@ -14,6 +14,7 @@ from typing import BinaryIO
 
 from starlette.requests import Request
 
+from sangam.db import DatabasePoll
 from sangam.errors import ValidationError
 from sangam.pdf_research import PdfResearchService
 
@@ -74,13 +75,15 @@ class PdfExtractionScheduler:
             thread.start()
 
     def _drain(self) -> None:
+        poll = DatabasePoll(self.service.database)
         while not self._stop.is_set():
             try:
-                pending = self.service.pending_extractions(limit=1)
-                if pending:
+                if poll.due() and (pending := self.service.pending_extractions(limit=1)):
                     self.service.extract_text(pending[0], self._stop)
+                    poll.retry()
                     continue
             except Exception:
+                poll.retry()
                 logger.exception("PDF queue worker failed")
             self._stop.wait(0.25)
 
