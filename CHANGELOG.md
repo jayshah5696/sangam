@@ -7,6 +7,22 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 See the generated notes attached to each GitHub Release.
 
+## [0.15.2] - 2026-12-19
+
+### Fixed
+
+- Keep sensitive query values redacted in Uvicorn access logs without triggering a logging traceback on every request (#625).
+- Reduce idle CPU use by skipping repeated SQLite queries for PDF extraction, assignments and MCP subscriptions. Changes outside the server's transaction path can take up to 30 seconds to appear (#625).
+
+### Changed
+
+- Add a product tour to the README and update frontend, testing and CI dependencies (#624).
+- Document the trust boundary for interactive HTML (#623).
+
+This release adds no database migrations or new secrets. Access permissions
+are unchanged. Follow the [release checklist](docs/operations/release-checklist.md)
+before upgrading.
+
 ## [0.15.1] - 2026-12-15
 
 ### Changed
@@ -741,7 +757,8 @@ This patch adds no database migrations, security changes, or configuration steps
   GHCR images, blocking vulnerability scans, SBOM and provenance attestations,
   keyless signing, and GitHub Release assets.
 
-[Unreleased]: https://github.com/jayshah5696/sangam/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/jayshah5696/sangam/compare/v0.15.2...HEAD
+[0.15.2]: https://github.com/jayshah5696/sangam/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/jayshah5696/sangam/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/jayshah5696/sangam/compare/v0.14.7...v0.15.0
 [0.14.3]: https://github.com/jayshah5696/sangam/compare/v0.14.2...v0.14.3
