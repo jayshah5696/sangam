@@ -14,9 +14,10 @@ Sangam records non-obvious implementation decisions in this directory instead of
 | [0006](0006-frontend-workbench-editor-and-chatkit.md) | Frontend workbench architecture, editor stability, and ChatKit lifecycle | `ChatPanel.tsx`, `WorkbenchView.tsx`, `DocumentWorkspace.tsx`, `MarkdownPreview.tsx`, `PdfViewer.tsx`, `documentSessions.tsx`, `workspaceEvidenceState.ts`, `frontend/src/styles/` |
 | [0007](0007-no-implementation-comments-and-ratchet.md) | Banning implementation comments with ratcheted lint rules | `scripts/check_python_standards.py`, `frontend/tools/oxlint/anti-slop/rules/no-comments.ts`, `frontend/scripts/check-ui-system.mjs` |
 | [0008](0008-generated-api-schema-layer.md) | Generated API schema layer and the frontend overlay rules | `frontend/scripts/generate-api.mjs`, `frontend/src/generated/zod.gen.ts`, `frontend/src/api.ts`, `docs/api/openapi-baseline.json` |
+| [0009](0009-interactive-documents.md) | Isolated interactive documents and host-mediated capabilities | `TrustedHtmlPreview.tsx`, `appBridge.ts`, `app_bridge.py`, `api.py` |
 
 ## Adding a new ADR
 
-1. Pick the next 4-digit sequence number (`0009-...`).
+1. Pick the next 4-digit sequence number (`0010-...`).
 2. State the context, decision, and invariants concisely.
 3. Add a row to the index table above and verify with `just test-docs`.
