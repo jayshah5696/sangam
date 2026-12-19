@@ -323,7 +323,8 @@ class SkillExports:
                 )
             else:
                 connection.execute(
-                    "UPDATE mcp_skill_snapshots SET superseded_at = NULL WHERE snapshot_id = ?",
+                    "UPDATE mcp_skill_snapshots SET superseded_at = NULL "
+                    "WHERE snapshot_id = ? AND superseded_at IS NOT NULL",
                     (snapshot_id,),
                 )
             return self.entry(principal, snapshot_id, snapshot, execution_key)

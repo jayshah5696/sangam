@@ -571,7 +571,7 @@ class ActivityService:
                     while not self._queue:
                         if self._shutting_down and self._active_producers == 0:
                             return
-                        self._queue_condition.wait(timeout=0.1)
+                        self._queue_condition.wait()
 
                     drain_count = min(len(self._queue), self.max_batch_size)
                     batch = self._queue[:drain_count]

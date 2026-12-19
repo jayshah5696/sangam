@@ -4,8 +4,38 @@ import io
 import logging
 
 import pytest
+from uvicorn.logging import AccessFormatter
 
 from sangam.security import SanitizingLogFilter, configure_sanitizing_logging
+
+
+def test_uvicorn_access_keeps_structured_arguments_and_redacts_query() -> None:
+    output = io.StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(
+        AccessFormatter("%(client_addr)s %(request_line)s %(status_code)s", use_colors=False)
+    )
+    logger = logging.getLogger("uvicorn.access")
+    logger.addHandler(handler)
+    try:
+        configure_sanitizing_logging()
+        logger.handle(
+            logger.makeRecord(
+                logger.name,
+                logging.INFO,
+                __file__,
+                1,
+                '%s - "%s %s HTTP/%s" %d',
+                ("localhost:123", "GET", "/path?token=hidden", "1.1", 200),
+                None,
+            )
+        )
+        assert (
+            output.getvalue().strip() == "localhost:123 GET /path?token=[REDACTED] HTTP/1.1 200 OK"
+        )
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
 
 
 @pytest.mark.parametrize(

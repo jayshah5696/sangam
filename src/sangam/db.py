@@ -4,6 +4,7 @@ import hashlib
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -34,11 +35,34 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
+class DatabasePoll:
+    """Skip idle reads between commits, rechecking external changes and expiry periodically."""
+
+    def __init__(self, database: Database) -> None:
+        self.database = database
+        self.seen: object | None = None
+        self.deadline = 0.0
+
+    def due(self) -> bool:
+        """Call before reading so a concurrent commit triggers another pass."""
+        version = self.database.change_version
+        now = time.monotonic()
+        if version is self.seen and now < self.deadline:
+            return False
+        self.seen = version
+        self.deadline = now + 30
+        return True
+
+    def retry(self) -> None:
+        self.seen = None
+
+
 class Database:
     def __init__(self, path: Path, timeout: float = 10.0) -> None:
         self.path = path
         self.timeout = timeout
         self._local = threading.local()
+        self.change_version = object()
 
     def connect(self) -> sqlite3.Connection:
         timeout = getattr(self, "timeout", 10.0)
@@ -148,6 +172,8 @@ class Database:
             for hook in hooks:
                 hook(connection)
             connection.commit()
+            if connection.total_changes:
+                self.change_version = object()
             post_hooks = list(getattr(self._local, "post_commit_hooks", []))
             for post_hook in post_hooks:
                 post_hook()

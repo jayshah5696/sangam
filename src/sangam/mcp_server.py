@@ -485,7 +485,10 @@ class SangamMcp:
         self.server = MCPServer(
             "Sangam",
             extensions=[Apps(), skills_extension],
-            middleware=[ResourceSubscriptions(self.read_resource), skills_extension],
+            middleware=[
+                ResourceSubscriptions(self.read_resource, self.state.database),
+                skills_extension,
+            ],
             version="0.1.0",
             instructions=(
                 "Use search to discover typed operations, then execute restricted Python "

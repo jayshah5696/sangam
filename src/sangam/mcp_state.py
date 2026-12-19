@@ -54,11 +54,13 @@ class McpState:
         ).isoformat()
         with self.lock, self.database.transaction() as connection:
             connection.execute(
-                "UPDATE assistant_requests SET answer = NULL WHERE finished_at < ?",
+                "UPDATE assistant_requests SET answer = NULL "
+                "WHERE finished_at < ? AND answer IS NOT NULL",
                 (results_before,),
             )
             connection.execute(
-                "UPDATE mcp_executions SET result_json = NULL WHERE finished_at < ?",
+                "UPDATE mcp_executions SET result_json = NULL "
+                "WHERE finished_at < ? AND result_json IS NOT NULL",
                 (results_before,),
             )
             connection.execute(
