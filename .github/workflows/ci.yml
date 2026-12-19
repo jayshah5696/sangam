@@ -75,6 +75,8 @@ jobs:
         run: just test-docs
       - name: Live MCP protocol, Monty, App resource, and write recovery
         run: just verify-mcp
+      - name: Idle CPU, access log redaction, and MCP disconnects
+        run: just verify-idle
       - name: Live API reliability, projects, input failures, mini-app invocation, and negative harness proofs
         run: |
           just verify-api-reliability

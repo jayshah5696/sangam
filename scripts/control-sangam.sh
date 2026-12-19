@@ -69,7 +69,11 @@ cmd_launch() {
 
   echo "==> Launching isolated Sangam on port $port (Run ID: $run_id)..."
   cd "$ROOT_DIR"
-  nohup uv run uvicorn sangam.main:app --host 127.0.0.1 --port "$port" --no-access-log > "$run_dir/sangam.log" 2>&1 &
+  local access_flag=--no-access-log
+  if [[ "${SANGAM_VERIFY_ACCESS_LOG:-0}" == 1 ]]; then
+    access_flag=--access-log
+  fi
+  nohup uv run uvicorn sangam.main:app --host 127.0.0.1 --port "$port" "$access_flag" > "$run_dir/sangam.log" 2>&1 &
   local server_pid=$!
   disown "$server_pid" 2>/dev/null || true
 
