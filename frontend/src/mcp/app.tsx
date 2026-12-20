@@ -185,7 +185,7 @@ function DocumentApp() {
   }
 
   const backupView = useEffectEvent(() => {
-    if (!navigating) void enqueue(checkpointView, false)
+    if (!navigating) void enqueue(checkpointView, { blocking: false })
   })
   useEffect(() => {
     if (!locationChanged) return
@@ -193,12 +193,20 @@ function DocumentApp() {
     return () => window.clearTimeout(timer)
   }, [locationChanged])
 
-  function enqueue(operation: () => Promise<void>, foreground = true) {
+  /**
+   * Serializes workspace operations. `blocking` disables the controls while the operation runs;
+   * `settles` clears a previous error once it succeeds. Automatic work must not block, because a
+   * click that lands while a control is briefly disabled is silently dropped.
+   */
+  function enqueue(
+    operation: () => Promise<void>,
+    { blocking = true, settles = blocking }: { blocking?: boolean; settles?: boolean } = {},
+  ) {
     queue.current = queue.current.then(async () => {
-      if (foreground) setBusy(true)
+      if (blocking) setBusy(true)
       try {
         await operation()
-        if (foreground) {
+        if (settles) {
           setError('')
           retryAction.current = null
         }
@@ -210,7 +218,7 @@ function DocumentApp() {
             : 'The operation failed. Your local edits are preserved.',
         )
       } finally {
-        if (foreground) setBusy(false)
+        if (blocking) setBusy(false)
       }
     })
     return queue.current
@@ -218,16 +226,19 @@ function DocumentApp() {
 
   const backupAfterEdit = useEffectEvent(() => {
     if (navigating) return
-    void enqueue(checkpoint)
+    void enqueue(checkpoint, { blocking: false, settles: true })
   })
   const refreshVisibleWorkspace = useEffectEvent(() => {
     if (document.visibilityState !== 'visible' || navigating) return
-    void enqueue(async () => {
-      const state = current.current
-      if (!state) return
-      const clean = state.draft === null && content.current === state.document.content
-      await action({ type: 'refresh', workspace_id: state.workspace_id }, clean)
-    }, false)
+    void enqueue(
+      async () => {
+        const state = current.current
+        if (!state) return
+        const clean = state.draft === null && content.current === state.document.content
+        await action({ type: 'refresh', workspace_id: state.workspace_id }, clean)
+      },
+      { blocking: false },
+    )
   })
 
   const prepareTeardown = useEffectEvent(async () => {
@@ -448,7 +459,7 @@ function DocumentApp() {
                 if (isComposingKey(event.nativeEvent)) return
                 if (event.key === 'Enter' && query.trim() && !controlsDisabled) {
                   event.preventDefault()
-                  void enqueue(() => searchDocuments(query), false)
+                  void enqueue(() => searchDocuments(query), { blocking: false })
                 }
               }}
             />
@@ -458,7 +469,7 @@ function DocumentApp() {
             disabled={controlsDisabled || !query.trim()}
             type="button"
             onClick={() => {
-              void enqueue(() => searchDocuments(query), false)
+              void enqueue(() => searchDocuments(query), { blocking: false })
             }}
           >
             Search workspace
@@ -503,7 +514,7 @@ function DocumentApp() {
                 onClick={() => {
                   const offset = searchResults.next_offset
                   if (offset !== null && searchedQuery !== null)
-                    void enqueue(() => searchDocuments(searchedQuery, offset), false)
+                    void enqueue(() => searchDocuments(searchedQuery, offset), { blocking: false })
                 }}
               >
                 More results

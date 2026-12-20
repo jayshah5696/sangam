@@ -230,6 +230,57 @@ test('App creates an HTML document and saves edits as source', async ({
   })
 })
 
+test('App keeps Save clickable while the automatic backup is in flight', async ({
+  page,
+  request,
+  browserName,
+}) => {
+  const suffix = randomUUID()
+  const created = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': suffix },
+    data: { title: `Backup race ${suffix}`, path: `mcp/${suffix}.md`, content: '# Before the backup' },
+  })
+  const source = documentSchema.parse(await created.json())
+  const issued = await request.post('/api/v1/agent-tokens', {
+    data: {
+      actor_id: `agent:backup-${suffix}`,
+      display_name: 'Backup racer',
+      label: 'isolated e2e',
+      scopes: ['read', 'search', 'update'].map((capability) => ({ capability, path_prefix: 'mcp/' })),
+    },
+  })
+  const { token } = tokenSchema.parse(await issued.json())
+  let backupStarted = () => {}
+  const backupSeen = new Promise<void>((resolve) => (backupStarted = resolve))
+  let releaseBackup = () => {}
+  const backupReleased = new Promise<void>((resolve) => (releaseBackup = resolve))
+  await page.route('**/mcp/', async (route) => {
+    if (route.request().postData()?.includes('"type":"checkpoint"')) {
+      backupStarted()
+      await backupReleased
+    }
+    await route.continue()
+  })
+  await page.goto('/mcp-host.html')
+  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await page.getByLabel('Find a document').fill(suffix)
+  await page.getByRole('button', { name: 'Search documents', exact: true }).click()
+  await page.getByRole('button', { name: `Open Backup race ${suffix}`, exact: true }).click()
+  const app = page.frameLocator('iframe[title="Sangam document workspace"]')
+  const editor = app.getByRole('textbox', { name: 'Document content' })
+  await expect(editor).toHaveText('# Before the backup')
+  await replaceHtmlSource(page, editor, browserName, '# Before the backup', '# Saved during the backup')
+  await backupSeen
+  const save = app.getByRole('button', { name: 'Save', exact: true })
+  await expect(save).toBeEnabled()
+  await save.click()
+  releaseBackup()
+  await expect(app.getByRole('status')).toHaveText('All changes saved')
+  const saved = await request.get(`/api/v1/documents/${source.document_id}`)
+  expect(documentSchema.parse(await saved.json()).content).toBe('# Saved during the backup')
+})
+
 test('HTML preview preserves drafts and publication pins the saved revision across retry and withdrawal', async ({
   page,
   request,
