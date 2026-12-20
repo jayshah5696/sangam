@@ -8,6 +8,7 @@ after a lost response, and deny results after any included source loses access.
 import asyncio
 import json
 from collections.abc import Iterator
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
@@ -37,6 +38,21 @@ def create_code(key: str, path: str = "mcp/created.md") -> str:
         "await documents_create(title='Created through MCP', content='# New document', "
         f"path='{path}', operation_key='{key}')"
     )
+
+
+def settled_app_answer(client: TestClient, token: str, workspace_id: str, result: dict) -> dict:
+    """Poll the App action until the run settles; the two-second submit wait is not a deadline."""
+    deadline = monotonic() + 20
+    while result["status"] == "running" and monotonic() < deadline:
+        sleep(0.1)
+        action = {
+            "type": "assistant_get",
+            "workspace_id": workspace_id,
+            "request_key": result["request_key"],
+        }
+        result = app_action(client, token, action)["structuredContent"]
+    assert result["status"] != "running", result
+    return result
 
 
 def test_creation_replay_reports_original_revision_after_later_edits(mcp_client):
@@ -175,7 +191,9 @@ def test_app_assistant_pins_context_replays_acceptance_and_recovers_owned_thread
     }
     reply = app_action(mcp_client, token, action)
     assert not reply.get("isError"), reply
-    first = reply["structuredContent"]
+    first = settled_app_answer(
+        mcp_client, token, workspace["workspace_id"], reply["structuredContent"]
+    )
     assert first["status"] == "completed" and first["answer"] == "First App answer"
     assert app_action(mcp_client, token, action)["structuredContent"] == first
     checkpoint_reply = app_action(
@@ -223,7 +241,12 @@ def test_app_assistant_pins_context_replays_acceptance_and_recovers_owned_thread
         "message": "Continue",
         "conversation_id": first["conversation_id"],
     }
-    second = app_action(mcp_client, token, follow)["structuredContent"]
+    second = settled_app_answer(
+        mcp_client,
+        token,
+        workspace["workspace_id"],
+        app_action(mcp_client, token, follow)["structuredContent"],
+    )
     assert second["answer"] == "Follow-up App answer"
     assert second["conversation_id"] == first["conversation_id"]
     reader = issue_agent_token(mcp_client, capabilities=("read",))
@@ -274,7 +297,12 @@ def test_unread_tab_context_is_still_an_authorization_dependency(mcp_client):
         ],
         "wait_seconds": 2,
     }
-    result = app_action(mcp_client, token, action)["structuredContent"]
+    result = settled_app_answer(
+        mcp_client,
+        token,
+        workspace["workspace_id"],
+        app_action(mcp_client, token, action)["structuredContent"],
+    )
     assert result["answer"] == "An answer without tool reads"
     narrower = issue_agent_token(mcp_client, capabilities=("read",), path_prefix="mcp/a/")
     assert app_action(
@@ -434,12 +462,15 @@ def test_app_pdf_assistant_context_records_page_without_changing_source_bytes(mc
         },
     )
     assert not reply.get("isError"), reply
-    assert reply["structuredContent"]["answer"] == "PDF context answer"
+    answer = settled_app_answer(
+        mcp_client, token, workspace["workspace_id"], reply["structuredContent"]
+    )
+    assert answer["answer"] == "PDF context answer"
     with mcp_client.app.state.services.documents.database.connection() as connection:
         context = connection.execute(
             "SELECT pdf_page_number,selection_text,revision_id "
             "FROM chat_turn_contexts WHERE thread_id=?",
-            (reply["structuredContent"]["conversation_id"],),
+            (answer["conversation_id"],),
         ).fetchone()
         assert tuple(context) == (1, "A selected PDF passage", source["current_revision_id"])
     assert mcp_client.get(f"/api/v1/pdfs/{source['document_id']}/content").content == original
