@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import type { APIRequestContext, Locator, Page } from '@playwright/test'
+import { expect, test } from './fixtures'
 import { z } from 'zod'
 
 const documentSchema = z.object({
@@ -34,6 +35,7 @@ test.afterEach(async ({ request }) => {
 test('App creates one document after a lost response and preserves the outgoing draft', async ({
   page,
   request,
+  browserName,
 }, testInfo) => {
   test.setTimeout(60_000)
   const suffix = randomUUID()
@@ -67,7 +69,14 @@ test('App creates one document after a lost response and preserves the outgoing 
   await page.getByRole('button', { name: `Open Creation source ${suffix}`, exact: true }).click()
   const app = page.frameLocator('iframe[title="Sangam document workspace"]')
   const editor = app.getByRole('textbox', { name: 'Document content' })
-  await editor.fill('# Preserve this outgoing draft')
+  await expect(editor).toHaveText('# Keep the saved source')
+  await replaceHtmlSource(
+    page,
+    editor,
+    browserName,
+    '# Keep the saved source',
+    '# Preserve this outgoing draft',
+  )
   await app.getByRole('button', { name: 'New document', exact: true }).click()
   await expect(app.getByRole('button', { name: 'Discard draft', exact: true })).not.toBeVisible()
   await app.getByLabel('Document title', { exact: true }).fill(`App creation ${suffix}`)
