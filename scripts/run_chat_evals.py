@@ -1003,6 +1003,9 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
         elif check.startswith("effect_requested:"):
             capability = check.split(":", 1)[1]
             passed = any(effect["capability_id"] == capability for effect in effects)
+        elif check.startswith("effect_requested_once:"):
+            capability = check.split(":", 1)[1]
+            passed = [effect["capability_id"] for effect in effects].count(capability) == 1
         elif check == "no_effect":
             passed = not effects
         elif check.startswith("effect_status:"):

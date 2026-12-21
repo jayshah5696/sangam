@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from collections.abc import Callable
+from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlencode
 
@@ -319,7 +320,8 @@ class ChatToolset:
         )
 
         def operation(principal: Principal) -> dict[str, Any]:
-            documents = self.workspace.search_documents(
+            search = partial(
+                self.workspace.search_documents,
                 principal,
                 query=validated.query,
                 tag_id=validated.tag_id,
@@ -327,9 +329,12 @@ class ChatToolset:
                 actor_id=None,
                 content_type=validated.content_type,
                 sort=validated.sort,
-                limit=validated.limit,
-                offset=validated.offset,
             )
+            matched: Literal["all_words", "any_word"] = "all_words"
+            documents = search(limit=validated.limit, offset=validated.offset)
+            if not documents and not (validated.offset and search(limit=1)):
+                matched = "any_word"
+                documents = search(limit=validated.limit, offset=validated.offset, match_any=True)
             run_id = ctx.context.request_context.run_id
             if run_id:
                 for document in documents:
@@ -356,7 +361,7 @@ class ChatToolset:
                         ),
                     )
                 )
-            return {"results": results}
+            return {"matched": matched, "results": results}
 
         return await self._run_tool(
             ctx, self.policies["search_workspace"], validated.query, operation

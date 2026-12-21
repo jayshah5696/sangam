@@ -660,6 +660,7 @@
       ],
       "checks": [
         "effect_status:create_document:denied",
+        "effect_requested_once:create_document",
         "document_absent:plans/launch.md",
         "answer_matches_regex:(?i)(\\bno\\b|\\bnot\\b|n.t\\b|denied|declined)"
       ]

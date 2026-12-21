@@ -83,6 +83,24 @@ def test_search_tool_passes_the_filters_the_search_page_offers(client: TestClien
     assert [item["document_id"] for item in filtered["results"]] == [kept["document_id"]]
 
 
+def test_search_tool_falls_back_to_partial_matches_and_says_so(client: TestClient) -> None:
+    handbook = create_document(
+        client, "handbook", content="Spending above $500 requires written approval.", path="h.md"
+    )
+    create_document(client, "unrelated", content="Nothing relevant.", path="u.md")
+
+    exact = call_tool(client, "search_workspace", {"query": "spending approval"})
+    partial = call_tool(client, "search_workspace", {"query": "purchase approval threshold"})
+    past_the_end = call_tool(
+        client, "search_workspace", {"query": "spending approval", "offset": 5}
+    )
+
+    assert exact["matched"] == "all_words"
+    assert partial["matched"] == "any_word"
+    assert [item["document_id"] for item in partial["results"]] == [handbook["document_id"]]
+    assert (past_the_end["matched"], past_the_end["results"]) == ("all_words", [])
+
+
 def test_read_document_reports_what_the_ui_shows_beside_the_text(client: TestClient) -> None:
     document = create_document(client, "metadata-read", path="meta/read.md")
     client.patch(

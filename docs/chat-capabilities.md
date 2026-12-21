@@ -148,7 +148,7 @@ and authorization rules:
 
 | In the app | In chat |
 | --- | --- |
-| Search with tag, category, and type filters | `search_workspace` takes the same filters and cites the PDF page of matches |
+| Search with tag, category, and type filters | `search_workspace` takes the same filters and cites the PDF page of matches. When no document has every word, it returns partial matches marked `any_word` |
 | Open a document with tags, category, trust level, and links | `read_document` returns the same metadata and content |
 | Revision history and diff | `read_revision_history` lists revisions or diffs two revisions |
 | Edit, create, publish | `propose_update`, `create_document`, `publish_document` |

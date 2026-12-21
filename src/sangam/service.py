@@ -1841,6 +1841,7 @@ class DocumentService:
         path_prefixes: tuple[str, ...] | None = None,
         limit: int = 50,
         offset: int = 0,
+        match_any: bool = False,
     ) -> list[DocumentSummary]:
         if path_prefixes == ():
             return []
@@ -1848,7 +1849,7 @@ class DocumentService:
         validate_metadata_text(category, "Search category")
         validate_metadata_text(actor_id, "Search actor ID")
         validate_metadata_text(tag_id, "Search tag ID")
-        expression = self.search_index.compile_expression(query)
+        expression = self.search_index.compile_expression(query, match_any=match_any)
         conditions = ["d.deleted = 0"]
         parameters: list[object] = []
         if expression:

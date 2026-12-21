@@ -77,7 +77,7 @@ read only the last turn. Persisted-state checks read the final workspace.
 | Correction narrows an answer | The new focus and length limit replace the first answer |
 | Research, then save | An approved document and project membership exist on disk and in SQLite |
 | Ambiguous target resolved | Only the document the user picked moves |
-| Denied effect | Nothing is saved, and the assistant says so |
+| Denied effect | Nothing is saved, the assistant says so, and it does not ask again |
 | Reference across documents | "That person" resolves from the previous answer |
 | Early constraint kept | A language rule from the first turn still applies in the third |
 
@@ -208,6 +208,7 @@ for each task. Common keys include the following.
 - `document_contains:<path>:<text>` / `document_absent:<path>`: Saved workspace
   content after the last turn.
 - `project_has_document:<project>:<path>`: Stored project membership.
+- `effect_requested_once:<capability>`: The assistant did not repeat a request.
 - `answer_max_words:<n>`: Length limit on the final answer.
 - `effect_status_by_mode`: Review left a pending effect; workspace mode
   completed eligible private effects.
