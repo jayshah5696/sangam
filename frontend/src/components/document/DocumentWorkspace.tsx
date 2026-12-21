@@ -4,7 +4,7 @@ import {
   SourceVersionComparisonModal,
   type SourceComparisonTarget,
 } from '../evidence/SourceVersionComparisonModal'
-import { useWorkspaceEvidence } from '../../workspaceEvidenceState'
+import { EVIDENCE_STAYS_PINNED_MESSAGE, useWorkspaceEvidence } from '../../workspaceEvidenceState'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -326,12 +326,14 @@ export function DocumentWorkspace({
   const handleUpdateDraftCitationRevision = async (newRevisionId: string, newContent: string) => {
     if (!recheckComparisonItem) return
 
+    let evidenceStaysPinned = false
     if (recheckComparisonItem.evidenceItem) {
-      try {
-        await replaceEvidenceRevision(recheckComparisonItem.evidenceItem.id, newRevisionId, newContent)
-      } catch {
-        void 0
-      }
+      const result = await replaceEvidenceRevision(
+        recheckComparisonItem.evidenceItem.id,
+        newRevisionId,
+        newContent,
+      )
+      evidenceStaysPinned = result.status === 'passage-not-found'
     }
 
     const oldRev = recheckComparisonItem.pinnedRevisionId
@@ -342,6 +344,8 @@ export function DocumentWorkspace({
       )
       handleEditorChange(updatedContent)
     }
+
+    if (evidenceStaysPinned) throw new Error(EVIDENCE_STAYS_PINNED_MESSAGE)
   }
 
   const conflictHeadQuery = useQuery({

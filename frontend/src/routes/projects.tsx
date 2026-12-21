@@ -5,7 +5,7 @@ import {
   SourceVersionComparisonModal,
   type SourceComparisonTarget,
 } from '../components/evidence/SourceVersionComparisonModal'
-import { useWorkspaceEvidence } from '../workspaceEvidenceState'
+import { EVIDENCE_STAYS_PINNED_MESSAGE, useWorkspaceEvidence } from '../workspaceEvidenceState'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
@@ -597,14 +597,21 @@ function ProjectView({ projectId }: { projectId: string }) {
               source_revision_id: newRevisionId,
               expected_version: project.version,
             })
+            let evidenceNotice: string | null = null
             if (comparisonTarget.evidenceItem) {
               try {
-                await replaceEvidenceRevision(comparisonTarget.evidenceItem.id, newRevisionId, newContent)
-              } catch {
-                void 0
+                const result = await replaceEvidenceRevision(
+                  comparisonTarget.evidenceItem.id,
+                  newRevisionId,
+                  newContent,
+                )
+                if (result.status === 'passage-not-found') evidenceNotice = EVIDENCE_STAYS_PINNED_MESSAGE
+              } catch (error) {
+                evidenceNotice = `The evidence excerpt was not updated. ${error instanceof Error ? error.message : String(error)}`
               }
             }
             await refresh()
+            if (evidenceNotice) throw new Error(`The project now uses the new revision. ${evidenceNotice}`)
           }}
         />
       )}

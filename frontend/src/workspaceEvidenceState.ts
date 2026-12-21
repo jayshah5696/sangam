@@ -71,6 +71,12 @@ export type KeepEvidenceInput = Omit<EvidenceItem, 'id' | 'createdAt' | 'claimCl
   claimClassification?: ClaimClassification
 }
 
+export type EvidenceRevisionResult =
+  { status: 'remapped' } | { status: 'passage-not-found' } | { status: 'evidence-not-found' }
+
+export const EVIDENCE_STAYS_PINNED_MESSAGE =
+  'The passage is not in the new revision, so the evidence excerpt stays pinned to the old revision.'
+
 export const workspaceEvidenceStore = {
   getEvidence: readItems,
   keepEvidence: async (item: KeepEvidenceInput): Promise<EvidenceItem> => {
@@ -93,19 +99,24 @@ export const workspaceEvidenceStore = {
     })),
   removeEvidence: async (id: string): Promise<void> =>
     mutate((items) => ({ items: items.filter((item) => item.id !== id), result: undefined })),
-  replaceEvidenceRevision: async (id: string, newRevisionId: string, content: string): Promise<void> =>
-    mutate((items) => ({
-      items: items.map((item) => {
-        if (item.id !== id) return item
-        const textLocator = remapEvidencePassage(content, item)
-        if (!textLocator || item.sourceContentType === 'application/pdf')
-          throw new Error(
-            'The original passage is absent from this revision. Keep the original pin or capture a new passage.',
-          )
-        return { ...item, pinnedRevisionId: newRevisionId, textLocator }
-      }),
-      result: undefined,
-    })),
+  replaceEvidenceRevision: async (
+    id: string,
+    newRevisionId: string,
+    content: string,
+  ): Promise<EvidenceRevisionResult> =>
+    mutate<EvidenceRevisionResult>((items) => {
+      const item = items.find((candidate) => candidate.id === id)
+      if (!item) return { items, result: { status: 'evidence-not-found' } }
+      const textLocator =
+        item.sourceContentType === 'application/pdf' ? undefined : remapEvidencePassage(content, item)
+      if (!textLocator) return { items, result: { status: 'passage-not-found' } }
+      return {
+        items: items.map((candidate) =>
+          candidate.id === id ? { ...candidate, pinnedRevisionId: newRevisionId, textLocator } : candidate,
+        ),
+        result: { status: 'remapped' },
+      }
+    }),
   clearEvidence: async (): Promise<void> => mutate(() => ({ items: [], result: undefined })),
   retry: () => {
     cachedRaw = undefined
