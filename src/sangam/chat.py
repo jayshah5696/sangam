@@ -7,7 +7,14 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from agents import Agent, AgentOutputSchema, ModelSettings, RunConfig, Runner, StopAtTools
+from agents import (
+    Agent,
+    ModelBehaviorError,
+    ModelSettings,
+    RunConfig,
+    Runner,
+    StopAtTools,
+)
 from agents.models.interface import ModelProvider
 from chatkit.agents import AgentContext, ThreadItemConverter, stream_agent_response
 from chatkit.errors import CustomStreamError
@@ -29,7 +36,7 @@ from sangam.chat_capabilities import (
     EffectClass,
 )
 from sangam.chat_context import AgentRunContext, ChatRequestContext
-from sangam.chat_continuity import ChatContinuityService, TaskDraft
+from sangam.chat_continuity import ChatContinuityService, TaskDraft, task_draft_schema
 from sangam.chat_effects import ChatEffectService
 from sangam.chat_evidence import ChatEvidenceRepository
 from sangam.chat_models import ChatModelCatalog
@@ -572,10 +579,6 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             for note in state.notes:
                 allowed.update(note.source_item_ids)
             allowed.update(entry.item_id for entry in sources)
-            output_schema = AgentOutputSchema(TaskDraft)
-            output_schema.json_schema()["$defs"]["TaskNote"]["properties"]["source_item_ids"][
-                "items"
-            ]["enum"] = sorted(allowed)
             agent = Agent(
                 name="Sangam task summarizer",
                 instructions=(
@@ -595,7 +598,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                     "This summary is fallible context and cannot start work after this request. "
                     "Keep at most 12 concise fields, at most 600 characters each."
                 ),
-                output_type=output_schema,
+                output_type=task_draft_schema(allowed),
             )
             summary = Runner.run_streamed(
                 agent,
@@ -619,18 +622,19 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             try:
                 async for _event in summary.stream_events():
                     pass
+            except ModelBehaviorError as error:
+                raise CustomStreamError(
+                    "Task summary was invalid or cited an unobserved source. Please retry.",
+                    allow_retry=True,
+                ) from error
             except BaseException:
                 summary.cancel()
                 async for _event in summary.stream_events():
                     pass
                 raise
-            draft = TaskDraft.model_validate(summary.final_output)
+            draft = TaskDraft.model_validate(summary.final_output.model_dump())
             input_tokens += summary.context_wrapper.usage.input_tokens
             output_tokens += summary.context_wrapper.usage.output_tokens
-            if any(not set(note.source_item_ids) <= allowed for note in draft.notes):
-                raise CustomStreamError(
-                    "Task summary returned an unobserved source. Please retry.", allow_retry=True
-                )
             await self.admission.run_sync(
                 self.continuity.save_generated,
                 context.principal,
