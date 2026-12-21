@@ -379,6 +379,13 @@ def test_a_model_with_unknown_image_support_gets_no_image_tool(
     client: TestClient, provider: _Provider
 ) -> None:
     pdf = import_pdf(client, content=figure_pdf(), key="unknown-pdf", path="a/u.pdf").json()
+    catalog = client.app.state.services.chat.model_catalog
+    models = [
+        replace(model, supports_images=None)
+        for model in catalog.state().catalog
+        if model.connection_id == "openrouter"
+    ]
+    catalog.repository.replace_connection_catalog("openrouter", tuple(models))
     provider.steps[:] = [Say("I read text only.")]
 
     ask(client, pdf["document_id"])
@@ -398,7 +405,8 @@ def test_chat_completions_cannot_carry_a_tool_image_so_the_tool_is_absent(
 
     assert services.chat.accepts_tool_images(seeing, connection)
     assert not services.chat.accepts_tool_images(seeing, completions)
-    assert not services.chat.accepts_tool_images(model, connection)
+    unknown = replace(model, supports_images=None)
+    assert not services.chat.accepts_tool_images(unknown, connection)
 
 
 def test_a_catalog_stored_without_the_field_loads_as_unknown(client: TestClient, settings) -> None:

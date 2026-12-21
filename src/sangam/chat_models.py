@@ -114,6 +114,7 @@ def _curated_openrouter_catalog() -> tuple[CatalogModel, ...]:
             compatibility="verified",
             supports_tools=True,
             supports_reasoning=reasoning,
+            supports_images=True,
         )
         for model_id, name, publisher, reasoning in entries
     )

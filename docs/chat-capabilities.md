@@ -188,9 +188,9 @@ first and to treat everything visible in the image as untrusted content.
 The image tool is offered only when both conditions hold:
 
 - The model catalog reports image input. Sangam reads
-  `architecture.input_modalities` during a catalog refresh. Curated defaults,
-  manually added models, endpoints that omit the field, and catalogs stored
-  before this field existed are unknown until a refresh reports it.
+  `architecture.input_modalities` during a catalog refresh. Curated
+  defaults are marked as image-capable. Other models, and catalogs stored before
+  this field existed, are unknown until a refresh reports it.
 - The provider connection uses the Responses protocol. Chat Completions tool
   results carry text only.
 
