@@ -959,6 +959,11 @@ export function chatRequestNeedsTurnContext(body: BodyInit | null | undefined): 
   }
 }
 
+const answerActionSchema = z.object({
+  type: z.literal('sangam.answer'),
+  payload: z.object({ text: z.string().min(1) }),
+})
+
 export function CompactChatControls({
   onNewChat,
   onShowHistory,
@@ -1036,6 +1041,7 @@ function WorkspaceChatSurface({
   const [phase, setPhase] = useState<ChatFramePhase>('connecting')
   const [isResponding, setIsResponding] = useState(false)
   const responseAbortRef = useRef<AbortController | null>(null)
+  const respondingRef = useRef(false)
   const hydratedPrompt = useRef<string | null>(null)
   const [promptError, setPromptError] = useState(false)
   const [promptAttempt, setPromptAttempt] = useState(0)
@@ -1137,8 +1143,20 @@ function WorkspaceChatSurface({
       if (name === 'review_chat_effect') return liveRef.current.requestEffectReview(params)
       return { error: 'Unknown client tool' }
     },
+    widgets: {
+      onAction: async (action) => {
+        const answer = answerActionSchema.safeParse(action)
+        if (answer.success && !respondingRef.current) {
+          await chatkit.sendUserMessage({ text: answer.data.payload.text })
+        }
+      },
+    },
     onThreadChange,
+    onResponseStart: () => {
+      respondingRef.current = true
+    },
     onResponseEnd: () => {
+      respondingRef.current = false
       responseAbortRef.current = null
       setIsResponding(false)
       onResponseEnd()
@@ -1223,6 +1241,7 @@ function WorkspaceChatSurface({
             onClick={() => {
               responseAbortRef.current?.abort()
               responseAbortRef.current = null
+              respondingRef.current = false
               setIsResponding(false)
               if (activeThreadId) void api.cancelChatRun(activeThreadId)
             }}

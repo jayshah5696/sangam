@@ -64,6 +64,23 @@ thread, model, status, available token counts, tool outcomes, latency,
 citations, safe error classes, and provider correlation IDs. Ordinary prompt,
 document, selection, and tool-result text is not copied into run evidence.
 
+## Clarification questions
+
+`ask_user` lets the model ask one question with up to 5 short choices. It is a
+`read` capability, offered in workspace and document chat. The model is told to
+use it only when the answer would materially change the work, such as an
+ambiguous write target or sending private material outside the workspace. For
+low-risk ambiguity it states its assumption and continues.
+
+The question is stored as an ordinary assistant message, so history search, task
+compaction, and MCP assistant replies include it. The choices are a ChatKit
+list widget with one row each, and the run ends there. Selecting a row sends its
+text as an ordinary user message. Typing a different answer works the same way.
+
+An answer is never an approval. It grants no permission, and every effect still
+needs its own decision. A choice on an old question only sends a new message.
+The browser ignores clicks while a response is streaming.
+
 ## Durable effect contract
 
 Document creation, workspace organization, publication creation and updates, PDF
@@ -163,6 +180,7 @@ and authorization rules:
 | List, save, correct, accept, dismiss, and forget saved facts | `search_chat_memory`, `update_chat_memory` |
 | Inspect and correct active task context | `inspect_task_state`, `correct_task_state` |
 | Recall prior conversations | `search_chat_history`, `read_chat_history` |
+| Answer a clarifying question | `ask_user` offers choices; the composer takes free text |
 | Research outside sources | `search_web`, `read_web_source` (only when web research is enabled) |
 
 Capabilities with `requires_administrator` (such as project tools) are offered

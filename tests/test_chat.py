@@ -290,6 +290,7 @@ def test_chatkit_runtime_config_and_supported_abstractions(client: TestClient) -
     assert local_config["transport_message"] == "ChatKit browser transport is ready."
 
     assert {tool.name for tool in client.app.state.services.chat.tools} == {
+        "ask_user",
         "search_chat_history",
         "read_chat_history",
         "inspect_task_state",

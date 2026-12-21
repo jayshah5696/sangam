@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { UseChatKitOptions } from '@openai/chatkit-react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { JsonPayload } from '../api'
+
+const state = vi.hoisted(() => ({
+  // SAFETY: the null placeholder is replaced by the options ChatPanel passes to useChatKit.
+  options: null as UseChatKitOptions | null,
+  sendUserMessage: vi.fn(async () => {}),
+}))
+
+vi.mock('@openai/chatkit-react', () => ({
+  ChatKit: () => null,
+  useChatKit: (options: UseChatKitOptions) => {
+    state.options = options
+    return { control: {}, sendUserMessage: state.sendUserMessage }
+  },
+}))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
+vi.mock('../theme', () => ({
+  useTheme: () => ({ preferences: { theme: 'river' } }),
+  themeMode: () => 'light',
+  uiFonts: [],
+}))
+vi.mock('./RevisionMergeView', () => ({ RevisionMergeView: () => null }))
+vi.mock('./useChatKitScript', () => ({ useChatKitScript: () => ({ status: 'ready', retry: vi.fn() }) }))
+vi.mock('./ChatInstructions', () => ({ ChatInstructions: () => null }))
+vi.mock('./ChatEffectTray', () => ({ ChatEffectTray: () => null, DurableEffectStatus: () => null }))
+vi.mock('../api', async (original) => ({
+  ...(await original<typeof import('../api')>()),
+  api: {
+    chatConfig: async () => ({
+      transport_status: 'ready',
+      inference_enabled: true,
+      autonomy_mode: 'review',
+      available_models: [],
+      domain_key: 'local-dev',
+    }),
+    listChatProposals: async () => [],
+  },
+}))
+
+import { ChatPanel } from './ChatPanel'
+
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  state.options = null
+  state.sendUserMessage.mockClear()
+})
+
+async function mountChat() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChatPanel />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => expect(state.options).not.toBeNull())
+}
+
+async function click(type: string, payload?: Record<string, JsonPayload>) {
+  await act(async () => {
+    await state.options?.widgets?.onAction?.(
+      { type, payload },
+      { id: 'msg_1', widget: { type: 'Basic', children: [] } },
+    )
+  })
+}
+
+describe('clarification choices', () => {
+  it('sends the clicked choice as an ordinary user message', async () => {
+    await mountChat()
+
+    await click('sangam.answer', { text: 'Launch retro' })
+
+    expect(state.sendUserMessage).toHaveBeenCalledExactlyOnceWith({ text: 'Launch retro' })
+  })
+
+  it('ignores a click while a response is streaming', async () => {
+    await mountChat()
+
+    act(() => state.options?.onResponseStart?.())
+    await click('sangam.answer', { text: 'Launch retro' })
+    expect(state.sendUserMessage).not.toHaveBeenCalled()
+
+    act(() => state.options?.onResponseEnd?.())
+    await click('sangam.answer', { text: 'Launch retro' })
+    expect(state.sendUserMessage).toHaveBeenCalledOnce()
+  })
+
+  it('ignores other actions and unusable payloads', async () => {
+    await mountChat()
+
+    await click('sangam.approve', { text: 'yes' })
+    await click('sangam.answer', { text: '' })
+    await click('sangam.answer')
+
+    expect(state.sendUserMessage).not.toHaveBeenCalled()
+  })
+})

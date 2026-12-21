@@ -29,6 +29,9 @@ Chat runs, MCP tool executions, background assignments, and asynchronous assista
    - Active proposal applies are tracked per proposal under a lock while the database payload binding survives interruption and canonical document idempotency recovers commits.
    - Proposal citation `quote_start`/`quote_end` offsets use UTF-16 code units (including surrogate pairs for emoji) to match browser and editor offsets.
 
+   - An `ask_user` answer is an ordinary user message and never an approval. The question is stored as an assistant message because history search and task compaction index only message items (`chat_history_fts`). Only the choices live in a widget item.
+   - `ask_user` ends the run only when the question was shown, so a rejected call returns to the model.
+
 4. **Background assignments and assistant request durability (`assignments.py`, `assistant_requests.py`)**
    - Assignment control actions (`pause`, `stop`, `steer`) and finalization are serialized under `_control_lock`; stable idempotency keys and persisted model outputs recover committed writes without re-running inference.
    - Finalization merges model results into the latest persisted assignment record so a `pause`, `stop`, or `steer` acknowledged during inference is never overwritten.

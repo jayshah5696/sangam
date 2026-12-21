@@ -9,11 +9,15 @@ from datetime import UTC, datetime
 
 from agents import (
     Agent,
+    FunctionToolResult,
     ModelBehaviorError,
     ModelSettings,
     RunConfig,
+    RunContextWrapper,
     Runner,
     StopAtTools,
+    ToolsToFinalOutputFunction,
+    ToolsToFinalOutputResult,
 )
 from agents.models.interface import ModelProvider
 from chatkit.agents import AgentContext, ThreadItemConverter, stream_agent_response
@@ -24,6 +28,7 @@ from chatkit.types import (
     ThreadMetadata,
     ThreadStreamEvent,
     UserMessageItem,
+    WidgetItem,
 )
 from openai.types.responses import EasyInputMessageParam, ResponseInputTextParam
 from openai.types.shared.reasoning import Reasoning
@@ -74,6 +79,34 @@ def _durable_effect_tool_behavior(
     }
 
 
+def _run_stop_behavior(
+    capabilities: tuple[ChatCapability, ...],
+) -> ToolsToFinalOutputFunction:
+    """End the run at a durable effect or a shown question, never at a rejected question."""
+    effects = set(_durable_effect_tool_behavior(capabilities)["stop_at_tool_names"])
+
+    def behavior(
+        _context: RunContextWrapper[AgentRunContext], results: list[FunctionToolResult]
+    ) -> ToolsToFinalOutputResult:
+        return ToolsToFinalOutputResult(
+            is_final_output=any(
+                result.tool.name in effects
+                or (result.tool.name == "ask_user" and result.output is None)
+                for result in results
+            )
+        )
+
+    return behavior
+
+
+def _replayed_assistant_text(text: str) -> EasyInputMessageParam:
+    return EasyInputMessageParam(
+        type="message",
+        role="assistant",
+        content=[ResponseInputTextParam(type="input_text", text=text)],
+    )
+
+
 class SangamThreadItemConverter(ThreadItemConverter):
     """Converts thread items to agent input with provider-safe assistant history.
 
@@ -87,12 +120,11 @@ class SangamThreadItemConverter(ThreadItemConverter):
     """
 
     async def assistant_message_to_input(self, item: AssistantMessageItem) -> EasyInputMessageParam:
-        text = "".join(part.text for part in item.content)
-        return EasyInputMessageParam(
-            type="message",
-            role="assistant",
-            content=[ResponseInputTextParam(type="input_text", text=text)],
-        )
+        return _replayed_assistant_text("".join(part.text for part in item.content))
+
+    async def widget_to_input(self, item: WidgetItem) -> EasyInputMessageParam:
+        """The only widgets are ask_user choices, replayed as text instead of widget JSON."""
+        return _replayed_assistant_text(f"Choices offered to the user:\n{item.copy_text}")
 
 
 def _derive_thread_title(message: UserMessageItem | None) -> str | None:
@@ -420,7 +452,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             name="Sangam workspace agent",
             instructions=agent_instructions(resolved_capabilities),
             tools=self.toolset.as_agent_tools(resolved_capabilities),
-            tool_use_behavior=_durable_effect_tool_behavior(resolved_capabilities),
+            tool_use_behavior=_run_stop_behavior(resolved_capabilities),
         )
         reasoning: Reasoning | None = None
         if self.config.reasoning_effort != "none" and selected_model.supports_reasoning is True:

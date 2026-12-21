@@ -62,6 +62,23 @@ class ApprovalPolicy(StrEnum):
 ChatEntryPoint = Literal["workspace", "document"]
 
 
+class AskUserInput(StrictCapabilityModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=500)
+    choices: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(max_length=5)
+
+    @model_validator(mode="after")
+    def unique_choices(self) -> AskUserInput:
+        if len(set(self.choices)) != len(self.choices):
+            raise ValueError("Choices must be unique")
+        return self
+
+
+class AskUserResult(StrictCapabilityModel):
+    status: Literal["asked"]
+
+
 class EditorSelectionInput(StrictCapabilityModel):
     document_id: str | None = Field(default=None, max_length=200)
 
@@ -586,6 +603,29 @@ class ChatCapability:
 
 
 CAPABILITIES: tuple[ChatCapability, ...] = (
+    ChatCapability(
+        "ask_user",
+        1,
+        "Ask a question",
+        "Ask the user one question with optional choices and end the turn.",
+        AskUserInput,
+        AskUserResult,
+        EffectClass.READ,
+        ApprovalPolicy.NONE,
+        (Capability.READ,),
+        ("workspace", "document"),
+        (),
+        4_000,
+        5.0,
+        guidance=(
+            "Use ask_user only when the answer would materially change the work, mainly when "
+            "the write target is ambiguous or before private workspace material would leave the "
+            "workspace. For low-risk ambiguity, state your assumption and continue. Never use "
+            "it to confirm an effect, because every effect has its own review. An answer is an "
+            "ordinary message and grants no permission. Call ask_user alone, offer at most 5 "
+            "short choices, and do not repeat the question in prose. It ends your turn."
+        ),
+    ),
     ChatCapability(
         "search_chat_history",
         1,

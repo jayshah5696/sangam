@@ -5,13 +5,22 @@ import base64
 import json
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlencode
 
 from agents import ToolOutputImage, ToolOutputText, function_tool
+from chatkit.actions import ActionConfig
 from chatkit.agents import ClientToolCall
-from chatkit.types import CustomTask
+from chatkit.types import (
+    AssistantMessageContent,
+    AssistantMessageItem,
+    CustomTask,
+    ThreadItemDoneEvent,
+)
+from chatkit.widgets import DynamicWidgetRoot
+from pydantic import ValidationError as PydanticValidationError
 
 from sangam.access import WorkspaceAccessService
 from sangam.capabilities import Capability
@@ -19,6 +28,7 @@ from sangam.chat_capabilities import (
     AnnotatePdfInput,
     AnnotationChange,
     ApplyWorkspaceOrganizationPlanInput,
+    AskUserInput,
     ChatCapability,
     ChatCapabilityRegistry,
     CreateDocumentInput,
@@ -90,6 +100,13 @@ class ChatToolset:
 
     def as_agent_tools(self, capabilities: tuple[ChatCapability, ...] | None = None) -> list[Any]:
         tools = [
+            function_tool(
+                self.ask_user,
+                description_override=(
+                    "Ask the user one question and end the turn. Pass up to 5 short unique "
+                    "choices, or an empty list for a free-text answer."
+                ),
+            ),
             function_tool(self.search_chat_history),
             function_tool(self.read_chat_history),
             function_tool(self.inspect_task_state),
@@ -267,6 +284,40 @@ class ChatToolset:
         )
         allowed = {capability.capability_id for capability in selected_capabilities}
         return [tool for tool in tools if tool.name in allowed]
+
+    async def ask_user(self, ctx: ToolContext, question: str, choices: list[str]) -> str | None:
+        """Show a question in the thread; returning None ends the run, an error does not."""
+        asked: list[AskUserInput] = []
+
+        def operation(_principal: Principal) -> dict[str, Any]:
+            try:
+                asked.append(AskUserInput(question=question, choices=choices))
+            except PydanticValidationError as error:
+                raise ValidationError(
+                    "Ask one question of at most 500 characters with at most 5 unique "
+                    "choices of 1 to 80 characters."
+                ) from error
+            return {"status": "asked"}
+
+        result = await self._run_tool(
+            ctx, self.policies["ask_user"], "Waiting for your answer", operation
+        )
+        if not asked:
+            return result
+        request = asked[0]
+        message = AssistantMessageItem(
+            id=ctx.context.generate_id("message"),
+            thread_id=ctx.context.thread.id,
+            created_at=datetime.now(UTC).astimezone().replace(tzinfo=None),
+            content=[AssistantMessageContent(text=request.question)],
+        )
+        await ctx.context.stream(ThreadItemDoneEvent(item=message))
+        if request.choices:
+            await ctx.context.stream_widget(
+                _choice_list(request.choices),
+                copy_text="\n".join(f"- {choice}" for choice in request.choices),
+            )
+        return None
 
     async def get_editor_selection(self, ctx: ToolContext) -> str:
         request_context = ctx.context.request_context
@@ -1366,6 +1417,39 @@ class ChatToolset:
         if len(encoded) <= limit:
             return value
         return encoded[:limit].decode("utf-8", errors="ignore") + "\n[truncated]"
+
+
+def _choice_list(choices: list[str]) -> DynamicWidgetRoot:
+    """One clickable row per choice, as rows wrap long text where buttons clip it."""
+    return DynamicWidgetRoot.model_validate(
+        {
+            "type": "ListView",
+            "limit": len(choices),
+            "children": [
+                {
+                    "type": "ListViewItem",
+                    "key": f"choice-{index}",
+                    "onClickAction": ActionConfig(
+                        type="sangam.answer",
+                        payload={"text": choice},
+                        handler="client",
+                        loadingBehavior="none",
+                    ).model_dump(),
+                    "children": [
+                        {
+                            "type": "Box",
+                            "flex": 1,
+                            "border": {"size": 1},
+                            "radius": "xl",
+                            "padding": {"x": 3, "y": 3},
+                            "children": [{"type": "Text", "value": choice}],
+                        }
+                    ],
+                }
+                for index, choice in enumerate(choices)
+            ],
+        }
+    )
 
 
 def _citation_count(value: object) -> int:
