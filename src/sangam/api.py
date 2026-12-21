@@ -580,14 +580,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.openapi = openapi_schema  # type: ignore[method-assign]
 
+    preview_url = urlsplit(resolved_settings.trusted_preview_base_url)
+    preview_origin = f"{preview_url.scheme}://{preview_url.netloc}"
+
     @app.middleware("http")
     async def operation_context(request: Request, call_next: RequestResponseEndpoint) -> Response:
         request.state.operation_id = str(uuid.uuid4())
         request.state.sanitized_headers = sanitize_headers(request.headers)
         response = await call_next(request)
         response.headers["X-Operation-ID"] = request.state.operation_id
-        preview_url = urlsplit(resolved_settings.trusted_preview_base_url)
-        preview_origin = f"{preview_url.scheme}://{preview_url.netloc}"
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self' https://cdn.platform.openai.com; "
@@ -1444,8 +1445,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def trusted_preview_shell(request: Request) -> HTMLResponse:
         require_preview_host(request)
         parents = " ".join(resolved_settings.trusted_preview_parent_origins) or "'none'"
+        preview_api = f"{preview_origin}/api/v1/trusted-previews"
         csp = (
-            "default-src 'none'; script-src 'unsafe-inline' blob:; connect-src 'self'; "
+            "default-src 'none'; script-src 'unsafe-inline' blob:; "
+            f"connect-src {preview_api}/content {preview_api}/asset; "
             "style-src 'unsafe-inline'; img-src data: blob:; "
             f"frame-ancestors {parents}; "
             "base-uri 'none'; form-action 'none'"

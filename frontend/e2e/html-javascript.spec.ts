@@ -15,6 +15,8 @@ const interactiveHtml = `<!doctype html>
   try { void localStorage.length; } catch { storageBlocked = true; }
   document.body.dataset.parentBlocked = String(parentBlocked);
   document.body.dataset.storageBlocked = String(storageBlocked);
+  fetch('/api/v1/trusted-previews/content').then(() => 'false', () => 'true')
+    .then(blocked => { document.body.dataset.networkBlocked = blocked; });
 </script></body></html>`
 
 test('HTML JavaScript runs in the isolated workbench preview and can be disabled', async ({
@@ -34,6 +36,7 @@ test('HTML JavaScript runs in the isolated workbench preview and can be disabled
   )
   await expect(interactiveFrame.locator('body')).toHaveAttribute('data-parent-blocked', 'true')
   await expect(interactiveFrame.locator('body')).toHaveAttribute('data-storage-blocked', 'true')
+  await expect(interactiveFrame.locator('body')).toHaveAttribute('data-network-blocked', 'true')
 
   await page.goto('/settings')
   const revealSettings = page.getByRole('button', { name: 'Show settings sidebar' })

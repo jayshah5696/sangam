@@ -7,22 +7,21 @@ import { expect, openIfClosed, test as base } from './fixtures'
 
 const documentIdentity = z.object({ document_id: z.string() })
 const htmlPolicy = z.object({ enabled: z.boolean(), version: z.number().int() })
-const test = base.extend<{ htmlJavascriptEnabled: boolean }>({
-  htmlJavascriptEnabled: async ({ request, browserName }, runFixture) => {
+const test = base.extend<{ interactivePreviewTitle: string }>({
+  interactivePreviewTitle: async ({ request }, runFixture) => {
     const response = await request.get('/api/v1/settings/html-javascript')
     expect(response.ok(), await response.text()).toBeTruthy()
     const original = htmlPolicy.parse(await response.json())
-    const enabled = browserName !== 'webkit'
-    if (enabled !== original.enabled) {
+    if (!original.enabled) {
       const changed = await request.put('/api/v1/settings/html-javascript', {
-        data: { enabled, expected_version: original.version },
+        data: { enabled: true, expected_version: original.version },
       })
       expect(changed.ok(), await changed.text()).toBeTruthy()
     }
     try {
-      await runFixture(enabled)
+      await runFixture('Interactive HTML preview')
     } finally {
-      if (enabled !== original.enabled) {
+      if (!original.enabled) {
         const current = htmlPolicy.parse(await (await request.get('/api/v1/settings/html-javascript')).json())
         const restored = await request.put('/api/v1/settings/html-javascript', {
           data: { enabled: original.enabled, expected_version: current.version },
@@ -36,7 +35,7 @@ const article = `<!doctype html><html><head><style>
   body { margin: 0; padding: 32px; background: #f7f5ef; color: #23382e; font: 16px/1.7 system-ui; }
   h1 { font-size: 30px; line-height: 1.2; } h2 { font-size: 20px; }
   section { border-top: 1px solid #c7d1c9; padding: 16px 0; }
-</style></head><body><h1>Workspace field notes</h1><p>A practical guide to keeping drafts and sources together.</p>
+</style></head><body><script>document.body.dataset.scripted = 'true'</script><h1>Workspace field notes</h1><p>A practical guide to keeping drafts and sources together.</p>
 ${Array.from({ length: 12 }, (_, index) => `<section><h2>Note ${index + 1}</h2><p>Keep the draft readable and record the sources behind each decision. Review changes before publishing and retain the original evidence.</p></section>`).join('')}
 </body></html>`
 
@@ -183,7 +182,7 @@ test('brand and tree counts keep visible labels in accessible names', async ({ p
 test('HTML preview keeps collapsed source text compact and expanded text scrollable', async ({
   page,
   request,
-  htmlJavascriptEnabled,
+  interactivePreviewTitle,
 }, testInfo) => {
   const response = await request.post('/api/v1/documents', {
     headers: { 'Idempotency-Key': randomUUID() },
@@ -197,13 +196,11 @@ test('HTML preview keeps collapsed source text compact and expanded text scrolla
   const sourceText = surface.locator('.html-source-text')
   const summary = sourceText.locator('summary')
   await expect(preview).toBeVisible()
-  await expect(preview).toHaveAttribute(
-    'title',
-    htmlJavascriptEnabled ? 'Interactive HTML preview' : 'Safe HTML preview',
-  )
+  await expect(preview).toHaveAttribute('title', interactivePreviewTitle)
   await expect(
     page.frameLocator('.html-preview').getByRole('heading', { name: 'Workspace field notes', exact: true }),
   ).toBeVisible()
+  await expect(page.frameLocator('.html-preview').locator('body')).toHaveAttribute('data-scripted', 'true')
   await expect(sourceText).not.toHaveAttribute('open', '')
   await capture(page, testInfo, 'html-preview-collapsed')
 

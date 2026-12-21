@@ -617,6 +617,9 @@ def test_trusted_preview_uses_fragment_grant_restrictive_csp_and_live_trust_chec
     assert "frame-ancestors" in shell_csp
     assert "img-src data: blob:" in shell_csp
     assert "script-src 'unsafe-inline' blob:" in shell_csp
+    preview_api = "http://127.0.0.1:8000/api/v1/trusted-previews"
+    assert f"connect-src {preview_api}/content {preview_api}/asset;" in shell_csp
+    assert "'self'" not in shell_csp
     assert client.get("/api/v1/health").headers["X-Content-Type-Options"] == "nosniff"
 
     rendered = client.get(
