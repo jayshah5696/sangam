@@ -191,9 +191,8 @@ describe('FileExplorerPanel', () => {
     render(<FileExplorerPanel />)
 
     expect(state.decorations[0]).toEqual({
-      text: '3',
+      text: ' 3',
       title: '3 documents',
-      includeInLabel: true,
     })
   })
 
@@ -230,18 +229,6 @@ describe('FileExplorerPanel', () => {
     expect(state.model.startRenaming).toHaveBeenCalledWith('projects/note.md')
   })
 
-  it('renders labels via aria-label pseudo-element and hides Pierre MiddleTruncate', () => {
-    render(<FileExplorerPanel />)
-
-    // SAFETY: MockFileTreeOptions captures unsafeCSS as string
-    const unsafeCSS = state.useFileTreeOptions[0]?.unsafeCSS as string
-    expect(unsafeCSS).not.toContain('data-sangam-label')
-    expect(unsafeCSS).toContain('content: attr(aria-label)')
-    expect(unsafeCSS).toContain('[data-item-section="content"]')
-    expect(unsafeCSS).toContain('display: none !important')
-    expect(unsafeCSS).toContain(':not(:has([data-item-rename-input]))')
-  })
-
   it('handles rename validation and mutation for documents and folders', () => {
     state.documents = [
       { ...document, document_id: 'doc-draft', path: null },
@@ -266,23 +253,5 @@ describe('FileExplorerPanel', () => {
 
     const options = state.useFileTreeOptions[0]
     expect(options && 'sort' in options).toBe(false)
-  })
-
-  it('ensures shadow DOM file tree has keyboard accessibility on the first treeitem', async () => {
-    const { container } = render(<FileExplorerPanel />)
-    const treeShell = container.querySelector('.pierre-tree-shell')
-    expect(treeShell).not.toBeNull()
-
-    const customHost = window.document.createElement('file-tree-container')
-    const shadow = customHost.attachShadow({ mode: 'open' })
-    const item = window.document.createElement('div')
-    item.setAttribute('role', 'treeitem')
-    shadow.appendChild(item)
-
-    await act(async () => {
-      treeShell!.appendChild(customHost)
-    })
-
-    expect(item.getAttribute('tabindex')).toBe('0')
   })
 })

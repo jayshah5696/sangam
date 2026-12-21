@@ -110,7 +110,6 @@ export function FileExplorerPanel() {
   const [error, setError] = useState<string | null>(null)
   const pendingFocusDocumentIdRef = useRef<string | null>(null)
   const pendingSelectionRef = useRef<{ documentIds: string[]; folderIds: string[] } | null>(null)
-  const treeShellRef = useRef<HTMLDivElement>(null)
   const [explorerSort, setExplorerSort] = useState<ExplorerSort>(() => {
     try {
       const stored = localStorage.getItem(sortStorageKey)
@@ -352,15 +351,14 @@ export function FileExplorerPanel() {
       const folder = adapterRef.current.folderByTreePath.get(normalizedPath)
       if (folder)
         return {
-          text: String(folder.document_count),
+          text: ` ${folder.document_count}`,
           title: `${folder.document_count} documents`,
-          includeInLabel: true,
         }
       if (normalizedPath === adapterRef.current.draftsRootPath) {
         const count = [...adapterRef.current.documentByTreePath.values()].filter(
           (document) => !document.path,
         ).length
-        return { text: String(count), title: `${count} drafts`, includeInLabel: true }
+        return { text: ` ${count}`, title: `${count} drafts` }
       }
       return null
     },
@@ -377,30 +375,13 @@ export function FileExplorerPanel() {
     density: 'compact',
     icons: 'minimal',
     flattenEmptyDirectories: false,
+    nameTruncationPriority: 'start',
     unsafeCSS: `
-      [data-type="item"]:not(:has([data-item-rename-input]))
-        > [data-item-section="content"] {
-        display: none !important;
-      }
-      [data-type="item"]:not(:has([data-item-rename-input]))::after {
-        content: attr(aria-label);
-        min-width: 0;
-        flex: 1 1 auto;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-        text-align: start;
-      }
-      [data-item-section="decoration"],
-      [data-item-section="git"],
-      [data-item-section="action"] {
-        order: 1;
+      [data-truncate-priority] {
+        display: inline;
       }
       [data-item-section="decoration"] {
-        flex: 0 0 auto !important;
-      }
-      [data-item-section="decoration"]:empty {
-        display: none !important;
+        flex: 0 0 auto;
       }
     `,
     initialExpansion: 'open',
@@ -453,6 +434,10 @@ export function FileExplorerPanel() {
         scroll.setAttribute('role', 'group')
         scroll.setAttribute('aria-label', 'Files')
         scroll.tabIndex = 0
+        scroll.onfocus = () => {
+          const row = scroll.querySelector('[data-file-tree-virtualized-list] [role="treeitem"]')
+          row?.setAttribute('tabindex', '0')
+        }
       }
     }
     makeScrollFocusable()
@@ -629,47 +614,6 @@ export function FileExplorerPanel() {
     }
   })
 
-  useEffect(() => {
-    const node = treeShellRef.current
-    if (!node) return
-
-    const shadowObservers = new Map<ShadowRoot, MutationObserver>()
-
-    const ensureAccessibility = () => {
-      const elements = node.querySelectorAll<HTMLElement>('*')
-      for (const el of elements) {
-        if (el.shadowRoot && !shadowObservers.has(el.shadowRoot)) {
-          const shadowObserver = new MutationObserver(ensureAccessibility)
-          shadowObserver.observe(el.shadowRoot, { childList: true, subtree: true })
-          shadowObservers.set(el.shadowRoot, shadowObserver)
-        }
-      }
-
-      for (const el of elements) {
-        const root = el.shadowRoot
-        if (!root) continue
-        const first = root.querySelector<HTMLElement>('[role="treeitem"]')
-        if (first) {
-          const hasFocusable = root.querySelector('[role="treeitem"][tabindex="0"]')
-          if (!hasFocusable) {
-            first.setAttribute('tabindex', '0')
-          }
-        }
-      }
-    }
-
-    ensureAccessibility()
-    const observer = new MutationObserver(ensureAccessibility)
-    observer.observe(node, { childList: true, subtree: true })
-    return () => {
-      observer.disconnect()
-      for (const shadowObs of shadowObservers.values()) {
-        shadowObs.disconnect()
-      }
-      shadowObservers.clear()
-    }
-  }, [documents.data])
-
   const handleTreeKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'F2') {
       const path =
@@ -814,7 +758,7 @@ export function FileExplorerPanel() {
           Files could not be loaded.
         </p>
       )}
-      <div className="pierre-tree-shell" ref={treeShellRef}>
+      <div className="pierre-tree-shell">
         <PierreFileTree
           aria-label="Files"
           className="sangam-file-tree"
