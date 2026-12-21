@@ -75,6 +75,7 @@ class DiscoveredModel:
     publisher: str
     supports_tools: bool | None
     supports_reasoning: bool | None
+    supports_images: bool | None
 
 
 class _StoredConnection(BaseModel):
@@ -100,6 +101,7 @@ class _RemoteModel(BaseModel):
     name: str | None = None
     owned_by: str | None = None
     supported_parameters: list[str] | None = None
+    architecture: object = None
 
 
 class _RemoteModelList(BaseModel):
@@ -412,6 +414,7 @@ class ProviderConnectionService:
                     if item.supported_parameters is None
                     else "reasoning" in item.supported_parameters
                 ),
+                supports_images=_supports_images(item.architecture),
             )
             for item in payload.data
         )
@@ -481,6 +484,14 @@ class ProviderConnectionService:
                 "Credential references must be uppercase environment variable names"
             )
         return normalized
+
+
+def _supports_images(architecture: object) -> bool | None:
+    """Read OpenRouter's `architecture.input_modalities`. Other shapes mean unknown."""
+    if not isinstance(architecture, dict):
+        return None
+    modalities = architecture.get("input_modalities")
+    return "image" in modalities if isinstance(modalities, list) else None
 
 
 def model_ref(connection_id: str, model_id: str) -> str:

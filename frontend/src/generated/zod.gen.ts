@@ -360,6 +360,7 @@ export const chatModelInfoSchema = z.object({
   operator_override: z.boolean(),
   protocol: z.enum(['openai_responses', 'openai_chat_completions']),
   publisher: z.string(),
+  supports_images: z.boolean().nullable(),
   supports_reasoning: z.boolean().nullable(),
   supports_tools: z.boolean().nullable(),
 })

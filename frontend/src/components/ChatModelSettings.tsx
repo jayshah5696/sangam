@@ -116,6 +116,7 @@ export function ChatModelSettings() {
       compatibility: 'unknown',
       supports_tools: null,
       supports_reasoning: null,
+      supports_images: null,
       operator_override: true,
       enabled: true,
     }

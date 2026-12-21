@@ -1,5 +1,11 @@
 # Third-party notices
 
+Sangam renders PDF page images with
+[`pypdfium2`](https://github.com/pypdfium2-team/pypdfium2) (BSD-3-Clause or
+Apache-2.0), which bundles [PDFium](https://pdfium.googlesource.com/pdfium/) and
+its dependencies. The installed package ships their license texts in its
+`dist-info/licenses` directory.
+
 Sangam uses the following Apache-2.0-licensed packages from Pierre:
 
 - [`@pierre/diffs`](https://www.npmjs.com/package/@pierre/diffs)

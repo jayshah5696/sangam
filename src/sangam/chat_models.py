@@ -53,6 +53,7 @@ class CatalogModel:
     compatibility: ModelCompatibility
     supports_tools: bool | None
     supports_reasoning: bool | None
+    supports_images: bool | None = None
     operator_override: bool = False
 
     @property
@@ -73,6 +74,7 @@ class _CatalogEntry(BaseModel):
     compatibility: ModelCompatibility = "unknown"
     supports_tools: bool | None = None
     supports_reasoning: bool | None = None
+    supports_images: bool | None = None
     operator_override: bool = False
 
 
@@ -345,6 +347,7 @@ class ChatModelCatalog:
                     compatibility=model.compatibility,
                     supports_tools=model.supports_tools,
                     supports_reasoning=model.supports_reasoning,
+                    supports_images=model.supports_images,
                     operator_override=model.operator_override,
                     enabled=model.id in enabled,
                 )
@@ -411,6 +414,7 @@ def _catalog_from_discovered(connection: ProviderConnection, item: DiscoveredMod
         compatibility=compatibility,
         supports_tools=item.supports_tools,
         supports_reasoning=item.supports_reasoning,
+        supports_images=item.supports_images,
     )
 
 
@@ -457,6 +461,7 @@ def _entry_to_model(entry: _CatalogEntry) -> CatalogModel:
         compatibility=entry.compatibility,
         supports_tools=entry.supports_tools,
         supports_reasoning=entry.supports_reasoning,
+        supports_images=entry.supports_images,
         operator_override=entry.operator_override,
     )
 
@@ -484,6 +489,7 @@ def _catalog_to_dict(model: CatalogModel) -> dict[str, object]:
         "compatibility": model.compatibility,
         "supports_tools": model.supports_tools,
         "supports_reasoning": model.supports_reasoning,
+        "supports_images": model.supports_images,
         "operator_override": model.operator_override,
     }
 

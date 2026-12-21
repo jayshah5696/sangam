@@ -39,7 +39,7 @@ from sangam.chat_context import AgentRunContext, ChatRequestContext
 from sangam.chat_continuity import ChatContinuityService, TaskDraft, task_draft_schema
 from sangam.chat_effects import ChatEffectService
 from sangam.chat_evidence import ChatEvidenceRepository
-from sangam.chat_models import ChatModelCatalog
+from sangam.chat_models import CatalogModel, ChatModelCatalog
 from sangam.chat_profiles import ChatProfileService
 from sangam.chat_proposals import ChatProposalRepository, ChatProposalService
 from sangam.chat_runtime import BoundedChatAdmission
@@ -49,7 +49,11 @@ from sangam.chat_tools import ChatToolset
 from sangam.config import ChatServerConfig
 from sangam.db import Database
 from sangam.projects import ProjectService
-from sangam.provider_connections import ProviderConnectionService, ProviderStatus
+from sangam.provider_connections import (
+    ProviderConnection,
+    ProviderConnectionService,
+    ProviderStatus,
+)
 from sangam.schemas import ChatRuntimeConfig
 from sangam.security import IdentityService, Principal
 from sangam.web_research import BraveSearchProvider, WebResearchService, WebSearchProvider
@@ -188,6 +192,11 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         self.tools = self.toolset.as_agent_tools()
         self.item_converter = SangamThreadItemConverter()
 
+    @staticmethod
+    def accepts_tool_images(model: CatalogModel, connection: ProviderConnection) -> bool:
+        """Only the Responses API carries an image in a tool result."""
+        return model.supports_images is True and connection.protocol == "openai_responses"
+
     def _resolve_model_provider(self, connection_id: str) -> ModelProvider:
         if self._model_provider is not None:
             if callable(self._model_provider):
@@ -303,12 +312,16 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 if document_id
                 else None
             )
+            connection = await self.admission.run_sync(
+                self.provider_connections.get, selected_model.connection_id
+            )
             currently_allowed = self.capabilities.resolve(
                 principal=context.principal,
                 policy=self.workspace.policy,
                 entry_point=turn_record.entry_point,
                 document=document,
                 model_supports_tools=selected_model.supports_tools,
+                model_accepts_tool_images=self.accepts_tool_images(selected_model, connection),
             )
             pinned = {
                 (str(item["id"]), int(str(item["version"])))
@@ -354,12 +367,16 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             except Exception as error:
                 message = getattr(error, "message", str(error))
                 raise CustomStreamError(message) from error
+            connection = await self.admission.run_sync(
+                self.provider_connections.get, selected_model.connection_id
+            )
             resolved_capabilities = self.capabilities.resolve(
                 principal=context.principal,
                 policy=self.workspace.policy,
                 entry_point=turn_record.entry_point,
                 document=document,
                 model_supports_tools=selected_model.supports_tools,
+                model_accepts_tool_images=self.accepts_tool_images(selected_model, connection),
             )
             manifest = tuple(capability.manifest_item() for capability in resolved_capabilities)
             if item_id:
@@ -375,9 +392,6 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
 
         if selected_model.id not in state.enabled_models:
             raise CustomStreamError("The model pinned to this turn is no longer enabled.")
-        connection = await self.admission.run_sync(
-            self.provider_connections.get, selected_model.connection_id
-        )
         if connection.status != "ready":
             runtime = await self.admission.run_sync(self.runtime_config)
             raise CustomStreamError(runtime.message)
@@ -437,7 +451,13 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         )
         result = None
         try:
-            app_context = await self.app_context(request_context, thread.id)
+            app_context = await self.app_context(
+                request_context,
+                thread.id,
+                sees_pdf_pages=any(
+                    capability.requires_image_input for capability in resolved_capabilities
+                ),
+            )
             input_items.insert(
                 0,
                 {"role": "developer", "content": [{"type": "input_text", "text": app_context}]},
@@ -648,7 +668,9 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 return input_tokens, output_tokens
         return input_tokens, output_tokens
 
-    async def app_context(self, context: ChatRequestContext, thread_id: str) -> str:
+    async def app_context(
+        self, context: ChatRequestContext, thread_id: str, *, sees_pdf_pages: bool = False
+    ) -> str:
         """What the model is told about the open document and project."""
         profile = await self.admission.run_sync(self.profiles.resolve, context)
         context = replace(context, project_id=profile.project_id)
@@ -688,6 +710,8 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             pdf_context = f"Active PDF page: {context.pdf_page_number}\n"
             if context.annotation_id:
                 pdf_context += f"Selected annotation id: {context.annotation_id}\n"
+        if document.content_type == "application/pdf" and not sees_pdf_pages:
+            pdf_context += _TEXT_ONLY_PDF_NOTICE
         return (
             "<SANGAM_CONTEXT>\n"
             f"Current document id: {document.document_id}\n"
@@ -742,6 +766,12 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             'When the user says "this project", mean this one. Call inspect_projects for '
             "its conversations and annotations before changing them.\n"
         )
+
+
+_TEXT_ONLY_PDF_NOTICE = (
+    "You read extracted PDF text only and cannot see figures or scanned pages. When a question "
+    "depends on a figure, chart, table layout, or scanned page, say this plainly.\n"
+)
 
 
 _AGENT_INSTRUCTIONS = """

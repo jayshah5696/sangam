@@ -298,6 +298,7 @@ def test_chatkit_runtime_config_and_supported_abstractions(client: TestClient) -
         "search_workspace",
         "read_document",
         "read_pdf_page",
+        "inspect_pdf_page_image",
         "propose_update",
         "create_document",
         "publish_document",

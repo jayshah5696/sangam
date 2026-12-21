@@ -17,6 +17,7 @@ function model(modelId: string, name: string, enabled: boolean): ChatModelInfo {
     compatibility: 'verified',
     supports_tools: true,
     supports_reasoning: true,
+    supports_images: null,
     operator_override: false,
     enabled,
   }

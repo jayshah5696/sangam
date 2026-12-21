@@ -973,6 +973,7 @@ class ChatModelInfo(BaseModel):
     compatibility: Literal["verified", "unknown", "unsupported"]
     supports_tools: bool | None
     supports_reasoning: bool | None
+    supports_images: bool | None
     operator_override: bool
     enabled: bool
 

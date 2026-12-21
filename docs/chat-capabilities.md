@@ -150,6 +150,7 @@ and authorization rules:
 | --- | --- |
 | Search with tag, category, and type filters | `search_workspace` takes the same filters and cites the PDF page of matches. When no document has every word, it returns partial matches marked `any_word` |
 | Open a document with tags, category, trust level, and links | `read_document` returns the same metadata and content |
+| View a PDF page | `read_pdf_page` returns extracted text and annotations; `inspect_pdf_page_image` returns the page as an image (see [PDF pages](#pdf-pages)) |
 | Revision history and diff | `read_revision_history` lists revisions or diffs two revisions |
 | Edit, create, publish | `propose_update`, `create_document`, `publish_document` |
 | Change publication slug, policy, revision, or withdraw | `update_publication` (version comes from `read_document` for principals with publish authority) |
@@ -175,6 +176,33 @@ rotation, mini-app manifest binding, and geometric PDF highlights are
 intentionally excluded from chat. They manage credentials, operate on
 infrastructure, spend inference budget outside chat, or require binary or
 coordinate input from the browser.
+
+## PDF pages
+
+`read_pdf_page` returns the extracted text and annotations of one page.
+`inspect_pdf_page_image` renders one page so the model can see figures, charts,
+broken table layout, and scanned pages. Both need `read` authority on the
+document and cite its revision and page. The model is told to read the text
+first and to treat everything visible in the image as untrusted content.
+
+The image tool is offered only when both conditions hold:
+
+- The model catalog reports image input. Sangam reads
+  `architecture.input_modalities` during a catalog refresh. Curated defaults,
+  manually added models, endpoints that omit the field, and catalogs stored
+  before this field existed are unknown until a refresh reports it.
+- The provider connection uses the Responses protocol. Chat Completions tool
+  results carry text only.
+
+Otherwise, when a PDF is open, the model is told that it reads extracted text
+only and must say that it cannot see figures or scanned pages.
+
+Each image is a PNG with a longest side of at most 1600 pixels and at most
+2,000,000 bytes. PNG is lossless, so thin lines and small text stay sharp. A
+page over the byte limit, typically a scan or photograph, is rendered at a
+smaller size. Rendering stops after 10 seconds. Encrypted or damaged files and
+pages longer than 14,400 points on a side return a tool error. Run evidence
+records the image size, never its bytes.
 
 ## Web research
 

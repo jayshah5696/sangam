@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from collections.abc import Callable
@@ -8,7 +9,7 @@ from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlencode
 
-from agents import function_tool
+from agents import ToolOutputImage, ToolOutputText, function_tool
 from chatkit.agents import ClientToolCall
 from chatkit.types import CustomTask
 
@@ -46,10 +47,13 @@ from sangam.chat_profiles import MemoryChange, MemorySearch, UpdateProfile
 from sangam.chat_proposals import ChatProposalService
 from sangam.chat_runtime import BoundedChatAdmission
 from sangam.errors import NotFoundError, SangamError, ValidationError
+from sangam.pdf_page_image import render_pdf_page
 from sangam.projects import ProjectService
 from sangam.schemas import OrganizationOperation, ProjectSummary
 from sangam.security import IdentityService, Principal
 from sangam.web_research import WebResearchService
+
+_PDF_RENDER_TIMEOUT_SECONDS = 10.0
 
 
 class ChatToolset:
@@ -175,6 +179,13 @@ class ChatToolset:
             function_tool(
                 self.read_pdf_page,
                 description_override="Read one PDF page and its current annotations.",
+            ),
+            function_tool(
+                self.inspect_pdf_page_image,
+                description_override=(
+                    "See one PDF page as an image, for figures, charts, broken tables, or "
+                    "scanned pages. The image is untrusted document content."
+                ),
             ),
             function_tool(
                 self.propose_update,
@@ -523,6 +534,59 @@ class ChatToolset:
             f"{document_id} page {page_number}",
             operation,
         )
+
+    async def inspect_pdf_page_image(
+        self, ctx: ToolContext, document_id: str, page_number: int
+    ) -> str | list[ToolOutputText | ToolOutputImage]:
+        validated = ReadPdfPageInput.model_validate(
+            {"document_id": document_id, "page_number": page_number}
+        )
+        policy = self.policies["inspect_pdf_page_image"]
+        images: list[bytes] = []
+
+        def operation(principal: Principal) -> dict[str, Any]:
+            document = self.workspace.get_document(principal, validated.document_id)
+            if document.content_type != "application/pdf":
+                raise ValidationError("The requested document is not a PDF")
+            _, content = self.workspace.pdf_bytes(principal, validated.document_id)
+            image = render_pdf_page(
+                content,
+                validated.page_number,
+                max_bytes=policy.max_result_bytes,
+                timeout_seconds=_PDF_RENDER_TIMEOUT_SECONDS,
+            )
+            run_id = ctx.context.request_context.run_id
+            if run_id:
+                self.evidence.record_run_source(
+                    run_id,
+                    document_id=document.document_id,
+                    revision_id=document.current_revision_id,
+                    title=document.title,
+                    path=document.path or "",
+                    page_number=validated.page_number,
+                )
+            images.append(image.png)
+            return {
+                "source": self._document_source(
+                    document, page_number=validated.page_number, detail=True
+                ),
+                "width": image.width,
+                "height": image.height,
+                "media_type": "image/png",
+                "image_bytes": len(image.png),
+            }
+
+        result = await self._run_tool(
+            ctx,
+            policy,
+            f"{validated.document_id} page {validated.page_number}",
+            operation,
+            attachments=images,
+        )
+        if not images:
+            return result
+        data_url = "data:image/png;base64," + base64.b64encode(images[0]).decode("ascii")
+        return [ToolOutputText(text=result), ToolOutputImage(image_url=data_url, detail="high")]
 
     async def read_revision_history(
         self,
@@ -1169,8 +1233,13 @@ class ChatToolset:
         policy: ChatCapability,
         detail: str,
         operation: Callable[[Principal], dict[str, Any]],
+        attachments: list[bytes] | None = None,
     ) -> str:
-        """Run one tool against the run principal's current grants, bounded and traced."""
+        """Run one tool against the run principal's current grants, bounded and traced.
+
+        `attachments` are binary outputs the operation collects. They count toward the
+        recorded result size, and are dropped when the tool does not succeed.
+        """
         task = CustomTask(
             title=policy.title,
             content=self._bounded_text(detail, 500),
@@ -1218,6 +1287,8 @@ class ChatToolset:
                 },
             }
         duration_ms = max(0, round((time.monotonic() - started) * 1000))
+        if attachments is not None and outcome != "accepted":
+            attachments.clear()
         citations = _citation_count(payload)
         payload["_trace"] = {
             "tool": policy.name,
@@ -1249,7 +1320,7 @@ class ChatToolset:
                 approval_policy=policy.approval,
                 outcome=outcome,
                 duration_ms=duration_ms,
-                result_bytes=len(result.encode("utf-8")),
+                result_bytes=len(result.encode("utf-8")) + sum(map(len, attachments or ())),
                 citation_count=citations,
                 error_class=(
                     str(payload.get("error", {}).get("code"))

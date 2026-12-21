@@ -92,6 +92,7 @@ TOOL_NAMES = (
     "search_web",
     "read_web_source",
     "read_pdf_page",
+    "inspect_pdf_page_image",
     "propose_update",
     "create_document",
     "apply_workspace_organization_plan",

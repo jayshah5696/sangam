@@ -2264,6 +2264,17 @@
             "title": "Publisher",
             "type": "string"
           },
+          "supports_images": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Images"
+          },
           "supports_reasoning": {
             "anyOf": [
               {
@@ -2298,6 +2309,7 @@
           "compatibility",
           "supports_tools",
           "supports_reasoning",
+          "supports_images",
           "operator_override",
           "enabled"
         ],
@@ -39723,7 +39735,7 @@
     }
   },
   "x-sangam-baseline-review": {
-    "date": "2026-12-19",
-    "reason": "Bump release metadata to 0.15.2"
+    "date": "2026-12-21",
+    "reason": "Add nullable supports_images to ChatModelInfo so the settings API reports whether a model accepts image input"
   }
 }
