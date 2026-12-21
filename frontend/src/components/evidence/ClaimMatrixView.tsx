@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Check, Copy, ExternalLink, Filter, Plus, X } from 'lucide-react'
 import { type ClaimClassification, type EvidenceItem, shortRevision } from '../../evidenceCitation'
 import { ModalDialog } from '../ui/ModalDialog'
+import { StateMessage } from '../ui/StateMessage'
 
 const CLASSIFICATIONS: ClaimClassification[] = [
   'Supports',
@@ -28,6 +29,7 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
   const [customClaims, setCustomClaims] = useState<string[]>([])
   const [newClaimInput, setNewClaimInput] = useState('')
   const [copied, setCopied] = useState(false)
+  const [copyFallback, setCopyFallback] = useState<string | null>(null)
   const [activeCellItem, setActiveCellItem] = useState<EvidenceItem | null>(null)
 
   const sources: SourceColumn[] = useMemo(() => {
@@ -119,10 +121,11 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
 
     try {
       await navigator.clipboard.writeText(markdown)
+      setCopyFallback(null)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      return
+      setCopyFallback(markdown)
     }
   }
 
@@ -177,6 +180,24 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
           <span>{copied ? 'Copied!' : 'Copy table'}</span>
         </button>
       </div>
+
+      {copyFallback !== null && (
+        <div className="claim-matrix-copy-fallback">
+          <StateMessage
+            compact
+            kind="error"
+            title="Clipboard access failed"
+            description="Select the table text below and copy it by hand."
+          />
+          <textarea
+            readOnly
+            rows={6}
+            aria-label="Markdown matrix table"
+            value={copyFallback}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </div>
+      )}
 
       <div className="claim-matrix-stats" aria-label="Claim stance counts">
         <span className="stat-pill status-supports">Supports: {statusCounts.Supports}</span>
