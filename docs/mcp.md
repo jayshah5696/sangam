@@ -473,11 +473,15 @@ main Sangam's **Review changes** inbox.
 ### Resource subscriptions
 
 On protocol `2026-07-28`, clients can subscribe via `subscriptions/listen` to
-explicit `sangam://` URIs. Each stream checks canonical state once per second
-(picking up REST and UI changes too) and emits only the changed URI. Streams do
-not trigger model turns or guarantee every intermediate event; reconnect by
-subscribing again and re-reading current state. Revocation, expiry, or lost
-access ends the stream when its authorization check detects the change.
+explicit `sangam://` URIs. A committed change (from REST and the UI too) wakes
+each stream, which emits only the changed URI. Changes close together share one
+check, and each stream checks at most four times a second. An idle stream also
+checks every 30 seconds for token expiry and for database changes made outside
+the server. Streams do not trigger model turns or guarantee every intermediate
+event; reconnect by subscribing again and re-reading current state. Revocation,
+expiry, or lost access ends the stream when its authorization check detects the
+change. The server sends no list-changed notifications
+([ADR 0010](adr/0010-mcp-events.md#catalog-changes)).
 Each stream checks its own authority. Workspace resources show the draft and
 saved revision separately. Document resources return metadata.
 
