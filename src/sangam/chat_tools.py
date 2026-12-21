@@ -427,6 +427,7 @@ class ChatToolset:
         path_prefix: str | None = None,
         offset: int = 0,
         limit: int = 50,
+        trashed: bool = False,
     ) -> str:
         validated = InspectWorkspaceOrganizationInput.model_validate(
             {
@@ -434,6 +435,7 @@ class ChatToolset:
                 "path_prefix": path_prefix,
                 "offset": offset,
                 "limit": limit,
+                "trashed": trashed,
             }
         )
 
@@ -444,6 +446,7 @@ class ChatToolset:
                 path_prefix=validated.path_prefix,
                 offset=validated.offset,
                 limit=validated.limit,
+                trashed=validated.trashed,
             )
             return page.model_dump(mode="json")
 

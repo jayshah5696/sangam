@@ -5,6 +5,8 @@ from conftest import headers, issue_agent_token
 from fastapi.testclient import TestClient
 from test_pdf_research import import_pdf, text_pdf
 
+from sangam.errors import ValidationError
+
 
 def create_document(client: TestClient, *, title: str, path: str, key: str) -> dict[str, object]:
     response = client.post(
@@ -40,6 +42,36 @@ def test_bounded_organization_snapshot_includes_stable_state(client: TestClient)
     assert matching["current_revision_id"] == document["current_revision_id"]
     assert matching["metadata_version"] == document["metadata_version"]
     assert "content" not in matching
+
+
+def test_trash_listing_shows_only_trashed_documents_the_reader_may_see(client: TestClient) -> None:
+    kept = create_document(client, title="Kept", path="team/kept.md", key="kept")
+    gone = create_document(client, title="Gone", path="team/gone.md", key="gone")
+    hidden = create_document(client, title="Hidden", path="private/hidden.md", key="hidden")
+    for document in (gone, hidden):
+        response = client.request(
+            "DELETE",
+            f"/api/v1/documents/{document['document_id']}",
+            headers=headers(f"trash-{document['title']}"),
+            json={"expected_revision_id": document["current_revision_id"]},
+        )
+        assert response.status_code == 200, response.text
+    services = client.app.state.services
+    token = issue_agent_token(client, capabilities=("read",), path_prefix="team")
+    reader = services.identity.authenticate(token, operation_id="trash-listing")
+
+    def listed(*, trashed: bool) -> list[tuple[str, bool]]:
+        page = services.workspace_access.inspect_workspace_organization(
+            reader, item_type="document", path_prefix=None, offset=0, limit=50, trashed=trashed
+        )
+        return [(item.document_id, item.deleted) for item in page.items]
+
+    assert listed(trashed=True) == [(gone["document_id"], True)]
+    assert listed(trashed=False) == [(kept["document_id"], False)]
+    with pytest.raises(ValidationError):
+        services.workspace_access.inspect_workspace_organization(
+            reader, item_type="folder", path_prefix=None, offset=0, limit=50, trashed=True
+        )
 
 
 def test_plan_moves_documents_and_duplicate_delivery_returns_original_result(

@@ -185,7 +185,7 @@ and authorization rules:
 | Edit, create, publish | `propose_update`, `create_document`, `publish_document` |
 | Change publication slug, policy, revision, or withdraw | `update_publication` (version comes from `read_document` for principals with publish authority) |
 | PDF notes, comments, bookmarks, citation markers | `annotate_pdf` adds, edits, or deletes one annotation per review (highlights stay in the app because they need selection geometry) |
-| Move, trash, restore, duplicate, tag, folders | `apply_workspace_organization_plan` through `WorkspaceAccessService` |
+| Move, trash, restore, duplicate, tag, folders | `apply_workspace_organization_plan` through `WorkspaceAccessService`; `inspect_workspace_organization` with `trashed` lists the documents in Trash |
 | List and open projects | `inspect_projects` |
 | Create projects or attach and detach documents | `update_project`, one exact change per review |
 | View and edit personal or project chat instructions | `inspect_chat_profile`, `update_chat_profile` |

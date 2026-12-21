@@ -88,12 +88,18 @@ class OrganizationAccess(FolderAccess):
         path_prefix: str | None,
         offset: int,
         limit: int,
+        trashed: bool = False,
     ) -> OrganizationSnapshotPage:
         return self.audited(
             principal,
             reads("list_organization", "workspace"),
             lambda: self._inspect_workspace_organization(
-                principal, item_type=item_type, path_prefix=path_prefix, offset=offset, limit=limit
+                principal,
+                item_type=item_type,
+                path_prefix=path_prefix,
+                offset=offset,
+                limit=limit,
+                trashed=trashed,
             ),
         )
 
@@ -105,10 +111,15 @@ class OrganizationAccess(FolderAccess):
         path_prefix: str | None,
         offset: int,
         limit: int,
+        trashed: bool = False,
     ) -> OrganizationSnapshotPage:
-        """Return a bounded, path-authorized organization snapshot."""
+        """Return a bounded, path-authorized snapshot; trashed lists only documents in Trash."""
         if item_type not in {None, "document", "folder", "tag"}:
             raise ValidationError("Unknown organization item type")
+        if trashed:
+            if item_type not in {None, "document"}:
+                raise ValidationError("Only documents can be listed from Trash")
+            item_type = "document"
         normalized_prefix = (
             self.organization.normalize_folder_path(path_prefix) if path_prefix else None
         )
@@ -134,6 +145,7 @@ class OrganizationAccess(FolderAccess):
                 sort="path",
                 limit=source_limit,
                 offset=0,
+                trashed=trashed,
             )
             items.extend(
                 OrganizationDocumentSnapshot(

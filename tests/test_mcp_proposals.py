@@ -17,6 +17,7 @@ from test_mcp_workspace import execute, rpc, seed
 
 from sangam.api import create_app
 from sangam.chat_actions import ActionDigest
+from sangam.chat_evidence import selection_digest
 from sangam.config import Settings
 from sangam.db import Database, utc_now
 from sangam.schemas import UpdateDocument
@@ -219,13 +220,7 @@ def test_schema_043_upgrade_preserves_proposals_and_reserved_apply_recovery(sett
             principal = services.identity.authenticate(token, operation_id="legacy-apply")
             thread_id = create_thread(client, Authorization=f"Bearer {token}")
             proposal_id = str(uuid4())
-            context = services.chat.proposals.evidence.create_turn_context(
-                principal,
-                entry_point="document",
-                document_id=document["document_id"],
-                revision_id=document["current_revision_id"],
-                selected_text="Original",
-            )
+            context_id = str(uuid4())
             services.workspace_access.write_document(
                 principal,
                 document_id=document["document_id"],
@@ -238,6 +233,19 @@ def test_schema_043_upgrade_preserves_proposals_and_reserved_apply_recovery(sett
                 idempotency_key="legacy-apply",
             )
             with services.documents.database.connection() as connection:
+                connection.execute(
+                    "INSERT INTO chat_turn_contexts (context_id, actor_id, entry_point, "
+                    "document_id, revision_id, selection_text, selection_digest, created_at) "
+                    "VALUES (?, ?, 'document', ?, ?, 'Original', ?, ?)",
+                    (
+                        context_id,
+                        principal.actor_id,
+                        document["document_id"],
+                        document["current_revision_id"],
+                        selection_digest("Original"),
+                        utc_now(),
+                    ),
+                )
                 connection.execute(
                     "INSERT INTO chat_proposals (proposal_id, thread_id, document_id, "
                     "expected_revision_id, content, summary, status, created_at, "
@@ -256,7 +264,7 @@ def test_schema_043_upgrade_preserves_proposals_and_reserved_apply_recovery(sett
                         ActionDigest.compute("Legacy reviewed wording"),
                         principal.actor_id,
                         "Legacy reviewed wording",
-                        context.context_id,
+                        context_id,
                         json.dumps(
                             [
                                 {
@@ -300,7 +308,7 @@ def test_schema_043_upgrade_preserves_proposals_and_reserved_apply_recovery(sett
             token,
             f"await proposals_get(proposal_id='{proposal_id}', include_evidence=True)",
         )
-        assert inspected["evidence"]["context_id"] == context.context_id
+        assert inspected["evidence"]["context_id"] == context_id
         assert inspected["evidence"]["selected_text"] == "Original"
         assert inspected["citations"][0]["snippet"] == "Original"
         assert inspected["citations"][0]["available"] is True
