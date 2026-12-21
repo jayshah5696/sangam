@@ -102,6 +102,7 @@ test('a saved view keeps its query and filters and reopens from Home on another 
   page,
   request,
   browser,
+  baseURL,
 }) => {
   const term = `walrus${randomUUID().slice(0, 6)}`
   await create(request, { title: `Notes ${term}`, content: `${term} appears here.\n` })
@@ -132,7 +133,7 @@ test('a saved view keeps its query and filters and reopens from Home on another 
   await expect(page.getByRole('searchbox', { name: 'Search documents', exact: true })).toHaveValue(term)
   await expect(page.getByRole('article', { name: `Notes ${term}` })).toBeVisible()
 
-  const otherDevice = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+  const otherDevice = await browser.newContext({ baseURL })
   const otherPage = await otherDevice.newPage()
   await otherPage.goto('/')
   await expect(

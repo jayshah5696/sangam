@@ -107,12 +107,12 @@ applied migrations by version.
 - `just verify-projects`: Live HTTP proof against an isolated server with SQLite
   checks for audit atomicity and replay. Saves `projects.json` and `doctor.json`
   under `artifacts/verify-sangam/<run-id>/`.
-- Browser suite on an isolated port (desktop Chromium, narrow Chromium, touch
+- Browser suite on isolated per-worker servers (desktop Chromium, narrow Chromium, touch
   Chromium, and iPhone WebKit). The spec includes compact-dialog breakpoint
   and landscape checks. Physical devices and live inference need separate runs.
 
   ```sh
-  SANGAM_E2E_PORT=8871 just test-e2e 'e2e/projects.spec.ts'
+  just test-e2e 'e2e/projects.spec.ts'
   ```
 
 Ordinary browser runs do not overwrite tracked PNG assets. To capture project
@@ -120,5 +120,5 @@ review screenshots into Playwright's artifact directory after formatting,
 fast tests, and browser checks pass.
 
 ```sh
-SANGAM_CAPTURE_PROJECTS=1 SANGAM_E2E_PORT=8871 just test-e2e 'e2e/capture-projects-screenshots.spec.ts'
+SANGAM_CAPTURE_PROJECTS=1 just test-e2e 'e2e/capture-projects-screenshots.spec.ts'
 ```

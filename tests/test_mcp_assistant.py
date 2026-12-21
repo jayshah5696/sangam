@@ -202,7 +202,11 @@ def test_pending_request_survives_discarded_output_and_cancelled_mcp_wait(
         finish.set()
 
     mcp_client.portal.call(disconnect)
-    result = output(mcp_client, token, f"await assistant_wait(request_key='{key}', wait_seconds=2)")
+    result = wait_for_assistant(
+        mcp_client,
+        token,
+        output(mcp_client, token, f"await assistant_wait(request_key='{key}', wait_seconds=2)"),
+    )
     assert result["status"] == "completed" and "disconnect" in result["answer"]
     assert len(captured) == 1
     mcp_client.portal.call(finish.clear)
@@ -330,7 +334,7 @@ def test_assistant_restart_preserves_identity_without_repeating_inference(
     with TestClient(create_app(settings)) as client:
         install_fake_model(client, ["Saved result"])
         token = issue_agent_token(client, capabilities=("read", "inference"))
-        result = output(client, token, code)
+        result = wait_for_assistant(client, token, output(client, token, code))
         assert result["status"] == "completed"
     database = Database(settings.database_path)
     with database.transaction() as connection:
@@ -351,11 +355,15 @@ def test_assistant_reports_reviewable_proposals_separately_from_saved_changes(
     source = seed(mcp_client)
     token = issue_agent_token(mcp_client, capabilities=("read", "update", "inference"))
     key = str(uuid4())
-    result = output(
+    result = wait_for_assistant(
         mcp_client,
         token,
-        f"await assistant_submit(request_key='{key}', message='Suggest an edit', "
-        f"document_id='{source['document_id']}', wait_seconds=2)",
+        output(
+            mcp_client,
+            token,
+            f"await assistant_submit(request_key='{key}', message='Suggest an edit', "
+            f"document_id='{source['document_id']}', wait_seconds=2)",
+        ),
     )
     services = mcp_client.app.state.services
     principal = services.identity.authenticate(token, operation_id="review-proof")
@@ -511,10 +519,14 @@ def test_assistant_result_identifies_a_committed_effect_revision(mcp_client: Tes
     install_fake_model(mcp_client, ["Create the requested note"])
     token = issue_agent_token(mcp_client, capabilities=("read", "create", "inference"))
     key = str(uuid4())
-    result = output(
+    result = wait_for_assistant(
         mcp_client,
         token,
-        f"await assistant_submit(request_key='{key}', message='Create a note', wait_seconds=2)",
+        output(
+            mcp_client,
+            token,
+            f"await assistant_submit(request_key='{key}', message='Create a note', wait_seconds=2)",
+        ),
     )
     services = mcp_client.app.state.services
     principal = services.identity.authenticate(token, operation_id="effect-proof")

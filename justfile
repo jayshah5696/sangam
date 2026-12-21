@@ -61,12 +61,16 @@ setup-webkit-local:
     root="{{ justfile_directory() }}/.venv/webkit-libs"
     mkdir -p "$root"
     cd "$root"
-    for package in \
-      main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb \
-      universe/f/flite/libflite1_2.2-6build3_amd64.deb \
-      main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb; do
-        archive="${package##*/}"
-        curl --fail --location --silent --show-error "https://archive.ubuntu.com/ubuntu/pool/$package" --output "$archive"
+    for entry in \
+      "libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb c5a065f85c1e6f605741e365e40cad71c3ceb0e85e2791400bd35b8896e12ad1" \
+      "libflite1_2.2-6build3_amd64.deb 367f1d0da5cd38759a0515eafc27aa133b2d7bf99308cac34831df0212e96b75" \
+      "libicu74_74.2-1ubuntu3.1_amd64.deb c9a70989678660eed9a1e904c74fa043da8bec8e2036856fc16e31ced79b04f8"; do
+        read -r archive digest <<<"$entry"
+        if ! echo "$digest  $archive" | sha256sum --check --status 2>/dev/null; then
+            curl --fail --location --retry 5 --retry-all-errors --continue-at - --silent --show-error \
+              "https://launchpad.net/ubuntu/+archive/primary/+files/$archive" --output "$archive"
+            echo "$digest  $archive" | sha256sum --check --quiet || { rm -f "$archive"; exit 1; }
+        fi
         ar p "$archive" data.tar.zst | tar --zstd --extract --file - --directory "$root"
     done
 
@@ -231,14 +235,8 @@ eval-chat-against source model="openai/gpt-5.6-luna" reasoning="medium" output="
 test-frontend-unit args="":
     pnpm --dir frontend exec vitest run {{ args }}
 
-# Exercise browser interactions, optionally passing Playwright projects or filters.
+# Exercise browser interactions in parallel, one isolated server per worker. Set SANGAM_E2E_WORKERS to override.
 test-e2e args="":
-    #!/usr/bin/env bash
-    set -Eeuo pipefail
-    if [[ -z "${SANGAM_E2E_PORT:-}" ]]; then
-      SANGAM_E2E_PORT="$(uv run python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
-      export SANGAM_E2E_PORT
-    fi
     pnpm --dir frontend run test:e2e {{ args }}
 
 # Install browser engines and host libraries. Pass an empty deps argument for downloads only.
