@@ -261,29 +261,28 @@ function DocumentApp() {
     }
   })
 
+  const receiveToolResult = useEffectEvent((event: { isError?: boolean; structuredContent?: unknown }) => {
+    if (event.isError) {
+      setError('The workspace could not be opened with this connection.')
+      return
+    }
+    const next = workspaceSchema.parse(event.structuredContent)
+    if (current.current?.workspace_id === next.workspace_id) {
+      const clean = current.current.draft === null && content.current === current.current.document.content
+      applyRefresh(next, current.current, content.current, clean)
+      return
+    }
+    if (current.current && content.current !== (current.current.draft ?? current.current.document.content)) {
+      setError('Local edits are waiting for backup. Finish or discard them before navigating.')
+      return
+    }
+    apply(next, true)
+  })
+
   useEffect(() => {
     app.onhostcontextchanged = () => applyHostAppearance(app.getHostContext())
     app.onteardown = prepareTeardown
-    app.addEventListener('toolresult', (event) => {
-      if (event.isError) {
-        setError('The workspace could not be opened with this connection.')
-        return
-      }
-      const next = workspaceSchema.parse(event.structuredContent)
-      if (current.current?.workspace_id === next.workspace_id) {
-        const clean = current.current.draft === null && content.current === current.current.document.content
-        applyRefresh(next, current.current, content.current, clean)
-        return
-      }
-      if (
-        current.current &&
-        content.current !== (current.current.draft ?? current.current.document.content)
-      ) {
-        setError('Local edits are waiting for backup. Finish or discard them before navigating.')
-        return
-      }
-      apply(next, true)
-    })
+    app.addEventListener('toolresult', (event) => receiveToolResult(event))
     void app
       .connect()
       .then(() => applyHostAppearance(app.getHostContext()))
