@@ -200,6 +200,46 @@ class OrganizationAccess(FolderAccess):
             next_offset=offset + limit if offset + limit < len(items) else None,
         )
 
+    def organization_plan_reaches_readers(
+        self, principal: Principal, plan: ApplyOrganizationPlan
+    ) -> bool:
+        """Whether any operation would change what publication readers see."""
+        exposure = self.publications.reader_exposure()
+        for operation in self._normalize_organization_plan(plan).operations:
+            if isinstance(operation, OrganizationTrashDocument):
+                reaches = operation.document_id in exposure.documents or exposure.serves(
+                    operation.expected_source_path
+                )
+            elif isinstance(operation, OrganizationMoveDocument):
+                reaches = (
+                    operation.document_id in exposure.relative
+                    or exposure.serves(operation.expected_source_path)
+                    or exposure.serves(operation.destination_path)
+                )
+            elif isinstance(operation, OrganizationMaterializeDocument):
+                reaches = operation.document_id in exposure.relative or exposure.serves(
+                    operation.destination_path
+                )
+            elif isinstance(operation, OrganizationRestoreDocument):
+                document = self.documents.get_document(operation.document_id, include_deleted=True)
+                reaches = exposure.serves(document.path) or (
+                    document.deleted and document.document_id in exposure.documents
+                )
+            elif isinstance(operation, OrganizationDuplicateDocument):
+                source = self.documents.get_document(operation.document_id)
+                reaches = exposure.serves(
+                    operation.destination_path or default_duplicate_path(source)
+                )
+            elif isinstance(operation, OrganizationMoveFolder):
+                reaches = exposure.serves_under(
+                    operation.expected_source_path
+                ) or exposure.serves_under(operation.destination_path)
+            else:
+                reaches = False
+            if reaches:
+                return True
+        return False
+
     def apply_workspace_organization_plan(
         self,
         principal: Principal,

@@ -194,8 +194,8 @@ class ChatToolset:
                     "mode='replace' replaces an exact anchor string with new text (set "
                     "replace_all for every occurrence); mode='insert_before'/"
                     "'insert_after' insert relative to an anchor; mode='append' adds to "
-                    "the end. Use mode='full' only for small documents. This never "
-                    "applies the edit; a human reviews the diff."
+                    "the end. Use mode='full' only for small documents. The returned status "
+                    "says whether the edit was applied or waits for diff review."
                 ),
             ),
             function_tool(
@@ -204,9 +204,7 @@ class ChatToolset:
                     "When the user explicitly requests a new document, call this tool "
                     "immediately with the complete title, content, and content_type. "
                     "Set content_type to 'text/markdown' for Markdown or 'text/html' "
-                    "for HTML. Sangam pauses it for exact review in Review mode and "
-                    "runs it without a prompt in YOLO mode. Never ask for confirmation "
-                    "in prose before calling it."
+                    "for HTML. Never ask for confirmation in prose before calling it."
                 ),
             ),
             function_tool(
@@ -214,8 +212,7 @@ class ChatToolset:
                 description_override=(
                     "After inspecting exact resources, call this tool for the user's requested "
                     "folder, move, category, or existing-tag changes. Include every observed "
-                    "precondition and exact before/after path or metadata value. Sangam pauses "
-                    "it for exact review in Review mode and runs it without a prompt in YOLO mode."
+                    "precondition and exact before/after path or metadata value."
                 ),
             ),
             function_tool(
@@ -223,9 +220,7 @@ class ChatToolset:
                 description_override=(
                     "Request one exact project change: create or edit a project, its member "
                     "documents, conversations, or annotations. Inspect projects first and use "
-                    "stable IDs. Sangam "
-                    "pauses it for exact review in Review mode and runs it without a prompt "
-                    "in YOLO mode."
+                    "stable IDs."
                 ),
             ),
             function_tool(
@@ -233,8 +228,7 @@ class ChatToolset:
                 description_override=(
                     "When the user explicitly asks, add a note, comment, bookmark, or citation "
                     "marker to a PDF page, or edit or delete an annotation using the id and "
-                    "version from read_pdf_page. Sangam pauses it for exact review in Review "
-                    "mode and runs it without a prompt in YOLO mode."
+                    "version from read_pdf_page."
                 ),
             ),
             function_tool(
@@ -242,16 +236,14 @@ class ChatToolset:
                 description_override=(
                     "When the user explicitly asks, withdraw a publication or change its slug, "
                     "access policy, or published revision. Use the publication id and version "
-                    "from read_document. Sangam pauses it for exact review in Review mode and "
-                    "runs it without a prompt in YOLO mode."
+                    "from read_document."
                 ),
             ),
             function_tool(
                 self.publish_document,
                 description_override=(
                     "When the user explicitly requests publication, call this tool immediately. "
-                    "Sangam pauses it for exact review in Review mode and runs it without a prompt "
-                    "in YOLO mode, so never ask for confirmation in prose before calling it."
+                    "Never ask for confirmation in prose before calling it."
                 ),
             ),
             function_tool(
@@ -266,8 +258,7 @@ class ChatToolset:
                 self.manage_chat_skill,
                 description_override=(
                     "When the user explicitly asks, register or unregister a Markdown document "
-                    "as a reusable skill. Sangam pauses it for exact review in Review mode and "
-                    "runs it without a prompt in YOLO mode."
+                    "as a reusable skill."
                 ),
             ),
         ]
@@ -1039,7 +1030,11 @@ class ChatToolset:
             return {
                 "proposal_id": proposal.proposal_id,
                 "status": proposal.status,
-                "message": "Waiting for human diff review and approval.",
+                "message": (
+                    "Applied to the document."
+                    if proposal.status == "applied"
+                    else "Waiting for human diff review and approval."
+                ),
             }
 
         return await self._run_tool(

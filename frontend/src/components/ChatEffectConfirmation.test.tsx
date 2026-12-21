@@ -29,14 +29,14 @@ const effect: ChatEffect = {
   completed_at: null,
 }
 
-function renderCard(props: { pending?: boolean; error?: boolean } = {}) {
+function renderCard(props: { pending?: boolean; error?: boolean; external?: boolean } = {}) {
   const review = describeEffectReview(effect)
   if (!review) throw new Error('fixture preview must parse')
   const onApprove = vi.fn()
   const onCancel = vi.fn()
   render(
     <ChatEffectConfirmation
-      effect={effect}
+      effect={props.external ? { ...effect, effect_class: 'external', risk: 'external' } : effect}
       review={review}
       pending={props.pending ?? false}
       error={props.error ?? false}
@@ -48,6 +48,14 @@ function renderCard(props: { pending?: boolean; error?: boolean } = {}) {
 }
 
 describe('ChatEffectConfirmation', () => {
+  it('says when a change can reach publication readers', () => {
+    renderCard()
+    expect(screen.queryByText(/publication readers/)).toBeNull()
+    cleanup()
+    renderCard({ external: true })
+    expect(screen.getByText('This can change what publication readers see.')).toBeTruthy()
+  })
+
   it('names the exact change and lets the reviewer approve or cancel it', () => {
     const { onApprove, onCancel } = renderCard()
 

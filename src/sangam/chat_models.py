@@ -36,7 +36,7 @@ from sangam.provider_connections import (
     model_ref,
     split_model_ref,
 )
-from sangam.schemas import ChatModelInfo, ChatModelSettings
+from sangam.schemas import AutonomyMode, ChatModelInfo, ChatModelSettings
 
 ModelCompatibility = Literal["verified", "unknown", "unsupported"]
 
@@ -84,7 +84,7 @@ _CATALOG_ADAPTER = TypeAdapter(list[_CatalogEntry])
 @dataclass(frozen=True)
 class ModelSettingsState:
     workspace_enabled: bool
-    autonomy_mode: Literal["review", "workspace"]
+    autonomy_mode: AutonomyMode
     default_model: str
     enabled_models: tuple[str, ...]
     catalog: tuple[CatalogModel, ...]
@@ -178,7 +178,7 @@ class ChatModelSettingsRepository:
         *,
         expected_version: int,
         workspace_enabled: bool,
-        autonomy_mode: Literal["review", "workspace"],
+        autonomy_mode: AutonomyMode,
         default_model: str,
         enabled_models: list[str],
         unknown_model_overrides: list[str],
@@ -363,7 +363,7 @@ class ChatModelCatalog:
         *,
         expected_version: int,
         workspace_enabled: bool,
-        autonomy_mode: Literal["review", "workspace"],
+        autonomy_mode: AutonomyMode,
         default_model: str,
         enabled_models: list[str],
         unknown_model_overrides: list[str],

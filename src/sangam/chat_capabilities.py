@@ -1113,9 +1113,7 @@ CAPABILITIES: tuple[ChatCapability, ...] = (
         requires_administrator=True,
         guidance=(
             "Use manage_chat_skill only at explicit user request to mark or unmark a document "
-            "as a skill. "
-            "Sangam pauses it for exact review in Review mode and runs it without a prompt in "
-            "YOLO mode."
+            "as a skill."
         ),
     ),
     ChatCapability(

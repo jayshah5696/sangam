@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -127,6 +128,26 @@ class PreviewTokenService:
         )
 
 
+@dataclass(frozen=True)
+class ReaderExposure:
+    """Live workspace state that readers of public and unlisted publications depend on.
+
+    Published text is pinned to a revision. What stays live is whether the
+    document or mini-app manifest exists, and the files that relative and
+    attachment references read.
+    """
+
+    documents: frozenset[str]
+    relative: frozenset[str]
+    files: frozenset[str]
+
+    def serves(self, path: str | None) -> bool:
+        return path in self.files
+
+    def serves_under(self, folder: str) -> bool:
+        return any(file.startswith(f"{folder}/") for file in self.files)
+
+
 class PublicationService:
     """Read-only document projections, publication policy, and explicit trust state."""
 
@@ -175,6 +196,38 @@ class PublicationService:
                 self._publication_query() + " WHERE p.document_id = ?", (document_id,)
             ).fetchone()
         return self._publication_from_row(row) if row else None
+
+    def reader_exposure(self) -> ReaderExposure:
+        """Collect what a workspace change could alter for readers outside the workspace."""
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT p.document_id, d.path, r.content, pa.manifest_document_id
+                FROM publications p
+                JOIN documents d ON d.document_id = p.document_id
+                JOIN revisions r ON r.document_id = p.document_id AND (
+                    r.revision_id = p.revision_id OR r.revision_id IN (
+                        SELECT e.revision_id FROM publication_revision_exposures e
+                        WHERE e.publication_id = p.publication_id
+                    )
+                )
+                LEFT JOIN publication_apps pa ON pa.publication_id = p.publication_id
+                WHERE p.active = 1 AND p.access_policy != 'private'
+                """
+            ).fetchall()
+        documents: set[str] = set()
+        relative: set[str] = set()
+        files: set[str] = set()
+        for row in rows:
+            documents.add(row["document_id"])
+            if row["manifest_document_id"]:
+                documents.add(row["manifest_document_id"])
+            for reference in self._relative_asset_references(row["content"]):
+                if not reference.startswith("/"):
+                    relative.add(row["document_id"])
+                with suppress(NotFoundError):
+                    files.add(resolve_asset_reference(row["path"], reference))
+        return ReaderExposure(frozenset(documents), frozenset(relative), frozenset(files))
 
     def create(
         self,

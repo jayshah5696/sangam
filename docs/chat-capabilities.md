@@ -42,9 +42,9 @@ Compact document chat and full workspace chat use this same resolver.
 | Effect class | Model behavior | Application behavior |
 | --- | --- | --- |
 | `read` | Requests bounded evidence. | Authorizes each read and returns revision-aware citations. |
-| `propose` | Prepares an edit to an existing document. | Stores a revision-pinned proposal. Review mode waits for explicit apply. YOLO mode attempts to apply chat proposals under the requester's authority. |
-| `write` | Requests a private workspace mutation. | Persists an exact effect and waits for a digest-bound decision. |
-| `external` | Requests an externally visible action (e.g., publishing). | Persists and reviews every material target and policy value before execution. |
+| `propose` | Prepares an edit to an existing document. | Stores a revision-pinned proposal. Review mode waits for explicit apply. Private and YOLO modes attempt to apply chat proposals under the requester's authority. |
+| `write` | Requests a private workspace mutation. | Persists an exact effect. Review mode waits for a digest-bound decision. |
+| `external` | Requests an externally visible action (e.g., publishing). | Persists every material target and policy value. Review and Private modes wait for a digest-bound decision. |
 
 ## Turn and retry contract
 
@@ -84,7 +84,8 @@ durable lifecycle:
 
 The browser never performs the domain mutation itself. The model run pauses at
 the first durable effect. The browser returns the stored result to resume the
-run. In YOLO mode Sangam records that result without waiting for a decision.
+run. When the permission mode approves an effect, Sangam records the decision as
+`policy:private` or `policy:yolo` and does not wait for a person.
 This keeps multi-effect turns sequential, avoids duplicate review cards,
 and stops the model from claiming success before execution resolves.
 
@@ -314,15 +315,35 @@ messages cannot create or restore saved facts.
 
 ## Autonomy modes and editorial review
 
-### Review mode and YOLO mode
+### Permission modes
 
-The default permission mode in **Settings -> AI & models** is **Review every
-effect**, which pauses every durable effect for explicit approval. Switching to
-**YOLO · run without approval** runs authorized effects without an approval
-prompt, including publication. It also attempts to apply chat proposals using
-the same revision and authorization checks. A failed apply remains a reviewable
+The permission mode in **Settings -> AI & models** is global. No thread or
+project can override it.
+
+| Mode | Private changes | Changes readers see |
+| --- | --- | --- |
+| **Review every effect** (default) | Wait for approval | Wait for approval |
+| **Private · ask before publishing** | Run | Wait for approval |
+| **YOLO · run without approval** | Run | Run |
+
+Private and YOLO modes also attempt to apply chat proposals using the same
+revision and authorization checks. A failed apply remains a reviewable
 proposal. Standalone MCP proposals and stale-proposal refresh candidates still
-require explicit apply.
+require explicit apply. Switching modes does not run an effect that is already
+pending, except that the browser approves pending effects in YOLO mode.
+
+`publish_document` and `update_publication` always count as changes readers
+see. Publications are pinned to a revision, so an applied edit does not change
+published text. A public or unlisted publication still depends on some live
+workspace state. Private mode treats these writes and proposals as external:
+
+- Trashing or restoring from trash a published document or a mini-app manifest.
+- Moving or materializing a published document that uses relative references.
+- Creating, editing, moving, or trashing a file that published content
+  references, including a move of a folder that holds such a file.
+
+Publications with the `private` access policy and withdrawn publications do not
+count.
 
 The chat panel shows the active mode. Pending organization plans list every
 operation's before-and-after state, and completed effects collapse into a single

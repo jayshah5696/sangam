@@ -314,6 +314,7 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .chat-run-control .secondary-action { display: inline-flex; align-items: center; gap: var(--space-1); }
 .chat-autonomy-banner { flex: none; display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid color-mix(in srgb, var(--warning) 55%, var(--line)); border-radius: var(--radius-control); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); font-size: var(--text-control); }
 .chat-autonomy-banner span { color: var(--muted); font-size: var(--text-meta); }
+.chat-autonomy-banner.private { border-color: var(--line); background: var(--surface); }
 .chat-compact-controls { flex: none; display: flex; justify-content: flex-end; gap: var(--space-1); padding: 0 var(--space-2); }
 @container inspector-chat (max-width: 22rem) {
   .inspector-chat-toolbar, .chat-compact-context { flex-wrap: wrap; }

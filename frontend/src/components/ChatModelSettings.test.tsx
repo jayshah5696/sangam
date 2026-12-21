@@ -140,6 +140,18 @@ describe('ChatModelSettings', () => {
     })
   })
 
+  it('offers private mode and saves it', async () => {
+    renderPanel()
+    await screen.findByText('GPT-5.4 Mini')
+    const select = screen.getByLabelText('Agent permission mode')
+    expect(screen.getByRole('option', { name: 'Private · ask before publishing' })).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'private' } })
+    fireEvent.click(screen.getByRole('button', { name: /save ai settings/i }))
+
+    await waitFor(() => expect(updateChatModels).toHaveBeenCalledTimes(1))
+    expect(updateChatModels.mock.calls[0]?.[0]).toMatchObject({ autonomy_mode: 'private' })
+  })
+
   it('marks a manual model as an explicit compatibility override', async () => {
     renderPanel()
     await screen.findByText('GPT-5.4 Mini')

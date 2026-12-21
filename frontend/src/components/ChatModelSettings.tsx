@@ -13,6 +13,8 @@ import {
 } from '../api'
 import { queryKeys } from '../queryKeys'
 
+const autonomyModes: ChatModelSettingsData['autonomy_mode'][] = ['review', 'private', 'workspace']
+
 function settingsSignature(data: ChatModelSettingsData): string {
   return JSON.stringify({
     enabled: data.enabled_models,
@@ -42,7 +44,7 @@ export function ChatModelSettings() {
   const [overrides, setOverrides] = useState<Set<string>>(new Set())
   const [defaultModel, setDefaultModel] = useState('')
   const [workspaceEnabled, setWorkspaceEnabled] = useState(true)
-  const [autonomyMode, setAutonomyMode] = useState<'review' | 'workspace'>('review')
+  const [autonomyMode, setAutonomyMode] = useState<ChatModelSettingsData['autonomy_mode']>('review')
   const [search, setSearch] = useState('')
   const [manualConnection, setManualConnection] = useState('openrouter')
   const [manualModel, setManualModel] = useState('')
@@ -242,16 +244,20 @@ export function ChatModelSettings() {
               <ShieldAlert size="var(--icon-inline)" /> Agent permission mode
             </strong>
             <small>
-              Review pauses every effect for an exact decision. YOLO runs every authorized effect immediately,
-              including publication. Normal actor and path permissions still apply.
+              Review pauses every effect for an exact decision. Private runs private changes without a prompt
+              and asks before anything changes what readers see. YOLO runs every authorized effect
+              immediately, including publication. Normal actor and path permissions still apply.
             </small>
           </div>
           <select
             aria-label="Agent permission mode"
             value={autonomyMode}
-            onChange={(event) => setAutonomyMode(event.target.value === 'workspace' ? 'workspace' : 'review')}
+            onChange={(event) =>
+              setAutonomyMode(autonomyModes.find((mode) => mode === event.target.value) ?? 'review')
+            }
           >
             <option value="review">Review every effect</option>
+            <option value="private">Private · ask before publishing</option>
             <option value="workspace">YOLO · run without approval</option>
           </select>
         </div>

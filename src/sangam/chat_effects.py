@@ -26,6 +26,7 @@ from sangam.chat_capabilities import (
     CreateAnnotationChange,
     CreateDocumentInput,
     CreateProjectChange,
+    EffectClass,
     ProjectAnnotationChange,
     ProjectThreadChange,
     PublishDocumentInput,
@@ -89,12 +90,15 @@ class DurableEffect:
 
     ``execute`` receives the effect ID, its stable operation key, and whether that
     key already committed, so a retried execution replays instead of re-checking
-    preconditions that its own first attempt changed.
+    preconditions that its own first attempt changed. ``reaches_readers`` marks
+    arguments that would change what publication readers see, which makes a
+    private write an external effect.
     """
 
     preflight: Callable[[Principal, dict[str, object]], None]
     execute: Callable[[Principal, dict[str, object], str, str, bool], EffectOutcome]
     committed: Callable[[str, str], bool]
+    reaches_readers: Callable[[Principal, dict[str, object]], bool] | None = None
 
 
 class ChatEffectService:
@@ -151,6 +155,7 @@ class ChatEffectService:
                 committed=lambda actor, key: idempotency.committed(
                     actor_id=actor, key=key, operation="create"
                 ),
+                reaches_readers=self._create_reaches_readers,
             ),
             "publish_document": DurableEffect(
                 preflight=self._preflight_publish,
@@ -181,6 +186,11 @@ class ChatEffectService:
                 execute=self._execute_plan,
                 committed=lambda actor, key: workspace.organization_plan_started(
                     actor_id=actor, idempotency_key=key
+                ),
+                reaches_readers=lambda principal, arguments: (
+                    workspace.organization_plan_reaches_readers(
+                        principal, ApplyOrganizationPlan.model_validate(arguments)
+                    )
                 ),
             ),
             "manage_chat_skill": DurableEffect(
@@ -310,6 +320,9 @@ class ChatEffectService:
                 details={"fields": hidden_arguments},
             )
         durable.preflight(principal, normalized)
+        effect_class = capability.effect_class
+        if durable.reaches_readers and durable.reaches_readers(principal, normalized):
+            effect_class = EffectClass.EXTERNAL
 
         encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
         digest = ActionDigest.compute(normalized)
@@ -349,22 +362,22 @@ class ChatEffectService:
                     encoded,
                     digest,
                     preview_json,
-                    capability.effect_class.value,
-                    "external" if capability.effect_class.value == "external" else "workspace",
+                    effect_class.value,
+                    "external" if effect_class == EffectClass.EXTERNAL else "workspace",
                     f"chat-effect:{effect_id}",
                     expires.isoformat(timespec="microseconds"),
                     now.isoformat(timespec="microseconds"),
                 ),
             )
         effect = self.get(principal, effect_id)
-        if self._autonomy_allows():
+        if approval := check_autonomy_allows(self.database, effect_class):
             return self._decide(
                 principal,
                 effect_id=effect.effect_id,
                 verdict="approve",
                 argument_digest=effect.argument_digest,
-                reason="YOLO autonomy mode",
-                approved_by="policy:yolo",
+                reason=approval.reason,
+                approved_by=approval.approved_by,
             ).effect
         return effect
 
@@ -379,10 +392,6 @@ class ChatEffectService:
                 """,
                 (utc_now(), run_id),
             )
-
-    def _autonomy_allows(self) -> bool:
-        """Run every authorized effect immediately when the operator enables YOLO."""
-        return check_autonomy_allows(self.database)
 
     def cancellable_run_ids(self, connection: sqlite3.Connection, thread_id: str) -> set[str]:
         """Find run IDs with pending reviewable effects in this thread."""
@@ -798,6 +807,14 @@ class ChatEffectService:
             content=str(arguments.get("content", "")),
             content_type=str(arguments.get("content_type", "text/markdown")),
             path=str(arguments["path"]) if arguments.get("path") else None,
+        )
+
+    def _create_reaches_readers(self, principal: Principal, arguments: dict[str, object]) -> bool:
+        path = CreateDocumentInput.model_validate(arguments).path
+        if not path:
+            return False
+        return self.workspace.publications.reader_exposure().serves(
+            self.workspace.documents.normalize_document_path(path)
         )
 
     def _execute_create(

@@ -2323,6 +2323,7 @@
             "default": "review",
             "enum": [
               "review",
+              "private",
               "workspace"
             ],
             "title": "Autonomy Mode",
@@ -2375,6 +2376,7 @@
           "autonomy_mode": {
             "enum": [
               "review",
+              "private",
               "workspace"
             ],
             "title": "Autonomy Mode",
@@ -2829,6 +2831,7 @@
           "autonomy_mode": {
             "enum": [
               "review",
+              "private",
               "workspace"
             ],
             "title": "Autonomy Mode",
@@ -39736,6 +39739,6 @@
   },
   "x-sangam-baseline-review": {
     "date": "2026-12-21",
-    "reason": "Add nullable supports_images to ChatModelInfo so the settings API reports whether a model accepts image input"
+    "reason": "Add nullable supports_images to ChatModelInfo and the private chat autonomy mode"
   }
 }

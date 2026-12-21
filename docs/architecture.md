@@ -6,9 +6,11 @@ the same revision-aware API. Document edits carry an actor identity, an idempote
 revision or an HTTP precondition.
 
 Chat proposes edits to existing documents. Review mode leaves them pending for
-human review. YOLO mode attempts to apply chat proposals and runs supported
-effects without approval prompts, subject to the same authorization and revision
-checks. Scoped API tokens can write directly within their grants.
+human review. Private mode attempts to apply chat proposals and runs private
+effects without approval prompts, but still asks before publication readers
+would see a change. YOLO mode never asks. Every mode applies the same
+authorization and revision checks. Scoped API tokens can write directly within
+their grants.
 
 ## Core concepts
 
@@ -262,9 +264,11 @@ Grounding tools search the workspace, read documents, inspect organization
 metadata, and draft revision-pinned proposals. Organization plans and direct
 explorer actions share one preflight and execution path behind
 `WorkspaceAccessService`. Neither chat nor the browser writes SQLite or files
-directly. Review mode pauses each durable effect for an exact decision. YOLO mode applies
-chat proposals and executes effects, including publication, when actor, scope,
-revision, and path checks pass. See [chat-capabilities.md](chat-capabilities.md)
+directly. Review mode pauses each durable effect for an exact decision. Private mode
+applies chat proposals and executes private effects, and pauses publishing and any other
+change that publication readers would see. YOLO mode applies chat proposals and executes
+effects, including publication. All of them require actor, scope, revision, and path checks
+to pass. See [chat-capabilities.md](chat-capabilities.md)
 and the [capability lifecycle diagram](assets/chat-capability-lifecycle.html)
 for details, and [operations/integrations.md](operations/integrations.md) for
 provider setup.

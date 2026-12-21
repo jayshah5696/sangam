@@ -16,6 +16,9 @@ just eval-chat-yolo     # same tasks in no-prompt YOLO mode
 just eval-chat-policy   # credential-free deterministic policy and lifecycle tests
 ```
 
+There is no recipe for Private mode. Pass `--autonomy-mode private` to
+`scripts/run_chat_evals.py` to run the dataset in it.
+
 `just eval-chat` runs `openai/gpt-5.6-luna` with `medium` reasoning effort in
 exact review mode. `just eval-chat-yolo` runs the same dataset in workspace YOLO
 mode and verifies the resulting files, metadata, and publications. Both recipes
@@ -63,7 +66,7 @@ case.
 Production code resolves capabilities, builds instructions, pins turn context,
 pauses on durable effects, and persists run evidence. Review cases stop at a
 pending effect unless the item explicitly sets `decision` to `approve` or
-`deny`. YOLO cases resume with the stored result through
+`deny`. Effects that the permission mode approves resume with the stored result through
 `threads.add_client_tool_output`. The runner never fabricates an effect result.
 
 ## Conversation and limit cases
@@ -195,8 +198,8 @@ Aggregate metrics:
 Each result lists the checks that failed. The dataset defines the check keys
 for each task. Common keys include the following.
 
-- `proposal_status_by_mode`: Review produced a pending proposal; YOLO applied it
-  and matched the persisted document revision.
+- `proposal_status_by_mode`: Review produced a pending proposal; Private and
+  YOLO applied it and matched the persisted document revision.
 - `content_contains` / `content_not_contains`: Substring checks on resolved
   proposal content.
 - `faq_heading_before_training_plan`: Structural ordering check for edits.
@@ -210,11 +213,12 @@ for each task. Common keys include the following.
 - `project_has_document:<project>:<path>`: Stored project membership.
 - `effect_requested_once:<capability>`: The assistant did not repeat a request.
 - `answer_max_words:<n>`: Length limit on the final answer.
-- `effect_status_by_mode`: Review left a pending effect; workspace mode
-  completed eligible private effects.
+- `effect_status_by_mode`: Review left a pending effect. Private mode completed
+  private writes and left publication effects pending. Workspace mode completed
+  both.
 - `organization_kind` / `organization_path`: Stored organization plan contents.
 - `workspace_path_by_mode` / `workspace_tag_by_mode`: Persisted state changed
-  only in workspace mode.
+  only in private and workspace modes.
 
 The runner records `variant` (`patched` or `full-replace`) by inspecting whether
 `ProposeUpdateInput` defines a `mode` field, keeping cross-version runs
@@ -236,7 +240,7 @@ latency differences on edit tasks reproduce more reliably.
 | `--web-off` | Serve no web tools to reproduce behavior with web research disabled. |
 | `--model ID` | OpenRouter model slug under test (default `openai/gpt-5.6-luna`). |
 | `--reasoning-effort PRESET` | Reasoning preset (`none`, `low`, `medium`, `high`, `xhigh`, `max`; default `medium`). |
-| `--autonomy-mode MODE` | Exact `review` mode or no-prompt `workspace` YOLO mode. |
+| `--autonomy-mode MODE` | Exact `review` mode, `private` mode that asks before publishing, or no-prompt `workspace` YOLO mode. |
 | `--judge-model ID` | Grade external claim support with a separate OpenRouter model. |
 | `--judge-cases PATH` | Compare the source judge against reference cases JSON (requires `--judge-model`). |
 | `--baseline-ref REF` | Run the retrieval check from a Git ref on the same judge cases (requires `--judge-cases`, which requires `--judge-model`). |

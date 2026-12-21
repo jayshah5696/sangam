@@ -17,7 +17,8 @@ Document edits carry an actor identity, an idempotency key, and a revision
 guard. A stale edit returns a conflict or failed precondition. The activity
 ledger records workspace mutations and agent reads. Chat suggests edits to
 existing documents as proposals. Review mode leaves them pending for review.
-YOLO mode can apply them under the requester's authority.
+Private mode applies them and asks only before publication readers would see a
+change. YOLO mode can apply them without that question.
 
 [![Sangam demo: project research, exact citations, proposal review, publishing, MCP, and activity](./docs/assets/sangam-overview.gif)](https://github.com/jayshah5696/sangam/blob/68fb243e0b2e2e9953ad50520050b0fb40a31872/docs/assets/sangam-overview.mp4)
 

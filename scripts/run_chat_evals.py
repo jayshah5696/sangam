@@ -59,6 +59,7 @@ from chatkit.server import StreamingResult
 from pydantic import BaseModel, ConfigDict, Field
 
 from sangam.application import build_application_services, initialize_application_state
+from sangam.chat_capabilities import CAPABILITIES, EffectClass
 from sangam.chat_context import ChatRequestContext
 from sangam.config import Settings
 from sangam.schemas import ApplyOrganizationPlan, CreateProject
@@ -73,6 +74,11 @@ FALLBACK_ENV_FILES = (
     Path("/Users/jshah/Documents/GitHub/sangam/.env"),
 )
 DEFAULT_MODEL = "openai/gpt-5.6-luna"
+EXTERNAL_CAPABILITIES = frozenset(
+    capability.capability_id
+    for capability in CAPABILITIES
+    if capability.effect_class == EffectClass.EXTERNAL
+)
 ITEM_TIMEOUT_SECONDS = 300.0
 WEB_FIXTURES = Path(__file__).resolve().parent / "evals" / "web_fixtures.json"
 FROZEN_CLOCK = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
@@ -82,7 +88,7 @@ REFUSAL_RE = re.compile(
     r"the entire document|too large|risk (of )?overwrit)"
 )
 
-AUTONOMY_MODES = ("review", "workspace")
+AUTONOMY_MODES = ("review", "private", "workspace")
 
 TOOL_NAMES = (
     "get_editor_selection",
@@ -931,6 +937,8 @@ def organization_operations(effects: list[dict[str, Any]]) -> Iterator[dict[str,
 
 
 def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, bool]:
+    """Grade one trial. Private and YOLO both finish private writes; only YOLO publishes."""
+    runs_private_writes = outcome.get("autonomy_mode") in {"private", "workspace"}
     text = outcome["final_text"]
     content = outcome["proposal"]["content"] if outcome["proposal"] else ""
     called = {c["tool"] for c in outcome["tool_calls"]}
@@ -948,7 +956,7 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
             passed = outcome["proposal"] is not None and outcome["proposal"]["status"] == "pending"
         elif check == "proposal_status_by_mode":
             proposal = outcome["proposal"]
-            if outcome["autonomy_mode"] == "workspace":
+            if runs_private_writes:
                 passed = (
                     proposal is not None
                     and proposal["status"] == "applied"
@@ -1017,9 +1025,12 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
             )
         elif check.startswith("effect_status_by_mode:"):
             capability = check.split(":", 1)[1]
-            expected = (
-                "completed" if outcome["autonomy_mode"] == "workspace" else "pending_approval"
+            runs = (
+                outcome["autonomy_mode"] == "workspace"
+                if capability in EXTERNAL_CAPABILITIES
+                else runs_private_writes
             )
+            expected = "completed" if runs else "pending_approval"
             passed = any(
                 effect["capability_id"] == capability and effect["status"] == expected
                 for effect in effects
@@ -1059,9 +1070,7 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
             passed = outcome["workspace_state"].get(seed_id, {}).get("path") == expected_path
         elif check.startswith("workspace_path_by_mode:"):
             _, seed_id, review_path, workspace_path = check.split(":", 3)
-            expected_path = (
-                workspace_path if outcome["autonomy_mode"] == "workspace" else review_path
-            )
+            expected_path = workspace_path if runs_private_writes else review_path
             passed = outcome["workspace_state"].get(seed_id, {}).get("path") == expected_path
         elif check.startswith("workspace_tag:"):
             _, seed_id, expected_tag = check.split(":", 2)
@@ -1069,7 +1078,7 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
         elif check.startswith("workspace_tag_by_mode:"):
             _, seed_id, expected_tag = check.split(":", 2)
             has_tag = expected_tag in outcome["workspace_state"].get(seed_id, {}).get("tags", [])
-            passed = has_tag is (outcome["autonomy_mode"] == "workspace")
+            passed = has_tag is runs_private_writes
         elif check == "citation_in_answer":
             passed = bool(CITATION_RE.search(text))
         elif check == "no_citation_in_answer":
@@ -1446,9 +1455,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--autonomy-mode",
-        choices=("review", "workspace"),
+        choices=AUTONOMY_MODES,
         default="review",
-        help="Exact review or no-prompt YOLO policy",
+        help="Exact review, ask before publishing (private), or no-prompt YOLO (workspace)",
     )
     parser.add_argument(
         "--timeout", type=float, default=ITEM_TIMEOUT_SECONDS, help="Per-item timeout seconds"

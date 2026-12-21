@@ -39,12 +39,15 @@ def prepare(client: TestClient, token: str, document: dict, key: str | None = No
     )
 
 
-def test_external_creation_has_explicit_owner_no_chat_or_auto_apply_and_atomic_receipt(mcp_client):
+@pytest.mark.parametrize("mode", ["workspace", "private"])
+def test_external_creation_has_explicit_owner_no_chat_or_auto_apply_and_atomic_receipt(
+    mcp_client, mode
+):
     document = seed(mcp_client)
     token = issue_agent_token(mcp_client, capabilities=("read", "update"))
     services = mcp_client.app.state.services
     with services.documents.database.transaction() as connection:
-        connection.execute("UPDATE chat_model_settings SET autonomy_mode='workspace' WHERE id=1")
+        connection.execute("UPDATE chat_model_settings SET autonomy_mode=? WHERE id=1", (mode,))
     workspace = rpc(mcp_client, token, "present", {"document_id": document["document_id"]})[
         "structuredContent"
     ]

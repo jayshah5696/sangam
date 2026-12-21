@@ -359,9 +359,9 @@ request
 Request contract:
 
 - **Shared runtime:** Runs through the normal ChatKit pipeline, admission
-  limits, tool permissions, and review policy. YOLO can apply a chat proposal
-  from an assistant request. Direct `proposals.create` calls create pending
-  proposals for explicit review in either mode.
+  limits, tool permissions, and review policy. Private and YOLO modes can apply
+  a chat proposal from an assistant request. Direct `proposals.create` calls
+  create pending proposals for explicit review in every mode.
 - **Bounded waiting:** Default wait returns immediately; maximum wait is 2
   seconds. Accepted work continues after `execute` finishes or disconnects.
 - **Polling and resources:** Retain `request_key` and `conversation_id`. Inspect
@@ -435,7 +435,7 @@ grants (without requiring `inference`):
   Also exposed at `sangam://proposal/{proposal_id}`.
 - `proposals_create(...)`: Creates an owned suggestion against an exact
   `expected_revision_id` with `summary`, full `content`, `operation_key`, and
-  optional rationale/citations. Never auto-applies, even in YOLO mode.
+  optional rationale/citations. Never auto-applies, in any permission mode.
 - `proposals_apply(...)`: Commits exact reviewed `content` against
   `expected_revision_id` using `operation_key`, honoring Sangam's apply
   reservation and returning `applied_revision_id`. Stale bases conflict instead
