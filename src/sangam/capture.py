@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -83,7 +82,12 @@ class CaptureService:
         project_id: str | None = None,
         idempotency_key: str,
     ) -> Document:
-        """Fetch URL with SSRF guards and persist as an Inbox document or imported PDF."""
+        """Fetch URL with SSRF guards and persist as an Inbox document or imported PDF.
+
+        A missing or forbidden project is refused before anything is fetched or created.
+        """
+        if project_id:
+            self.projects.get_project(project_id, principal)
         response = self.client.fetch(url)
         now = datetime.now(UTC)
 
@@ -139,11 +143,10 @@ class CaptureService:
             )
 
         if project_id:
-            with contextlib.suppress(Exception):
-                self.projects.add_document(
-                    principal,
-                    project_id,
-                    AddProjectDocument(document_id=document.document_id, role="source"),
-                )
+            self.projects.add_document(
+                principal,
+                project_id,
+                AddProjectDocument(document_id=document.document_id, role="source"),
+            )
 
         return document

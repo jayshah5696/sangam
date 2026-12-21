@@ -8,7 +8,7 @@ import pytest
 from conftest import headers, issue_agent_token
 from fastapi.testclient import TestClient
 
-from sangam.errors import ValidationError
+from sangam.errors import ConflictError, ValidationError
 from sangam.ssrf_client import (
     SafeCaptureClient,
     SafeCaptureResponse,
@@ -377,3 +377,67 @@ def test_capture_url_attaches_to_project(client: TestClient) -> None:
         proj_docs = get_proj.json()["documents"]
         doc_ids = [d["document_id"] for d in proj_docs]
         assert captured_doc_id in doc_ids
+
+
+def _article_response(url: str = "https://example.com/article") -> SafeCaptureResponse:
+    body = (
+        b"<html><head><title>Article</title><style>.hidden-style{}</style></head><body>"
+        b"<h2>Section</h2><script>hiddenScript()</script>"
+        b"<noscript>hidden noscript</noscript><ul><li>Point</li></ul></body></html>"
+    )
+    return SafeCaptureResponse(
+        original_url=url,
+        final_url=url,
+        content_type="text/html",
+        body=body,
+        title="Article",
+        content_hash=hashlib.sha256(body).hexdigest(),
+        fetch_time="2026-10-03T23:00:00Z",
+    )
+
+
+def test_capture_converts_html_to_clean_markdown(client: TestClient) -> None:
+    with patch("sangam.capture.SafeCaptureClient.fetch", return_value=_article_response()):
+        response = client.post(
+            "/api/v1/captures/url",
+            headers=headers("cap-clean"),
+            json={"url": "https://example.com/article"},
+        )
+    assert response.status_code == 201
+    content = response.json()["content"]
+    assert "## Section" in content
+    assert "- Point" in content
+    assert "hidden" not in content
+
+
+def test_capture_into_unknown_project_fetches_and_creates_nothing(client: TestClient) -> None:
+    before = client.get("/api/v1/documents").json()
+    with patch("sangam.capture.SafeCaptureClient.fetch") as mock_fetch:
+        response = client.post(
+            "/api/v1/captures/url",
+            headers=headers("cap-missing-project"),
+            json={"url": "https://example.com/article", "project_id": "missing"},
+        )
+    assert response.status_code == 404
+    assert "missing" in response.json()["error"]["message"]
+    mock_fetch.assert_not_called()
+    assert client.get("/api/v1/documents").json() == before
+
+
+def test_capture_reports_a_failed_project_attachment(client: TestClient) -> None:
+    project_id = client.post(
+        "/api/v1/projects", json={"name": "Captures"}, headers=headers("attach-project")
+    ).json()["project_id"]
+    projects = client.app.state.services.projects
+    failure = ConflictError("Project changed. Reload before saving.")
+    with (
+        patch("sangam.capture.SafeCaptureClient.fetch", return_value=_article_response()),
+        patch.object(projects, "add_document", side_effect=failure),
+    ):
+        response = client.post(
+            "/api/v1/captures/url",
+            headers=headers("cap-attach-failure"),
+            json={"url": "https://example.com/article", "project_id": project_id},
+        )
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "Project changed. Reload before saving."
