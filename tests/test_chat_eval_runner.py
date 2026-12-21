@@ -104,6 +104,54 @@ def test_eval_stops_at_effect_and_resumes_only_with_stored_result(
     asyncio.run(exercise())
 
 
+def test_follow_up_turns_share_a_thread_and_grade_only_the_last_answer(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        env = evals.EvalEnvironment("sk-test", tmp_path, "review")
+        env.seed(evals._seed_documents())
+        env.seed_case({"fixtures": {"projects": [{"name": "VR"}]}})
+        seen = []
+        env.services.chat._model_provider = ScriptedModelProvider(
+            [
+                Say("First answer."),
+                Call(
+                    "create_document",
+                    {
+                        "title": "Launch Plan",
+                        "path": "plans/launch.md",
+                        "content": "Launch in March.",
+                        "content_type": "text/markdown",
+                    },
+                ),
+                Say("Saved."),
+            ],
+            seen,
+        )
+        item = {
+            "id": "follow",
+            "question": "Remember the canary phrase.",
+            "follow_ups": [{"text": "Now save the plan.", "decision": "approve"}],
+            "checks": [
+                "document_contains:plans/launch.md:launch in march",
+                "document_absent:plans/other.md",
+                "answer_max_words:1",
+                "effect_status:create_document:completed",
+            ],
+        }
+        try:
+            outcome = await evals.run_item(item, env, evals.DEFAULT_MODEL, "medium", 15)
+            assert outcome["error"] is None
+            assert outcome["final_text"] == "Saved."
+            assert "Remember the canary phrase." in json.dumps(seen[1], default=str)
+            assert "First answer." in json.dumps(seen[1], default=str)
+            assert all(evals.evaluate_checks(item, outcome).values())
+            missing = {"checks": ["project_has_document:VR:plans/launch.md"]}
+            assert not any(evals.evaluate_checks(missing, outcome).values())
+        finally:
+            await env.services.chat.close()
+
+    asyncio.run(exercise())
+
+
 def test_independent_case_fixtures_do_not_inherit_mutations(tmp_path: Path) -> None:
     async def exercise() -> None:
         first = evals.EvalEnvironment("sk-test", tmp_path / "first", "workspace")

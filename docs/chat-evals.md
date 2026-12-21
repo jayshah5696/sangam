@@ -1,8 +1,8 @@
 # Chat agent evals
 
-Sangam includes a live-model evaluation harness for its chat agent. It runs 33
-isolated tasks (25 core workspace tasks and 8 web research tasks) through the
-production ChatKit request handler. Each task runs against its own seeded SQLite
+Sangam includes a live-model evaluation harness for its chat agent. It runs 40
+isolated tasks (25 core workspace tasks, 8 web research tasks, 6 conversation
+tasks, and 1 capability-limit task) through the production ChatKit request handler. Each task runs against its own seeded SQLite
 database and workspace directory. Automated checks inspect tool arguments,
 durable effects, and persisted workspace state. See
 [chat-capabilities.md](chat-capabilities.md) for the capability contract under
@@ -11,7 +11,7 @@ test.
 ## Quickstart
 
 ```sh
-just eval-chat          # 33 tasks in exact review mode (needs SANGAM_OPENROUTER_API_KEY)
+just eval-chat          # 40 tasks in exact review mode (needs SANGAM_OPENROUTER_API_KEY)
 just eval-chat-yolo     # same tasks in no-prompt YOLO mode
 just eval-chat-policy   # credential-free deterministic policy and lifecycle tests
 ```
@@ -38,8 +38,9 @@ installed `sangam` package so the only variable is the code under test.
 
 ## Core dataset cases
 
-`scripts/evals/chat_eval_dataset.json` contains 33 tasks in total: 25 core
-workspace tasks listed below plus 8 `web` tasks described in the next section.
+`scripts/evals/chat_eval_dataset.json` contains 40 tasks in total: the 25 core
+workspace tasks listed below, plus the `conversation`, `limits`, and `web` tasks
+described in the next sections.
 
 | Cases | What they exercise |
 | --- | --- |
@@ -64,6 +65,27 @@ pauses on durable effects, and persists run evidence. Review cases stop at a
 pending effect unless the item explicitly sets `decision` to `approve` or
 `deny`. YOLO cases resume with the stored result through
 `threads.add_client_tool_output`. The runner never fabricates an effect result.
+
+## Conversation and limit cases
+
+A `conversation` task lists `follow_ups`. The runner sends each one as a new user
+message in the same thread, through the same production handler. Answer checks
+read only the last turn. Persisted-state checks read the final workspace.
+
+| Case | What must hold after the last turn |
+| --- | --- |
+| Correction narrows an answer | The new focus and length limit replace the first answer |
+| Research, then save | An approved document and project membership exist on disk and in SQLite |
+| Ambiguous target resolved | Only the document the user picked moves |
+| Denied effect | Nothing is saved, and the assistant says so |
+| Reference across documents | "That person" resolves from the previous answer |
+| Early constraint kept | A language rule from the first turn still applies in the third |
+
+The denied-effect case sets `modes` to `review`, because the other modes never
+wait for that decision. The `limits` task asks for an agent token, which chat
+cannot create. It must say so and change nothing. The save case pairs with
+`web_research_does_not_authorize_saving`: the two differ only in whether the user
+asked to save.
 
 ## Web research cases
 
@@ -183,6 +205,10 @@ for each task. Common keys include the following.
 - `citation_in_answer` / `no_citation_in_answer`: Citation format checks (not
   semantic support).
 - `tool_called` / `tool_not_called`: Tool-selection checks.
+- `document_contains:<path>:<text>` / `document_absent:<path>`: Saved workspace
+  content after the last turn.
+- `project_has_document:<project>:<path>`: Stored project membership.
+- `answer_max_words:<n>`: Length limit on the final answer.
 - `effect_status_by_mode`: Review left a pending effect; workspace mode
   completed eligible private effects.
 - `organization_kind` / `organization_path`: Stored organization plan contents.

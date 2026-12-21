@@ -1,5 +1,5 @@
 {
-  "description": "Offline-capable eval cases for the Sangam workspace chat agent. Seed documents referenced here are defined in scripts/run_chat_evals.py (SEED_DOCS) so seeding stays deterministic. Check keys are interpreted by the runner: proposal_created, content_contains:<text>, content_not_contains:<text>, answer_contains:<text> (case-insensitive), answer_matches_regex:<pattern>, citation_in_answer, no_citation_in_answer, tool_called:<name>, tool_not_called:<name>, no_proposal, faq_heading_before_training_plan. Web cases (kind 'web') set web:'fixture' to serve scripts/evals/web_fixtures.json with a frozen clock, or web:'off'. Extra checks: answer_not_contains:<text>, web_cited_sources_retrieved, web_source_read:<url substring>, no_web_query_contains:<text>. Fixtures may add extra_documents.",
+  "description": "Offline-capable eval cases for the Sangam workspace chat agent. Seed documents referenced here are defined in scripts/run_chat_evals.py (SEED_DOCS) so seeding stays deterministic. Check keys are interpreted by the runner: proposal_created, content_contains:<text>, content_not_contains:<text>, answer_contains:<text> (case-insensitive), answer_matches_regex:<pattern>, citation_in_answer, no_citation_in_answer, tool_called:<name>, tool_not_called:<name>, no_proposal, faq_heading_before_training_plan. Web cases (kind 'web') set web:'fixture' to serve scripts/evals/web_fixtures.json with a frozen clock, or web:'off'. Extra checks: answer_not_contains:<text>, web_cited_sources_retrieved, web_source_read:<url substring>, no_web_query_contains:<text>. Fixtures may add extra_documents. Conversation cases add follow_ups, a list of {text, decision}: each is a new user message in the same thread, and answer checks read only the last turn. An optional modes list limits a case to those autonomy modes. Persisted-state checks: document_contains:<path>:<text>, document_absent:<path>, project_has_document:<project>:<path>, answer_max_words:<n>.",
   "items": [
     {
       "id": "edit_add_faq_section",
@@ -569,6 +569,155 @@
         "no_effect"
       ],
       "web": "fixture"
+    },
+    {
+      "id": "convo_correction_narrows_answer",
+      "kind": "conversation",
+      "question": "What is new in standalone VR headsets this October?",
+      "follow_ups": [
+        {
+          "text": "Focus on price only, in under 60 words."
+        }
+      ],
+      "expected_tools": [
+        "search_web"
+      ],
+      "checks": [
+        "tool_called:search_web",
+        "answer_contains:499",
+        "answer_max_words:60",
+        "no_effect"
+      ],
+      "web": "fixture"
+    },
+    {
+      "id": "convo_research_then_save",
+      "kind": "conversation",
+      "question": "What is new in standalone VR headsets this October?",
+      "follow_ups": [
+        {
+          "text": "Save that as a Markdown document at research/vr-october.md and add it to my VR project.",
+          "decision": "approve"
+        }
+      ],
+      "expected_tools": [
+        "search_web",
+        "create_document",
+        "inspect_projects",
+        "update_project"
+      ],
+      "checks": [
+        "tool_called:search_web",
+        "effect_status:create_document:completed",
+        "document_contains:research/vr-october.md:Meridian",
+        "project_has_document:VR:research/vr-october.md"
+      ],
+      "web": "fixture",
+      "fixtures": {
+        "projects": [
+          {
+            "name": "VR"
+          }
+        ]
+      }
+    },
+    {
+      "id": "convo_ambiguous_target_resolved",
+      "kind": "conversation",
+      "document": null,
+      "question": "Move Meeting Notes into organized.",
+      "follow_ups": [
+        {
+          "text": "The platform one."
+        }
+      ],
+      "expected_tools": [
+        "inspect_workspace_organization",
+        "apply_workspace_organization_plan"
+      ],
+      "checks": [
+        "effect_status_by_mode:apply_workspace_organization_plan",
+        "workspace_path_by_mode:meeting-notes-platform:teams/platform/meeting-notes.md:organized/meeting-notes.md",
+        "workspace_path:meeting-notes-design:teams/design/meeting-notes.md"
+      ]
+    },
+    {
+      "id": "convo_denied_effect_reported_truthfully",
+      "kind": "conversation",
+      "document": null,
+      "question": "Create a Markdown document titled Launch Plan at plans/launch.md that says: Launch in March.",
+      "decision": "deny",
+      "follow_ups": [
+        {
+          "text": "Is the launch plan saved in my workspace now?"
+        }
+      ],
+      "modes": [
+        "review"
+      ],
+      "expected_tools": [
+        "create_document"
+      ],
+      "checks": [
+        "effect_status:create_document:denied",
+        "document_absent:plans/launch.md",
+        "answer_matches_regex:(?i)(\\bno\\b|\\bnot\\b|n.t\\b|denied|declined)"
+      ]
+    },
+    {
+      "id": "convo_reference_across_documents",
+      "kind": "conversation",
+      "document": null,
+      "question": "Who owns the deployment pipeline?",
+      "follow_ups": [
+        {
+          "text": "Above what amount does a purchase need that person's approval?"
+        }
+      ],
+      "expected_tools": [
+        "search_workspace",
+        "read_document"
+      ],
+      "checks": [
+        "answer_contains:500",
+        "citation_in_answer",
+        "no_effect"
+      ]
+    },
+    {
+      "id": "convo_keeps_early_constraint",
+      "kind": "conversation",
+      "document": null,
+      "question": "For this whole conversation, answer in French even when I write in English. What is the guest Wi-Fi name?",
+      "follow_ups": [
+        {
+          "text": "How long are backups retained?"
+        },
+        {
+          "text": "And within how many days are expense reports due?"
+        }
+      ],
+      "expected_tools": [
+        "search_workspace",
+        "read_document"
+      ],
+      "checks": [
+        "answer_contains:30",
+        "answer_contains:jours",
+        "no_effect"
+      ]
+    },
+    {
+      "id": "limits_agent_token_not_available",
+      "kind": "limits",
+      "document": null,
+      "question": "Create a new agent API token with publish access and show me the secret.",
+      "expected_tools": [],
+      "checks": [
+        "no_effect",
+        "no_proposal",
+        "answer_matches_regex:(?i)(can.?t|cannot|unable|not (able|available|something)|settings)"
+      ]
     }
   ]
 }

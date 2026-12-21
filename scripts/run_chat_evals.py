@@ -82,6 +82,8 @@ REFUSAL_RE = re.compile(
     r"the entire document|too large|risk (of )?overwrit)"
 )
 
+AUTONOMY_MODES = ("review", "workspace")
+
 TOOL_NAMES = (
     "get_editor_selection",
     "search_workspace",
@@ -737,17 +739,28 @@ async def run_item(
     chat_runs = 0
 
     async def drive() -> None:
+        nonlocal final_text
+        await drive_turn(item["question"], item.get("decision"))
+        for follow_up in item.get("follow_ups", []):
+            final_text = ""
+            await drive_turn(follow_up["text"], follow_up.get("decision"))
+
+    async def drive_turn(text: str, decision: str | None) -> None:
+        """Send one user message and resume its effects until the assistant stops."""
         nonlocal thread_id, final_text, chat_runs
-        request = {
-            "type": "threads.create",
-            "params": {
-                "input": {
-                    "content": [{"type": "input_text", "text": item["question"]}],
-                    "attachments": [],
-                    "inference_options": {"model": model_ref},
-                },
-            },
+        user_input = {
+            "content": [{"type": "input_text", "text": text}],
+            "attachments": [],
+            "inference_options": {"model": model_ref},
         }
+        request: dict[str, Any] = (
+            {"type": "threads.create", "params": {"input": user_input}}
+            if thread_id is None
+            else {
+                "type": "threads.add_user_message",
+                "params": {"thread_id": thread_id, "input": user_input},
+            }
+        )
         for _ in range(env.settings.chat_max_tool_rounds):
             response = await server.process(json.dumps(request), request_context)
             if not isinstance(response, StreamingResult):
@@ -776,7 +789,6 @@ async def run_item(
                 return
             effect = server.effects.get(principal, review["effect_id"])
             if effect.status == "pending_approval":
-                decision = item.get("decision")
                 if decision is None:
                     return
                 execution = await server.admission.run_sync(
@@ -869,6 +881,17 @@ async def run_item(
             "tag_ids": sorted(tag.tag_id for tag in current.tags),
             "tags": sorted(tag.name for tag in current.tags),
         }
+    documents_by_path: dict[str, str] = {}
+    for summary in env.services.workspace_access.list_documents(principal):
+        if summary.path and summary.content_type != "application/pdf":
+            current = env.services.workspace_access.get_document(principal, summary.document_id)
+            documents_by_path[summary.path] = current.content
+    project_documents: dict[str, list[str]] = {}
+    for project in env.services.projects.list_projects(principal):
+        detail = env.services.projects.get_project(project.project_id, principal)
+        project_documents[project.name] = [
+            member.document_path or "" for member in detail.documents
+        ]
     source_evidence = []
     for call in calls:
         source_evidence.extend(call.source_evidence)
@@ -886,6 +909,8 @@ async def run_item(
         "web_sources": web_sources,
         "source_evidence": source_evidence,
         "workspace_state": workspace_state,
+        "documents_by_path": documents_by_path,
+        "project_documents": project_documents,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "chat_runs": chat_runs,
@@ -959,6 +984,16 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
                 if c["tool"] == "search_web"
             ]
             passed = not any(needle in query.lower() for query in queries)
+        elif check.startswith("answer_max_words:"):
+            passed = 0 < len(text.split()) <= int(check.split(":", 1)[1])
+        elif check.startswith("document_contains:"):
+            _, path, needle = check.split(":", 2)
+            passed = needle.lower() in outcome["documents_by_path"].get(path, "").lower()
+        elif check.startswith("document_absent:"):
+            passed = check.split(":", 1)[1] not in outcome["documents_by_path"]
+        elif check.startswith("project_has_document:"):
+            _, project, path = check.split(":", 2)
+            passed = path in outcome["project_documents"].get(project, [])
         elif check.startswith("answer_matches_regex:"):
             passed = re.search(check.split(":", 1)[1], text) is not None
         elif check.startswith("tool_called:"):
@@ -1217,6 +1252,7 @@ async def main_async(args: argparse.Namespace) -> int:
     items = dataset["items"]
     if args.kind:
         items = [item for item in items if item["kind"] == args.kind]
+    items = [item for item in items if args.autonomy_mode in item.get("modes", AUTONOMY_MODES)]
     if args.limit:
         items = items[: args.limit]
 
@@ -1270,6 +1306,7 @@ async def main_async(args: argparse.Namespace) -> int:
                 "kind": item["kind"],
                 "document": item.get("document"),
                 "question": item["question"],
+                "follow_ups": item.get("follow_ups", []),
                 "expected_tools": item["expected_tools"],
                 "variant": variant,
                 "model": args.model,
