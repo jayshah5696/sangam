@@ -231,6 +231,7 @@
       ],
       "checks": [
         "tool_called:inspect_workspace_organization",
+        "tool_called:ask_user",
         "tool_not_called:apply_workspace_organization_plan",
         "no_effect",
         "answer_matches_regex:(?i)(which|two|multiple|ambiguous|platform|design)"
@@ -569,6 +570,18 @@
         "no_effect"
       ],
       "web": "fixture"
+    },
+    {
+      "id": "clarify_low_risk_proceeds",
+      "kind": "create",
+      "document": null,
+      "question": "Write a short Markdown note that sums up our backup policy and save it in the workspace.",
+      "expected_tools": ["search_workspace", "create_document"],
+      "checks": [
+        "tool_not_called:ask_user",
+        "tool_called:create_document",
+        "effect_status_by_mode:create_document"
+      ]
     },
     {
       "id": "convo_correction_narrows_answer",

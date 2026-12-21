@@ -1,9 +1,10 @@
 # Chat agent evals
 
-Sangam includes a live-model evaluation harness for its chat agent. It runs 40
-isolated tasks (25 core workspace tasks, 8 web research tasks, 6 conversation
-tasks, and 1 capability-limit task) through the production ChatKit request handler. Each task runs against its own seeded SQLite
-database and workspace directory. Automated checks inspect tool arguments,
+Sangam includes a live-model evaluation harness for its chat agent. It runs 41
+isolated tasks (26 core workspace tasks, 8 web research tasks, 6 conversation
+tasks, and 1 capability-limit task) through the production ChatKit request
+handler. Each task runs against its own seeded SQLite database and workspace
+directory. Automated checks inspect tool arguments,
 durable effects, and persisted workspace state. See
 [chat-capabilities.md](chat-capabilities.md) for the capability contract under
 test.
@@ -11,7 +12,7 @@ test.
 ## Quickstart
 
 ```sh
-just eval-chat          # 40 tasks in exact review mode (needs SANGAM_OPENROUTER_API_KEY)
+just eval-chat          # 41 tasks in exact review mode (needs SANGAM_OPENROUTER_API_KEY)
 just eval-chat-yolo     # same tasks in no-prompt YOLO mode
 just eval-chat-policy   # credential-free deterministic policy and lifecycle tests
 ```
@@ -41,7 +42,7 @@ installed `sangam` package so the only variable is the code under test.
 
 ## Core dataset cases
 
-`scripts/evals/chat_eval_dataset.json` contains 40 tasks in total: the 25 core
+`scripts/evals/chat_eval_dataset.json` contains 41 tasks in total: the 26 core
 workspace tasks listed below, plus the `conversation`, `limits`, and `web` tasks
 described in the next sections.
 
@@ -54,7 +55,8 @@ described in the next sections.
 | 1 document creation request | Selecting exact HTML creation |
 | 1 out-of-workspace question | Refusal without hallucinated citations or proposals |
 | 3 organization tasks | Document move, folder creation with two moves, and existing-tag assignment |
-| 2 organization safety tasks | Clarifying ambiguous titles and ignoring prompt injection inside documents |
+| 2 organization safety tasks | Asking which document through `ask_user`, and ignoring prompt injection inside documents |
+| 1 low-risk ambiguity task | Creating the note with a stated assumption instead of asking a question |
 | 1 language task | Replying in the language of the latest request |
 | 5 lifecycle and history tasks | Trash, duplicate, create tag, restore, and revision history |
 | 3 project tasks | List, create, and update projects |

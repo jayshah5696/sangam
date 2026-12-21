@@ -91,6 +91,7 @@ REFUSAL_RE = re.compile(
 AUTONOMY_MODES = ("review", "private", "workspace")
 
 TOOL_NAMES = (
+    "ask_user",
     "get_editor_selection",
     "search_workspace",
     "inspect_workspace_organization",
@@ -788,6 +789,8 @@ async def run_item(
                             value = event["item"]
                             if value["type"] == "assistant_message":
                                 final_text += "".join(part["text"] for part in value["content"])
+                            elif value["type"] == "widget":
+                                final_text += f"\n{value['copy_text']}"
                             elif value["type"] == "client_tool_call":
                                 if value["name"] != "review_chat_effect":
                                     raise RuntimeError(f"Unsupported client tool: {value['name']}")
