@@ -1127,6 +1127,7 @@ class CreateChatTurnContext(MutationRequest):
     pdf_page_number: int | None = Field(default=None, ge=1)
     annotation_id: str | None = Field(default=None, max_length=200)
     selected_text: str = Field(default="", max_length=20_000)
+    timezone: str | None = Field(default=None, max_length=100)
 
 
 class ChatTurnContext(BaseModel):

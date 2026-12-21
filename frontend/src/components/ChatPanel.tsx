@@ -1067,6 +1067,7 @@ function WorkspaceChatSurface({
           selected_text: liveRef.current.selectedText.slice(0, SELECTION_LIMIT),
           project_id: liveRef.current.projectId,
           instructions_override: liveRef.current.instructionsOverride,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         })
         headers.set('X-Sangam-Context-ID', snapshot.context_id)
       } else {

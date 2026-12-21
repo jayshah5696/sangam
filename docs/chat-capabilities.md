@@ -81,6 +81,18 @@ An answer is never an approval. It grants no permission, and every effect still
 needs its own decision. A choice on an old question only sends a new message.
 The browser ignores clicks while a response is streaming.
 
+## Dates and timezones
+
+Every run is told the current date and time, with or without web research. The
+browser sends its IANA timezone when it creates a turn context, and Sangam
+stores it with that turn. Retries and approval continuations reuse the stored
+zone. The clock itself is always the current server clock.
+
+A missing or unknown zone is ignored. The assistant then receives UTC and is
+told that the user's timezone is not known. This applies to MCP assistant
+requests, which have no browser. Sangam does not send the zone to the web search
+provider, and the model is told not to put it in a query.
+
 ## Durable effect contract
 
 Document creation, workspace organization, publication creation and updates, PDF
@@ -245,10 +257,9 @@ workspace alone.
   revalidation, and size/type caps). PDF web sources are not read yet. Page text
   is marked `untrusted_content` so it acts only as evidence, never as
   instructions.
-- **Provenance and time:** Each run records retrieved sources in
-  `chat_web_sources` with query, retrieval time, and content hash. The assistant
-  receives the server clock in UTC to resolve relative dates. Sangam has no
-  user timezone for this purpose.
+- **Provenance:** Each run records retrieved sources in `chat_web_sources`
+  with query, retrieval time, and content hash. The search provider never
+  receives the user's timezone from Sangam. See [Dates and timezones](#dates-and-timezones).
 
 ## Context, instructions, task state, and saved facts
 

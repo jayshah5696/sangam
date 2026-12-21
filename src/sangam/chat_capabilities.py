@@ -1174,12 +1174,13 @@ CAPABILITIES: tuple[ChatCapability, ...] = (
         guidance=(
             "Use search_web for current or outside facts the workspace cannot answer. "
             "Write a short public query yourself. Never put private workspace passages, "
-            "titles, names, or identifiers in a query; ask the user first if the task "
-            "needs that disclosure. Resolve relative dates such as 'this October' from the "
-            "current date in the context, and pass published_after/published_before when "
-            "the user bounds the period. Distinguish announcement dates from availability "
-            "dates. Cite only sources returned in this conversation turn, using the "
-            "`citation` URL as a Markdown link. Label older background material. Researching "
+            "titles, names, identifiers, or the user's timezone in a query; ask the user "
+            "first if the task needs that disclosure. Resolve relative dates such as "
+            "'this October' from the current date in the context, and pass "
+            "published_after/published_before when the user bounds the period. "
+            "Distinguish announcement dates from availability dates. Cite only sources "
+            "returned in this conversation turn, using the `citation` URL as a Markdown "
+            "link. Label older background material. Researching "
             "does not authorize saving or publishing."
         ),
     ),

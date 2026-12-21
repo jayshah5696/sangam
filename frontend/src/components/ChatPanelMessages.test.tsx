@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   // SAFETY: the null placeholder is replaced by the options ChatPanel passes to useChatKit.
   options: null as UseChatKitOptions | null,
   sendUserMessage: vi.fn(async () => {}),
+  createChatTurnContext: vi.fn(async () => ({ context_id: 'ctx_1' })),
 }))
 
 vi.mock('@openai/chatkit-react', () => ({
@@ -40,6 +41,7 @@ vi.mock('../api', async (original) => ({
       domain_key: 'local-dev',
     }),
     listChatProposals: async () => [],
+    createChatTurnContext: state.createChatTurnContext,
   },
 }))
 
@@ -99,5 +101,27 @@ describe('clarification choices', () => {
     await click('sangam.answer')
 
     expect(state.sendUserMessage).not.toHaveBeenCalled()
+  })
+})
+
+describe('turn context', () => {
+  it('tells the server the browser timezone when a turn starts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}')),
+    )
+    await mountChat()
+
+    await act(async () => {
+      const api = state.options?.api
+      if (api && 'fetch' in api) {
+        await api.fetch?.('/api/v1/chatkit', { method: 'POST', body: '{"type":"threads.create"}' })
+      }
+    })
+
+    expect(state.createChatTurnContext).toHaveBeenCalledWith(
+      expect.objectContaining({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    )
+    vi.unstubAllGlobals()
   })
 })

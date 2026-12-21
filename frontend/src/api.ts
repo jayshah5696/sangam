@@ -805,6 +805,7 @@ export const api = {
     selected_text: string
     project_id?: string | null
     instructions_override?: string
+    timezone?: string
   }): Promise<z.infer<typeof chatTurnContextSchema>> {
     return chatTurnContextSchema.parse(
       await request('/chat/contexts', { method: 'POST', body: JSON.stringify(input) }),

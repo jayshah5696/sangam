@@ -504,6 +504,7 @@ export const createChatTurnContextSchema = z.object({
   project_id: z.string().min(1).max(200).nullish(),
   revision_id: z.string().max(200).nullish(),
   selected_text: z.string().max(20000).optional().default(''),
+  timezone: z.string().max(100).nullish(),
 })
 
 export type CreateChatTurnContext = z.infer<typeof createChatTurnContextSchema>

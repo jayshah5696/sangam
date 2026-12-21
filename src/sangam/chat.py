@@ -43,7 +43,7 @@ from sangam.chat_capabilities import (
 from sangam.chat_context import AgentRunContext, ChatRequestContext
 from sangam.chat_continuity import ChatContinuityService, TaskDraft, task_draft_schema
 from sangam.chat_effects import ChatEffectService
-from sangam.chat_evidence import ChatEvidenceRepository
+from sangam.chat_evidence import ChatEvidenceRepository, usable_zone
 from sangam.chat_models import CatalogModel, ChatModelCatalog
 from sangam.chat_profiles import ChatProfileService
 from sangam.chat_proposals import ChatProposalRepository, ChatProposalService
@@ -428,6 +428,11 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             runtime = await self.admission.run_sync(self.runtime_config)
             raise CustomStreamError(runtime.message)
         manifest = tuple(capability.manifest_item() for capability in resolved_capabilities)
+        timezone = turn_record.timezone
+        if input_user_message is None and timezone is None:
+            timezone = await self.admission.run_sync(
+                self.evidence.thread_timezone, context.principal, thread.id
+            )
         request_context = replace(
             context,
             document_id=turn_record.document_id,
@@ -439,6 +444,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             selection_digest=turn_record.selection_digest,
             pdf_page_number=turn_record.pdf_page_number,
             annotation_id=turn_record.annotation_id,
+            timezone=timezone,
         )
         page = await self.store.load_thread_items(
             thread.id,
@@ -722,7 +728,8 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             self.skills.prompt_catalog, context.principal, context.project_id, on_read=record_skill
         )
         project_context = (
-            self._web_context()
+            self._clock_context(context.timezone)
+            + self._web_context()
             + self._access_context(context.principal)
             + project_context
             + profile.prompt()
@@ -757,16 +764,27 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             "</SANGAM_CONTEXT>"
         )
 
-    def _web_context(self) -> str:
-        if self.web is None:
-            return (
-                "Outside web research is not available. For questions that need outside or "
-                "current sources, say so and offer an answer from the workspace only.\n"
-            )
+    def _clock_context(self, timezone: str | None) -> str:
+        """The server clock, shown in the turn's timezone when the browser sent a usable one."""
         now = self.clock()
+        zone = usable_zone(timezone)
+        if zone is None:
+            return (
+                f"Current date and time: {now:%A %Y-%m-%d %H:%M} UTC (server clock). "
+                "The user's timezone is not known. Use it to resolve relative dates.\n"
+            )
+        local = now.astimezone(zone)
         return (
-            f"Current date and time (UTC, server clock): {now.strftime('%Y-%m-%d %H:%M')}. "
-            "Use it to resolve relative dates. The user's timezone is not known.\n"
+            f"Current local date and time for the user: {local:%A %Y-%m-%d %H:%M} "
+            f"({timezone}, UTC{local:%:z}). Use it to resolve relative dates.\n"
+        )
+
+    def _web_context(self) -> str:
+        if self.web is not None:
+            return ""
+        return (
+            "Outside web research is not available. For questions that need outside or "
+            "current sources, say so and offer an answer from the workspace only.\n"
         )
 
     def _access_context(self, principal: Principal) -> str:

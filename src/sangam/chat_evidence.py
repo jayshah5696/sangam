@@ -6,6 +6,7 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from sangam.access import WorkspaceAccessService
 from sangam.db import Database, utc_now
@@ -16,6 +17,16 @@ from sangam.security import Principal
 
 def selection_digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def usable_zone(name: str | None) -> ZoneInfo | None:
+    """The IANA zone for a browser-supplied name, or None when it names no zone here."""
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -34,6 +45,7 @@ class TurnContextRecord:
     model_ref: str | None
     capability_manifest: tuple[dict[str, object], ...]
     created_at: str
+    timezone: str | None = None
 
 
 class ChatEvidenceRepository:
@@ -53,6 +65,7 @@ class ChatEvidenceRepository:
         selected_text: str,
         pdf_page_number: int | None = None,
         annotation_id: str | None = None,
+        timezone: str | None = None,
     ) -> TurnContextRecord:
         if entry_point not in {"workspace", "document"}:
             raise ValidationError("Unsupported chat entry point")
@@ -98,8 +111,9 @@ class ChatEvidenceRepository:
                 """
                 INSERT INTO chat_turn_contexts(
                     context_id, actor_id, entry_point, document_id, revision_id,
-                    pdf_page_number, annotation_id, selection_text, selection_digest, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    pdf_page_number, annotation_id, selection_text, selection_digest, created_at,
+                    timezone
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     context_id,
@@ -112,6 +126,7 @@ class ChatEvidenceRepository:
                     selected_text,
                     digest,
                     now,
+                    timezone if usable_zone(timezone) else None,
                 ),
             )
         return self.get_turn_context(principal, context_id)
@@ -135,6 +150,20 @@ class ChatEvidenceRepository:
         if row["actor_id"] != principal.actor_id and not principal.administrator:
             raise NotFoundError(f"Chat turn context not found for item: {user_item_id}")
         return self._context_from_row(row)
+
+    def thread_timezone(self, principal: Principal, thread_id: str) -> str | None:
+        """The newest user turn's timezone, for continuations that send no turn context."""
+        with self.database.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT context.timezone FROM chat_thread_items AS item
+                JOIN chat_turn_contexts AS context ON context.user_item_id = item.item_id
+                WHERE item.thread_id = ? AND context.actor_id = ?
+                ORDER BY item.created_at DESC, item.item_id DESC LIMIT 1
+                """,
+                (thread_id, principal.actor_id),
+            ).fetchone()
+        return row["timezone"] if row else None
 
     def attach_turn_context(
         self,
@@ -443,4 +472,5 @@ class ChatEvidenceRepository:
             model_ref=row["model_ref"],
             capability_manifest=tuple(manifest),
             created_at=row["created_at"],
+            timezone=row["timezone"],
         )

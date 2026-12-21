@@ -3289,6 +3289,18 @@
             "maxLength": 20000,
             "title": "Selected Text",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -39739,6 +39751,6 @@
   },
   "x-sangam-baseline-review": {
     "date": "2026-12-21",
-    "reason": "Add nullable supports_images to ChatModelInfo and the private chat autonomy mode"
+    "reason": "Add nullable supports_images to ChatModelInfo, the private chat autonomy mode, and an optional browser timezone on chat turn contexts"
   }
 }
