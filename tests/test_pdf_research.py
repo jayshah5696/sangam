@@ -4,6 +4,7 @@ import hashlib
 import io
 import time
 
+import pytest
 from conftest import headers, issue_agent_token
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
@@ -508,3 +509,24 @@ def test_pdf_trash_retention_restore_and_collision(client: TestClient, settings)
         json={"expected_revision_id": restored["current_revision_id"], "revision_id": rev_1},
     )
     assert active_restore.status_code == 422
+
+
+def test_pdf_duplicate_uses_only_the_wired_importer(client: TestClient) -> None:
+    source = import_pdf(client, content=text_pdf(), key="duplicate-source").json()
+    documents = client.app.state.services.documents
+    arguments = {
+        "document_id": source["document_id"],
+        "expected_revision_id": source["current_revision_id"],
+        "title": None,
+        "path": "research/copy.pdf",
+        "actor_id": "human:jay",
+    }
+    importer = documents.import_pdf_copy
+    documents.import_pdf_copy = None
+    with pytest.raises(RuntimeError, match="PDF import is not wired"):
+        documents.duplicate_document(**arguments, idempotency_key="duplicate-unwired")
+
+    documents.import_pdf_copy = importer
+    copy = documents.duplicate_document(**arguments, idempotency_key="duplicate-wired")
+    assert copy.content_type == "application/pdf"
+    assert copy.content_hash == source["content_hash"]

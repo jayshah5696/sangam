@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Concatenate
+from typing import Concatenate, Protocol
 
 from sangam.actors import ActorService
 from sangam.authorization import add_document_path_filter
@@ -39,8 +39,20 @@ from sangam.search import SearchIndex
 from sangam.search_passages import attach_search_matches
 from sangam.workspace import WorkspaceFilesystem
 
-if TYPE_CHECKING:
-    from sangam.pdf_research import PdfResearchService
+
+class PdfImporter(Protocol):
+    """Import immutable PDF bytes as a new document."""
+
+    def __call__(
+        self,
+        *,
+        title: str,
+        path: str,
+        content: bytes,
+        supersedes_document_id: str | None,
+        actor_id: str,
+        idempotency_key: str,
+    ) -> Document: ...
 
 
 def _serialize_document[**P, R](
@@ -171,7 +183,7 @@ class DocumentService:
         self.search_index = search_index
         self.mutations = mutations
         self.max_document_bytes = max_document_bytes
-        self.pdf_research: PdfResearchService | None = None
+        self.import_pdf_copy: PdfImporter | None = None
 
     def _validate_content_size(self, content: str) -> None:
         size_bytes = len(content.encode("utf-8"))
@@ -1130,21 +1142,9 @@ class DocumentService:
         if self.workspace.is_document_file(destination_path):
             raise ValidationError("A document already uses that path")
         new_title = title.strip() if title and title.strip() else f"{source.title} copy"
-        pdf_research = getattr(self, "pdf_research", None)
-        if pdf_research is None:
-            from sangam.pdf_research import PdfResearchService  # noqa: PLC0415
-
-            pdf_research = PdfResearchService(
-                database=self.database,
-                workspace=self.workspace,
-                documents=self,
-                idempotency=self.idempotency,
-                actors=self.actors,
-                search_index=self.search_index,
-                mutations=self.mutations,
-                max_pdf_bytes=self.max_document_bytes * 10,
-            )
-        return pdf_research.import_pdf(
+        if self.import_pdf_copy is None:
+            raise RuntimeError("PDF import is not wired into DocumentService")
+        return self.import_pdf_copy(
             title=new_title,
             path=destination_path,
             content=source_bytes,
