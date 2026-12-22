@@ -382,6 +382,10 @@ export function FileExplorerPanel() {
       }
       [data-item-section="decoration"] {
         flex: 0 0 auto;
+        margin-inline-start: auto;
+      }
+      [data-item-section="decoration"]:empty {
+        display: none;
       }
     `,
     initialExpansion: 'open',

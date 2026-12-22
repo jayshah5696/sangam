@@ -203,6 +203,7 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
   for (let index = 0; index < 60; index += 1) {
     await create(`Filler ${index}`, `${folder}/filler-${suffix}-${index}.md`)
   }
+  await create('Short', `A short ${suffix}/a.md`)
 
   await page.goto(`/documents/${selected.document_id}`)
   await revealSidebar(page)
@@ -272,6 +273,20 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
     lines: 1,
   })
   expect(layout.countGap).toBeGreaterThanOrEqual(0)
+  const unusedWidth = (treeRow: typeof row, last: string) =>
+    treeRow.evaluate((element, selector) => {
+      const content = element.querySelector('[data-item-section="content"]')!.getBoundingClientRect()
+      return content.right - element.querySelector(selector)!.getBoundingClientRect().right
+    }, last)
+  expect(await unusedWidth(folderRow, '[data-item-section="decoration"]')).toBeLessThanOrEqual(1)
+  const shortFolder = tree.getByRole('treeitem', { name: `A short ${suffix}, 1 documents`, exact: true })
+  await expect(shortFolder).toBeInViewport()
+  expect(await unusedWidth(shortFolder, '[data-item-section="decoration"]')).toBeLessThanOrEqual(1)
+  await scroller.evaluate((element) => element.scrollTo(0, element.scrollHeight))
+  await expect(row).toBeInViewport()
+  expect(await unusedWidth(row, '[data-item-section="content"] > :first-child')).toBeLessThanOrEqual(1)
+  await scroller.evaluate((element) => element.scrollTo(0, 0))
+  await expect(folderRow).toBeInViewport()
   await capture(page, testInfo, 'long-tree-names')
 
   await folderRow.focus()
