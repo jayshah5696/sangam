@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EvidenceItem } from '../../evidenceCitation'
 import { ClaimMatrixView } from './ClaimMatrixView'
@@ -151,5 +151,49 @@ describe('ClaimMatrixView', () => {
     expect(copiedText).toContain('Smaller model is sufficient')
     expect(copiedText).toContain('Supports')
     expect(copiedText).toContain('Challenges')
+  })
+
+  it('shows the matrix text for manual copy when the clipboard write rejects', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+
+    render(
+      <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Copy markdown matrix' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Clipboard access failed')
+    const manualCopy = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Markdown matrix table' })
+    expect(manualCopy.value).toContain('| Claim | Benchmark Paper | Local Experiment |')
+  })
+
+  it('shows the matrix text for manual copy when the clipboard API is unavailable', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+
+    render(
+      <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Copy markdown matrix' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Clipboard access failed')
+    const manualCopy = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Markdown matrix table' })
+    expect(manualCopy.value).toContain('| Claim | Benchmark Paper | Local Experiment |')
+  })
+
+  it('clears the copy failure after a later successful copy', async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+
+    render(
+      <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
+    )
+    const copyButton = screen.getByRole('button', { name: 'Copy markdown matrix' })
+    fireEvent.click(copyButton)
+    await screen.findByRole('alert')
+
+    fireEvent.click(copyButton)
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 })

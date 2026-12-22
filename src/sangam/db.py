@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import sqlite3
 import threading
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import TypedDict
 
 _MIGRATION_NAME = re.compile(r"^(?P<version>[0-9]{3})_[a-z0-9_]+\.sql$")
+logger = logging.getLogger(__name__)
 
 
 class AuditTarget(TypedDict, total=False):
@@ -63,6 +65,33 @@ class Database:
         self.timeout = timeout
         self._local = threading.local()
         self.change_version = object()
+        self._listeners: dict[object, Callable[[], object]] = {}
+        self._listeners_lock = threading.Lock()
+
+    def subscribe(self, listener: Callable[[], object]) -> Callable[[], None]:
+        """Call listener after each commit that changed rows; return its unsubscribe.
+
+        Listeners run on the committing thread and must return without blocking.
+        """
+        key = object()
+        with self._listeners_lock:
+            self._listeners[key] = listener
+
+        def unsubscribe() -> None:
+            with self._listeners_lock:
+                self._listeners.pop(key, None)
+
+        return unsubscribe
+
+    def _committed_change(self) -> None:
+        self.change_version = object()
+        with self._listeners_lock:
+            listeners = list(self._listeners.values())
+        for listener in listeners:
+            try:
+                listener()
+            except Exception:
+                logger.exception("Commit listener failed")
 
     def connect(self) -> sqlite3.Connection:
         timeout = getattr(self, "timeout", 10.0)
@@ -173,7 +202,7 @@ class Database:
                 hook(connection)
             connection.commit()
             if connection.total_changes:
-                self.change_version = object()
+                self._committed_change()
             post_hooks = list(getattr(self._local, "post_commit_hooks", []))
             for post_hook in post_hooks:
                 post_hook()

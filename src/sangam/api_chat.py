@@ -306,6 +306,7 @@ def create_chat_router(
             selected_text=body.selected_text,
             pdf_page_number=body.pdf_page_number,
             annotation_id=body.annotation_id,
+            timezone=body.timezone,
         )
         chat.profiles.resolve(
             ChatRequestContext(

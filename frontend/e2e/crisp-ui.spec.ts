@@ -211,8 +211,8 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
   await page.goto(`/documents/${active.document_id}`)
   await page.locator('#workspace-tab-files').click()
   const tree = page.locator('.sangam-file-tree')
-  const agents = tree.getByRole('treeitem', { name: `${firstFolder} 1`, exact: true })
-  const agentic = tree.getByRole('treeitem', { name: `${secondFolder} 1`, exact: true })
+  const agents = tree.getByRole('treeitem', { name: `${firstFolder}, 1 documents`, exact: true })
+  const agentic = tree.getByRole('treeitem', { name: `${secondFolder}, 1 documents`, exact: true })
   await expect(agents).toBeVisible()
   await expect(agentic).toBeVisible()
   if ((await agents.getAttribute('aria-expanded')) !== 'true') await agents.click()
@@ -223,7 +223,7 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
   await agents.focus()
   if ((await agents.getAttribute('aria-expanded')) === 'true') await agents.press('ArrowLeft')
   await expect(linux).toBeHidden()
-  await expect(agentic).toHaveAttribute('aria-label', secondFolder)
+  await expect(agentic).toHaveAttribute('aria-label', `${secondFolder}, 1 documents`)
   const agenticLayout = await agentic.evaluate((row) => ({
     clientWidth: row.clientWidth,
     scrollWidth: row.scrollWidth,
@@ -243,7 +243,9 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
   const renamedFolder = `${secondFolder}-reviewed`
   await rename.fill(renamedFolder)
   await rename.press('Enter')
-  await expect(tree.getByRole('treeitem', { name: `${renamedFolder} 1`, exact: true })).toBeVisible()
+  await expect(
+    tree.getByRole('treeitem', { name: `${renamedFolder}, 1 documents`, exact: true }),
+  ).toBeVisible()
   await expect(tree.locator('[data-sangam-label]')).toHaveCount(0)
 
   await agents.focus()

@@ -10,6 +10,7 @@ import {
   documentSchema,
   issuedPublicationSchema,
   type ChatEffect,
+  type ChatRuntimeConfig,
   type Document,
   type IssuedPublication,
   type JsonPayload,
@@ -277,6 +278,20 @@ export function ChatPanel({
     },
     [clearPendingReview, queryClient],
   )
+  /** A cached YOLO mode is confirmed with the server before the browser approves a publication. */
+  const browserMayApprove = useCallback(
+    async (effect: ChatEffect) => {
+      if (autonomyModeRef.current !== 'workspace') return false
+      if (effect.effect_class !== 'external') return true
+      return queryClient
+        .fetchQuery({ queryKey: queryKeys.chat.config, queryFn: api.chatConfig, staleTime: 0 })
+        .then(
+          (latest) => latest.autonomy_mode === 'workspace',
+          () => false,
+        )
+    },
+    [queryClient],
+  )
   const requestEffectReview = useCallback(
     async (params: { effect_id?: string; argument_digest?: string }) => {
       const effectId = params.effect_id ?? ''
@@ -287,7 +302,7 @@ export function ChatPanel({
         return { approved: false, error: 'Effect review request no longer matches' }
       }
       if (effect.status === 'completed') return { ...effect.result, approved: true }
-      if (autonomyModeRef.current === 'workspace' && effect.status === 'pending_approval') {
+      if (effect.status === 'pending_approval' && (await browserMayApprove(effect))) {
         const decision = await api.decideChatEffect(effect, 'approve', 'YOLO autonomy mode')
         return decision.client_result
       }
@@ -296,7 +311,7 @@ export function ChatPanel({
         reviewResolver.current = resolve
       })
     },
-    [showPendingEffect],
+    [browserMayApprove, showPendingEffect],
   )
   useEffect(
     () => () => {
@@ -337,21 +352,28 @@ export function ChatPanel({
       (effect) => effect.status === 'pending_approval' && !settledEffectIds.has(effect.effect_id),
     )
     if (pendingEffect || !pending) return
-    if (autonomyModeRef.current === 'workspace') {
-      void api
-        .decideChatEffect(pending, 'approve', 'YOLO autonomy mode')
-        .catch(() => undefined)
-        .finally(() => queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }))
-      return
-    }
     let active = true
-    queueMicrotask(() => {
-      if (active && !settledEffectIds.has(pending.effect_id)) showPendingEffect(pending)
+    void browserMayApprove(pending).then(async (approve) => {
+      if (!active) return
+      if (!approve) {
+        if (!settledEffectIds.has(pending.effect_id)) showPendingEffect(pending)
+        return
+      }
+      await api.decideChatEffect(pending, 'approve', 'YOLO autonomy mode').catch(() => undefined)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
     })
     return () => {
       active = false
     }
-  }, [effectsQuery.data, pendingEffect, queryClient, settledEffectIds, showPendingEffect, threadId])
+  }, [
+    browserMayApprove,
+    effectsQuery.data,
+    pendingEffect,
+    queryClient,
+    settledEffectIds,
+    showPendingEffect,
+    threadId,
+  ])
   const handleThreadChange = useCallback(
     ({ threadId: nextThreadId }: { threadId: string | null }) => {
       const previousThreadId = threadIdRef.current
@@ -618,6 +640,12 @@ export function ChatPanel({
               <span>Every authorized effect runs immediately, including publication.</span>
             </div>
           )}
+          {configQuery.data.autonomy_mode === 'private' && (
+            <div className="chat-autonomy-banner private" role="status">
+              <strong>Private · asks before publishing</strong>
+              <span>Private changes run immediately. Anything readers would see waits for you.</span>
+            </div>
+          )}
           {!compact && <SelectionChip selectedText={activeSelectedText} />}
           {openedCitation && (
             <CitationNavigationStatus
@@ -687,6 +715,7 @@ export function ChatPanel({
               density={chatDensity}
               domainKey={configQuery.data.domain_key}
               inferenceEnabled={configQuery.data.inference_enabled}
+              editsNeedReview={configQuery.data.autonomy_mode === 'review'}
               models={models}
               initialThreadId={threadId}
               initialPrompt={initialPrompt}
@@ -819,12 +848,18 @@ export function ChatCompactContext({
 }: {
   document: Document | null
   selectedText: string
-  autonomyMode: 'review' | 'workspace'
+  autonomyMode: ChatRuntimeConfig['autonomy_mode']
 }) {
   const contextMeta = document ? `rev ${shortId(document.current_revision_id)}` : 'Whole workspace'
   const selectionMeta = selectedText ? `${selectedText.length.toLocaleString()} selected` : null
-  const permissionLabel =
-    autonomyMode === 'workspace' ? 'Authorized effects run immediately' : 'Edits require approval'
+  const permission = {
+    review: { label: 'Edits require approval', title: 'Review mode: agent edits require approval' },
+    private: {
+      label: 'Publishing asks first',
+      title: 'Private mode: private changes run immediately, publishing asks first',
+    },
+    workspace: { label: 'Authorized effects run immediately', title: 'YOLO mode: effects run immediately' },
+  }[autonomyMode]
   return (
     <section className="chat-compact-context" aria-label="Document chat context">
       <div>
@@ -836,13 +871,9 @@ export function ChatCompactContext({
       </div>
       <span
         className={`scope-badge ${autonomyMode === 'workspace' ? 'workspace' : ''}`}
-        title={
-          autonomyMode === 'workspace'
-            ? 'YOLO mode: effects run immediately'
-            : 'Review mode: agent edits require approval'
-        }
+        title={permission.title}
       >
-        {permissionLabel}
+        {permission.label}
       </span>
     </section>
   )
@@ -929,6 +960,11 @@ export function chatRequestNeedsTurnContext(body: BodyInit | null | undefined): 
   }
 }
 
+const answerActionSchema = z.object({
+  type: z.literal('sangam.answer'),
+  payload: z.object({ text: z.string().min(1) }),
+})
+
 export function CompactChatControls({
   onNewChat,
   onShowHistory,
@@ -973,6 +1009,7 @@ function WorkspaceChatSurface({
   density,
   domainKey,
   inferenceEnabled,
+  editsNeedReview,
   models,
   initialThreadId,
   activeThreadId,
@@ -991,6 +1028,7 @@ function WorkspaceChatSurface({
   density: 'compact' | 'normal' | 'spacious'
   domainKey: string
   inferenceEnabled: boolean
+  editsNeedReview: boolean
   models: Array<{ id: string; label: string; description: string; default?: boolean }>
   initialThreadId: string | null
   activeThreadId: string | null
@@ -1006,6 +1044,7 @@ function WorkspaceChatSurface({
   const [phase, setPhase] = useState<ChatFramePhase>('connecting')
   const [isResponding, setIsResponding] = useState(false)
   const responseAbortRef = useRef<AbortController | null>(null)
+  const respondingRef = useRef(false)
   const hydratedPrompt = useRef<string | null>(null)
   const [promptError, setPromptError] = useState(false)
   const [promptAttempt, setPromptAttempt] = useState(0)
@@ -1031,6 +1070,7 @@ function WorkspaceChatSurface({
           selected_text: liveRef.current.selectedText.slice(0, SELECTION_LIMIT),
           project_id: liveRef.current.projectId,
           instructions_override: liveRef.current.instructionsOverride,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         })
         headers.set('X-Sangam-Context-ID', snapshot.context_id)
       } else {
@@ -1096,9 +1136,10 @@ function WorkspaceChatSurface({
       models,
       attachments: { enabled: false },
     },
-    disclaimer: compact
-      ? undefined
-      : { text: 'Edits stay as proposals until you review and apply the diff.' },
+    disclaimer:
+      compact || !editsNeedReview
+        ? undefined
+        : { text: 'Edits stay as proposals until you review and apply the diff.' },
     threadItemActions: { retry: true, feedback: false },
     thread: { autoScroll: true },
     onReady: () => {},
@@ -1107,8 +1148,20 @@ function WorkspaceChatSurface({
       if (name === 'review_chat_effect') return liveRef.current.requestEffectReview(params)
       return { error: 'Unknown client tool' }
     },
+    widgets: {
+      onAction: async (action) => {
+        const answer = answerActionSchema.safeParse(action)
+        if (answer.success && !respondingRef.current) {
+          await chatkit.sendUserMessage({ text: answer.data.payload.text })
+        }
+      },
+    },
     onThreadChange,
+    onResponseStart: () => {
+      respondingRef.current = true
+    },
     onResponseEnd: () => {
+      respondingRef.current = false
       responseAbortRef.current = null
       setIsResponding(false)
       onResponseEnd()
@@ -1193,6 +1246,7 @@ function WorkspaceChatSurface({
             onClick={() => {
               responseAbortRef.current?.abort()
               responseAbortRef.current = null
+              respondingRef.current = false
               setIsResponding(false)
               if (activeThreadId) void api.cancelChatRun(activeThreadId)
             }}

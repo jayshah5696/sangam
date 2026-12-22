@@ -141,7 +141,7 @@ export const settingsSearchIndex: Array<{
     category: 'models',
     label: 'Agent permission mode',
     description: 'Review every effect or allow immediate execution',
-    keywords: 'agent permission mode autonomy yolo approval policy',
+    keywords: 'agent permission mode autonomy private yolo approval publishing policy',
   },
   {
     id: 'chat-skills',

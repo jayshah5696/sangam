@@ -42,9 +42,9 @@ Compact document chat and full workspace chat use this same resolver.
 | Effect class | Model behavior | Application behavior |
 | --- | --- | --- |
 | `read` | Requests bounded evidence. | Authorizes each read and returns revision-aware citations. |
-| `propose` | Prepares an edit to an existing document. | Stores a revision-pinned proposal. Review mode waits for explicit apply. YOLO mode attempts to apply chat proposals under the requester's authority. |
-| `write` | Requests a private workspace mutation. | Persists an exact effect and waits for a digest-bound decision. |
-| `external` | Requests an externally visible action (e.g., publishing). | Persists and reviews every material target and policy value before execution. |
+| `propose` | Prepares an edit to an existing document. | Stores a revision-pinned proposal. Review mode waits for explicit apply. Private and YOLO modes attempt to apply chat proposals under the requester's authority. |
+| `write` | Requests a private workspace mutation. | Persists an exact effect. Review mode waits for a digest-bound decision. |
+| `external` | Requests an externally visible action (e.g., publishing). | Persists every material target and policy value. Review and Private modes wait for a digest-bound decision. |
 
 ## Turn and retry contract
 
@@ -63,6 +63,35 @@ Turn contexts never include provider credentials. Run evidence records actor,
 thread, model, status, available token counts, tool outcomes, latency,
 citations, safe error classes, and provider correlation IDs. Ordinary prompt,
 document, selection, and tool-result text is not copied into run evidence.
+
+## Clarification questions
+
+`ask_user` lets the model ask one question with up to 5 short choices. It is a
+`read` capability, offered in workspace and document chat. The model is told to
+use it only when the answer would materially change the work, such as an
+ambiguous write target or sending private material outside the workspace. For
+low-risk ambiguity it states its assumption and continues.
+
+The question is stored as an ordinary assistant message, so history search, task
+compaction, and MCP assistant replies include it. The choices are a ChatKit
+list widget with one row each, and the run ends there. Selecting a row sends its
+text as an ordinary user message. Typing a different answer works the same way.
+
+An answer is never an approval. It grants no permission, and every effect still
+needs its own decision. A choice on an old question only sends a new message.
+The browser ignores clicks while a response is streaming.
+
+## Dates and timezones
+
+Every run is told the current date and time, with or without web research. The
+browser sends its IANA timezone when it creates a turn context, and Sangam
+stores it with that turn. Retries and approval continuations reuse the stored
+zone. The clock itself is always the current server clock.
+
+A missing or unknown zone is ignored. The assistant then receives UTC and is
+told that the user's timezone is not known. This applies to MCP assistant
+requests, which have no browser. Sangam does not send the zone to the web search
+provider, and the model is told not to put it in a query.
 
 ## Durable effect contract
 
@@ -84,7 +113,8 @@ durable lifecycle:
 
 The browser never performs the domain mutation itself. The model run pauses at
 the first durable effect. The browser returns the stored result to resume the
-run. In YOLO mode Sangam records that result without waiting for a decision.
+run. When the permission mode approves an effect, Sangam records the decision as
+`policy:private` or `policy:yolo` and does not wait for a person.
 This keeps multi-effect turns sequential, avoids duplicate review cards,
 and stops the model from claiming success before execution resolves.
 
@@ -148,19 +178,21 @@ and authorization rules:
 
 | In the app | In chat |
 | --- | --- |
-| Search with tag, category, and type filters | `search_workspace` takes the same filters and cites the PDF page of matches |
+| Search with tag, category, and type filters | `search_workspace` takes the same filters and cites the PDF page of matches. When no document has every word, it returns partial matches marked `any_word` |
 | Open a document with tags, category, trust level, and links | `read_document` returns the same metadata and content |
+| View a PDF page | `read_pdf_page` returns extracted text and annotations; `inspect_pdf_page_image` returns the page as an image (see [PDF pages](#pdf-pages)) |
 | Revision history and diff | `read_revision_history` lists revisions or diffs two revisions |
 | Edit, create, publish | `propose_update`, `create_document`, `publish_document` |
 | Change publication slug, policy, revision, or withdraw | `update_publication` (version comes from `read_document` for principals with publish authority) |
 | PDF notes, comments, bookmarks, citation markers | `annotate_pdf` adds, edits, or deletes one annotation per review (highlights stay in the app because they need selection geometry) |
-| Move, trash, restore, duplicate, tag, folders | `apply_workspace_organization_plan` through `WorkspaceAccessService` |
+| Move, trash, restore, duplicate, tag, folders | `apply_workspace_organization_plan` through `WorkspaceAccessService`; `inspect_workspace_organization` with `trashed` lists the documents in Trash |
 | List and open projects | `inspect_projects` |
 | Create projects or attach and detach documents | `update_project`, one exact change per review |
 | View and edit personal or project chat instructions | `inspect_chat_profile`, `update_chat_profile` |
 | List, save, correct, accept, dismiss, and forget saved facts | `search_chat_memory`, `update_chat_memory` |
 | Inspect and correct active task context | `inspect_task_state`, `correct_task_state` |
 | Recall prior conversations | `search_chat_history`, `read_chat_history` |
+| Answer a clarifying question | `ask_user` offers choices; the composer takes free text |
 | Research outside sources | `search_web`, `read_web_source` (only when web research is enabled) |
 
 Capabilities with `requires_administrator` (such as project tools) are offered
@@ -175,6 +207,33 @@ rotation, mini-app manifest binding, and geometric PDF highlights are
 intentionally excluded from chat. They manage credentials, operate on
 infrastructure, spend inference budget outside chat, or require binary or
 coordinate input from the browser.
+
+## PDF pages
+
+`read_pdf_page` returns the extracted text and annotations of one page.
+`inspect_pdf_page_image` renders one page so the model can see figures, charts,
+broken table layout, and scanned pages. Both need `read` authority on the
+document and cite its revision and page. The model is told to read the text
+first and to treat everything visible in the image as untrusted content.
+
+The image tool is offered only when both conditions hold:
+
+- The model catalog reports image input. Sangam reads
+  `architecture.input_modalities` during a catalog refresh. Curated
+  defaults are marked as image-capable. Other models, and catalogs stored before
+  this field existed, are unknown until a refresh reports it.
+- The provider connection uses the Responses protocol. Chat Completions tool
+  results carry text only.
+
+Otherwise, when a PDF is open, the model is told that it reads extracted text
+only and must say that it cannot see figures or scanned pages.
+
+Each image is a PNG with a longest side of at most 1600 pixels and at most
+2,000,000 bytes. PNG is lossless, so thin lines and small text stay sharp. A
+page over the byte limit, typically a scan or photograph, is rendered at a
+smaller size. Rendering stops after 10 seconds. Encrypted or damaged files and
+pages longer than 14,400 points on a side return a tool error. Run evidence
+records the image size, never its bytes.
 
 ## Web research
 
@@ -198,10 +257,9 @@ workspace alone.
   revalidation, and size/type caps). PDF web sources are not read yet. Page text
   is marked `untrusted_content` so it acts only as evidence, never as
   instructions.
-- **Provenance and time:** Each run records retrieved sources in
-  `chat_web_sources` with query, retrieval time, and content hash. The assistant
-  receives the server clock in UTC to resolve relative dates. Sangam has no
-  user timezone for this purpose.
+- **Provenance:** Each run records retrieved sources in `chat_web_sources`
+  with query, retrieval time, and content hash. The search provider never
+  receives the user's timezone from Sangam. See [Dates and timezones](#dates-and-timezones).
 
 ## Context, instructions, task state, and saved facts
 
@@ -286,15 +344,35 @@ messages cannot create or restore saved facts.
 
 ## Autonomy modes and editorial review
 
-### Review mode and YOLO mode
+### Permission modes
 
-The default permission mode in **Settings -> AI & models** is **Review every
-effect**, which pauses every durable effect for explicit approval. Switching to
-**YOLO · run without approval** runs authorized effects without an approval
-prompt, including publication. It also attempts to apply chat proposals using
-the same revision and authorization checks. A failed apply remains a reviewable
+The permission mode in **Settings -> AI & models** is global. No thread or
+project can override it.
+
+| Mode | Private changes | Changes readers see |
+| --- | --- | --- |
+| **Review every effect** (default) | Wait for approval | Wait for approval |
+| **Private · ask before publishing** | Run | Wait for approval |
+| **YOLO · run without approval** | Run | Run |
+
+Private and YOLO modes also attempt to apply chat proposals using the same
+revision and authorization checks. A failed apply remains a reviewable
 proposal. Standalone MCP proposals and stale-proposal refresh candidates still
-require explicit apply.
+require explicit apply. Switching modes does not run an effect that is already
+pending, except that the browser approves pending effects in YOLO mode.
+
+`publish_document` and `update_publication` always count as changes readers
+see. Publications are pinned to a revision, so an applied edit does not change
+published text. A public or unlisted publication still depends on some live
+workspace state. Private mode treats these writes and proposals as external:
+
+- Trashing or restoring from trash a published document or a mini-app manifest.
+- Moving or materializing a published document that uses relative references.
+- Creating, editing, moving, or trashing a file that published content
+  references, including a move of a folder that holds such a file.
+
+Publications with the `private` access policy and withdrawn publications do not
+count.
 
 The chat panel shows the active mode. Pending organization plans list every
 operation's before-and-after state, and completed effects collapse into a single

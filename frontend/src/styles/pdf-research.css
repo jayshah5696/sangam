@@ -1366,6 +1366,19 @@ dialog.evidence-modal-dialog::backdrop {
   cursor: not-allowed;
 }
 
+.claim-matrix-copy-fallback {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.claim-matrix-copy-fallback textarea {
+  width: 100%;
+  min-height: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  resize: vertical;
+}
+
 .claim-matrix-stats {
   display: flex;
   align-items: center;

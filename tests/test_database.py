@@ -72,6 +72,8 @@ def test_initialize_is_idempotent(tmp_path: Path) -> None:
         "044",
         "045",
         "046",
+        "047",
+        "048",
     ]
     assert {
         "document_comments_document_idx",

@@ -177,7 +177,7 @@ function PublicationsDashboard() {
   )
 }
 
-function PublicationCard({
+export function PublicationCard({
   publication,
   rotatePending,
   unpublishPending,
@@ -193,14 +193,16 @@ function PublicationCard({
   onUnpublish: (publication: Publication) => void
 }) {
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(publication.url)
+      setCopyFailed(false)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      return
+      setCopyFailed(true)
     }
   }
 
@@ -233,6 +235,23 @@ function PublicationCard({
           )}
         </div>
         <small>Updated {new Date(publication.updated_at).toLocaleString()}</small>
+        {copyFailed && (
+          <div className="publication-copy-fallback">
+            <StateMessage
+              compact
+              kind="error"
+              title="Clipboard access failed"
+              description="Select the URL below and copy it by hand."
+            />
+            <input
+              type="text"
+              readOnly
+              aria-label={`URL for ${publication.document_title}`}
+              value={publication.url}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </div>
+        )}
       </div>
       <div className="publication-card-actions">
         <a className="secondary-action" href={publication.url} target="_blank" rel="noreferrer">

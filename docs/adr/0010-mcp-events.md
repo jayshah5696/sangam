@@ -22,7 +22,7 @@ show the proposed path and the two alternative delivery modes.
 flowchart TD
     U["Workspace, REST or MCP"] --> S["Sangam services check access and commit a change"]
     S --> DB[("SQLite documents and proposals")]
-    DB --> R["Python resource monitor checks each second"]
+    DB -->|"commit wakes"| R["Python resource monitor reads subscribed URIs"]
     R -->|"subscriptions/listen"| H["Workspace host receives the changed URI"]
     H -->|"resources/read"| A["App refreshes clean views and keeps drafts"]
     DB -.-> E["Python Events extension checks access and reads applied revision"]
@@ -41,9 +41,9 @@ continue to use [resource subscriptions](../mcp.md) or read current state.
 
 | Delivery | Best use | Cost and recovery |
 | --- | --- | --- |
-| Resource updates today | Refresh an open view | Each stream checks state every second. Reconnect and read again. |
+| Resource updates today | Refresh an open view | Each stream reads after a commit and every 30 seconds when idle. Reconnect and read again. |
 | Poll, preferred | Wait for one proposal on stateless HTTP | The SDK makes periodic requests. Resume with a cursor. Latency depends on the interval. |
-| Push | React quickly while connected | Keep a stream per subscription. Resume with a cursor after disconnect. Prompt delivery also needs timely change detection. |
+| Push | React quickly while connected | Keep a stream per subscription. Resume with a cursor after disconnect. Commit notifications give timely change detection. |
 | Webhook | Reach a host without an open stream | Register and renew a callback. Validate destinations, sign deliveries and handle retries. |
 
 [TypeScript client and core 2.6.0](https://github.com/modelcontextprotocol/typescript-sdk/releases/tag/v2.6.0)
@@ -56,6 +56,46 @@ provides custom methods. Prefer native server support when available. If a
 workflow needs Events sooner, implement discovery and polling through those
 methods. A separate TypeScript server would duplicate access and lifecycle
 checks across processes.
+
+## Change detection
+
+`Database.transaction()` calls each subscriber after a commit that changed rows.
+The call runs on the committing thread. A subscriber that fails is logged and
+does not affect the write. Each listen stream passes the wakeup to its event
+loop, then reads its URIs with the connected token.
+
+- Subscribe before the first read, and clear the wakeup before each read. A
+  commit during a read then causes another read. Unsubscribe when the stream
+  ends.
+- Wait 50 ms after a wakeup, and start reads at least 250 ms apart. One write
+  operation commits 3 to 7 times within 50 ms (REST update: 3, MCP proposal
+  apply: 7), so it usually costs one read. A stream reads at most four times a
+  second under constant writes. The earlier 1 s poll allowed one. Each agent
+  read adds an audit row for each URI.
+- Recheck an idle stream every 30 seconds. This finds token expiry and writes
+  that do not notify: another process, or a statement outside `transaction()`.
+- A read of a resource should not commit rows through `transaction()`, or the
+  stream wakes itself. Audit rows for reads normally use the audit worker's own
+  connection. If audit falls back to a direct write, the 250 ms spacing limits
+  the loop.
+
+## Catalog changes
+
+Sangam sends no list-changed notifications.
+
+- Tools (`search`, `execute`, `present`, `mcp_app`), resources (the App HTML
+  only) and resource templates are registered once when the server starts. No
+  code adds or removes them, and there are no prompts. These lists are the same
+  for every token.
+- `skills/list` does change at runtime, with registered skills and the token's
+  read grants. [SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)
+  defines no list-changed notification for it, and Python MCP 2.4.0 has none for
+  skills. `resources/list_changed` would announce a list that did not change.
+  Clients list skills again, or subscribe to `sangam://skill/{skill_id}` to
+  follow one skill. Revisit this if the extension defines a notification or a
+  target host relies on `resources/list_changed` for skills.
+- The SDK advertises `listChanged: true` for tools, prompts and resources. The
+  listen acknowledgement does not include those filters.
 
 ## Invariants and consequences
 

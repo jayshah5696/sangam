@@ -360,6 +360,7 @@ export const chatModelInfoSchema = z.object({
   operator_override: z.boolean(),
   protocol: z.enum(['openai_responses', 'openai_chat_completions']),
   publisher: z.string(),
+  supports_images: z.boolean().nullable(),
   supports_reasoning: z.boolean().nullable(),
   supports_tools: z.boolean().nullable(),
 })
@@ -367,7 +368,7 @@ export const chatModelInfoSchema = z.object({
 export type ChatModelInfo = z.infer<typeof chatModelInfoSchema>
 
 export const chatModelSelectionUpdateSchema = z.object({
-  autonomy_mode: z.enum(['review', 'workspace']).optional().default('review'),
+  autonomy_mode: z.enum(['review', 'private', 'workspace']).optional().default('review'),
   default_model: z.string().min(1).max(320),
   enabled_models: z.array(z.string()).min(1).max(100),
   expected_version: z.int().gte(1),
@@ -378,7 +379,7 @@ export const chatModelSelectionUpdateSchema = z.object({
 export type ChatModelSelectionUpdate = z.infer<typeof chatModelSelectionUpdateSchema>
 
 export const chatModelSettingsSchema = z.object({
-  autonomy_mode: z.enum(['review', 'workspace']),
+  autonomy_mode: z.enum(['review', 'private', 'workspace']),
   catalog: z.array(chatModelInfoSchema),
   catalog_fetched_at: z.string().nullable(),
   default_model: z.string(),
@@ -452,7 +453,7 @@ export const chatProposalSchema = z.object({
 export type ChatProposal = z.infer<typeof chatProposalSchema>
 
 export const chatRuntimeConfigSchema = z.object({
-  autonomy_mode: z.enum(['review', 'workspace']),
+  autonomy_mode: z.enum(['review', 'private', 'workspace']),
   available_models: z.array(chatModelInfoSchema),
   chat_enabled: z.boolean(),
   default_model: z.string(),
@@ -503,6 +504,7 @@ export const createChatTurnContextSchema = z.object({
   project_id: z.string().min(1).max(200).nullish(),
   revision_id: z.string().max(200).nullish(),
   selected_text: z.string().max(20000).optional().default(''),
+  timezone: z.string().max(100).nullish(),
 })
 
 export type CreateChatTurnContext = z.infer<typeof createChatTurnContextSchema>

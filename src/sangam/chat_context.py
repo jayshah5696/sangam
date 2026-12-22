@@ -25,6 +25,7 @@ class ChatRequestContext:
     run_id: str | None = None
     project_id: str | None = None
     instructions_override: str | None = None
+    timezone: str | None = None
 
 
 AgentRunContext = AgentContext[ChatRequestContext]

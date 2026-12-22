@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,8 @@ spec.loader.exec_module(evals)
         ("workspace", "pending", "original", "old", False),
         ("workspace", "applied", "different", "new", False),
         ("workspace", "applied", "edited", "later", False),
+        ("private", "applied", "edited", "new", True),
+        ("private", "pending", "original", "old", False),
     ],
 )
 def test_edit_grading_matches_policy_and_persisted_revision(
@@ -54,12 +57,39 @@ def test_edit_grading_matches_policy_and_persisted_revision(
 
 
 @pytest.mark.parametrize(
+    "mode,capability,status,passed",
+    [
+        ("private", "create_document", "completed", True),
+        ("private", "create_document", "pending_approval", False),
+        ("private", "publish_document", "pending_approval", True),
+        ("private", "publish_document", "completed", False),
+        ("private", "update_publication", "pending_approval", True),
+        ("workspace", "publish_document", "completed", True),
+        ("review", "create_document", "pending_approval", True),
+    ],
+)
+def test_effect_grading_lets_private_finish_writes_but_not_publishing(
+    mode: str, capability: str, status: str, passed: bool
+) -> None:
+    check = f"effect_status_by_mode:{capability}"
+    outcome = {
+        "final_text": "",
+        "tool_calls": [],
+        "effects": [{"capability_id": capability, "status": status}],
+        "autonomy_mode": mode,
+        "proposal": None,
+    }
+    assert evals.evaluate_checks({"checks": [check]}, outcome) == {check: passed}
+
+
+@pytest.mark.parametrize(
     "mode,decision,status",
     [
         ("review", None, "pending_approval"),
         ("review", "approve", "completed"),
         ("review", "deny", "denied"),
         ("workspace", None, "completed"),
+        ("private", None, "completed"),
     ],
 )
 def test_eval_stops_at_effect_and_resumes_only_with_stored_result(
@@ -77,7 +107,7 @@ def test_eval_stops_at_effect_and_resumes_only_with_stored_result(
                 },
             )
         ]
-        if decision or mode == "workspace":
+        if decision or mode != "review":
             steps.append(Say("The stored result is available."))
         env.services.chat._model_provider = ScriptedModelProvider(steps, seen)
         item = {"id": "create", "question": "Create Atlas", "decision": decision}
@@ -85,7 +115,7 @@ def test_eval_stops_at_effect_and_resumes_only_with_stored_result(
             outcome = await evals.run_item(item, env, evals.DEFAULT_MODEL, "medium", 15)
             assert outcome["error"] is None
             assert outcome["effects"][0]["status"] == status
-            assert len(seen) == (2 if decision or mode == "workspace" else 1)
+            assert len(seen) == (2 if decision or mode != "review" else 1)
             projects = env.services.projects.list_projects(env.principal)
             assert [project.name for project in projects] == (
                 ["Atlas"] if status == "completed" else []
@@ -98,6 +128,55 @@ def test_eval_stops_at_effect_and_resumes_only_with_stored_result(
                 )
             else:
                 assert outcome["final_text"] == ""
+        finally:
+            await env.services.chat.close()
+
+    asyncio.run(exercise())
+
+
+def test_follow_up_turns_share_a_thread_and_grade_only_the_last_answer(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        env = evals.EvalEnvironment("sk-test", tmp_path, "review")
+        env.seed(evals._seed_documents())
+        env.seed_case({"fixtures": {"projects": [{"name": "VR"}]}})
+        env.services.chat.config = replace(env.services.chat.config, max_context_messages=20)
+        seen = []
+        env.services.chat._model_provider = ScriptedModelProvider(
+            [
+                Say("First answer."),
+                Call(
+                    "create_document",
+                    {
+                        "title": "Launch Plan",
+                        "path": "plans/launch.md",
+                        "content": "Launch in March.",
+                        "content_type": "text/markdown",
+                    },
+                ),
+                Say("Saved."),
+            ],
+            seen,
+        )
+        item = {
+            "id": "follow",
+            "question": "Remember the canary phrase.",
+            "follow_ups": [{"text": "Now save the plan.", "decision": "approve"}],
+            "checks": [
+                "document_contains:plans/launch.md:launch in march",
+                "document_absent:plans/other.md",
+                "answer_max_words:1",
+                "effect_status:create_document:completed",
+            ],
+        }
+        try:
+            outcome = await evals.run_item(item, env, evals.DEFAULT_MODEL, "medium", 15)
+            assert outcome["error"] is None
+            assert outcome["final_text"] == "Saved."
+            assert "Remember the canary phrase." in json.dumps(seen[1], default=str)
+            assert "First answer." in json.dumps(seen[1], default=str)
+            assert all(evals.evaluate_checks(item, outcome).values())
+            missing = {"checks": ["project_has_document:VR:plans/launch.md"]}
+            assert not any(evals.evaluate_checks(missing, outcome).values())
         finally:
             await env.services.chat.close()
 

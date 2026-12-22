@@ -20,7 +20,7 @@ import { useDocumentSessions } from '../../documentSessions'
 import { itemToEvidenceReference, type EvidenceItem } from '../../evidenceCitation'
 import { shortRevision } from '../../evidenceCitation'
 import { useTheme } from '../../theme'
-import { useWorkspaceEvidence } from '../../workspaceEvidenceState'
+import { EVIDENCE_STAYS_PINNED_MESSAGE, useWorkspaceEvidence } from '../../workspaceEvidenceState'
 import { SourceVersionComparisonModal } from './SourceVersionComparisonModal'
 import { ClaimMatrixView } from './ClaimMatrixView'
 import { ModalDialog } from '../ui/ModalDialog'
@@ -194,7 +194,8 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
               requirePassageRemap
               onClose={() => setInspectingChangeItem(null)}
               onUpdateRevision={async (newRevisionId, content) => {
-                await replaceEvidenceRevision(inspectingChangeItem.id, newRevisionId, content)
+                const result = await replaceEvidenceRevision(inspectingChangeItem.id, newRevisionId, content)
+                if (result.status === 'passage-not-found') throw new Error(EVIDENCE_STAYS_PINNED_MESSAGE)
                 setInspectingChangeItem(null)
               }}
             />

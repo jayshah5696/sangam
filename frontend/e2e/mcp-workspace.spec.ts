@@ -791,7 +791,12 @@ test('PDF App renders authorized bytes, restores its page, and saves a note with
   await app.getByRole('button', { name: 'Save page note', exact: true }).click()
   await expect(app.getByRole('button', { name: 'Retry page note', exact: true })).toBeEnabled()
   await app.getByRole('button', { name: 'Retry page note', exact: true }).click()
-  await expect(app.getByText('A note through the MCP bridge', { exact: true })).toBeVisible()
+  await expect(app.getByLabel('Page note', { exact: true })).toHaveValue('')
+  await expect(
+    app
+      .getByRole('region', { name: 'Page notes' })
+      .getByText('A note through the MCP bridge', { exact: true }),
+  ).toBeVisible()
   const savedNotes = z
     .array(z.object({ note: z.string().nullable() }))
     .parse(await (await request.get(`/api/v1/pdfs/${document.document_id}/annotations`)).json())

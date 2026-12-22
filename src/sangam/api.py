@@ -580,14 +580,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.openapi = openapi_schema  # type: ignore[method-assign]
 
+    preview_url = urlsplit(resolved_settings.trusted_preview_base_url)
+    preview_origin = f"{preview_url.scheme}://{preview_url.netloc}"
+
     @app.middleware("http")
     async def operation_context(request: Request, call_next: RequestResponseEndpoint) -> Response:
         request.state.operation_id = str(uuid.uuid4())
         request.state.sanitized_headers = sanitize_headers(request.headers)
         response = await call_next(request)
         response.headers["X-Operation-ID"] = request.state.operation_id
-        preview_url = urlsplit(resolved_settings.trusted_preview_base_url)
-        preview_origin = f"{preview_url.scheme}://{preview_url.netloc}"
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self' https://cdn.platform.openai.com; "
@@ -1444,18 +1445,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def trusted_preview_shell(request: Request) -> HTMLResponse:
         require_preview_host(request)
         parents = " ".join(resolved_settings.trusted_preview_parent_origins) or "'none'"
+        preview_api = f"{preview_origin}/api/v1/trusted-previews"
         csp = (
-            "default-src 'none'; script-src 'unsafe-inline' blob:; connect-src 'self'; "
+            "default-src 'none'; script-src 'unsafe-inline' blob:; "
+            f"connect-src {preview_api}/content {preview_api}/asset; "
             "style-src 'unsafe-inline'; img-src data: blob:; "
             f"frame-ancestors {parents}; "
             "base-uri 'none'; form-action 'none'"
         )
         shell = """<!doctype html><meta charset=\"utf-8\"><title>Trusted Sangam preview</title>
 <p id=\"status\">Opening trusted preview…</p><script>
-const token = new URLSearchParams(location.hash.slice(1)).get('token');
-history.replaceState(null, '', location.pathname);
-if (!token) document.getElementById('status').textContent = 'Preview token is missing.';
-else fetch('/api/v1/trusted-previews/content', {
+(() => {
+'use strict';
+const missing = setTimeout(() => {
+  document.getElementById('status').textContent = 'Preview token is missing.';
+}, 10000);
+const receive = event => {
+  if (event.source !== parent || event.data?.type !== 'sangam.preview/grant') return;
+  removeEventListener('message', receive);
+  clearTimeout(missing);
+  open(event.data.token);
+};
+addEventListener('message', receive);
+const open = token => fetch('/api/v1/trusted-previews/content', {
   headers: {Authorization: `Sangam-Preview ${token}`}
 })
   .then(response => { if (!response.ok) throw new Error(); return response.text(); })
@@ -1504,6 +1516,7 @@ else fetch('/api/v1/trusted-previews/content', {
   .catch(() => {
     document.getElementById('status').textContent = 'Preview expired or was revoked.';
   });
+})();
 </script>"""
         return HTMLResponse(
             shell,

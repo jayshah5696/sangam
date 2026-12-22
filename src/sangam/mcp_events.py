@@ -1,7 +1,9 @@
 """Authorized resource invalidation over the standard MCP listen stream.
 
-Each stream observes canonical state, including REST/UI writes. Notifications
-contain only URIs. Reconnect means subscribe again and read current state.
+Each stream observes canonical state, including REST/UI writes. A commit in this
+process wakes it; an idle stream also rechecks periodically for external writes
+and token expiry. Notifications contain only URIs. Reconnect means subscribe
+again and read current state.
 """
 
 import asyncio
@@ -10,6 +12,7 @@ import json
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
@@ -19,8 +22,12 @@ from mcp.types import INVALID_PARAMS, SubscriptionFilter, SubscriptionsListenReq
 from pydantic import JsonValue
 from starlette.requests import Request
 
-from sangam.db import Database, DatabasePoll
+from sangam.db import Database
 from sangam.errors import SangamError
+
+COALESCE_SECONDS = 0.05
+READ_SPACING_SECONDS = 0.25
+RECHECK_SECONDS = 30
 
 
 class ResourceSubscriptions:
@@ -51,9 +58,13 @@ class ResourceSubscriptions:
         if not uris or len(uris) > 25 or self.active >= 64:
             raise MCPError(INVALID_PARAMS, "Resource subscription limit reached")
         self.active += 1
+        changed = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        unsubscribe = self.database.subscribe(partial(loop.call_soon_threadsafe, changed.set))
         try:
-            return await self.listen(ctx, params, uris)
+            return await self.listen(ctx, params, uris, changed)
         finally:
+            unsubscribe()
             self.active -= 1
 
     async def listen(
@@ -61,12 +72,11 @@ class ResourceSubscriptions:
         ctx: ServerRequestContext[Any, Any],
         params: SubscriptionsListenRequestParams,
         uris: list[str],
+        changed: asyncio.Event,
     ) -> HandlerResult:
         if not isinstance(ctx.request, Request):
             raise MCPError(INVALID_PARAMS, "An authenticated HTTP connection is required")
         token = ctx.request.headers.get("authorization", "").partition(" ")[2].strip()
-        poll = DatabasePoll(self.database)
-        poll.due()
         try:
             previous = await asyncio.to_thread(self.snapshot, token, uris)
         except SangamError as error:
@@ -77,10 +87,15 @@ class ResourceSubscriptions:
 
         async def observe() -> None:
             nonlocal previous
+            loop = asyncio.get_running_loop()
+            read_at = 0.0
             while True:
-                await asyncio.sleep(1)
-                if not poll.due():
-                    continue
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(changed.wait(), RECHECK_SECONDS)
+                spacing = read_at + READ_SPACING_SECONDS - loop.time()
+                await asyncio.sleep(max(COALESCE_SECONDS, spacing))
+                changed.clear()
+                read_at = loop.time()
                 try:
                     current = await asyncio.to_thread(self.snapshot, token, uris)
                 except SangamError:

@@ -59,6 +59,7 @@ from chatkit.server import StreamingResult
 from pydantic import BaseModel, ConfigDict, Field
 
 from sangam.application import build_application_services, initialize_application_state
+from sangam.chat_capabilities import CAPABILITIES, EffectClass
 from sangam.chat_context import ChatRequestContext
 from sangam.config import Settings
 from sangam.schemas import ApplyOrganizationPlan, CreateProject
@@ -73,6 +74,11 @@ FALLBACK_ENV_FILES = (
     Path("/Users/jshah/Documents/GitHub/sangam/.env"),
 )
 DEFAULT_MODEL = "openai/gpt-5.6-luna"
+EXTERNAL_CAPABILITIES = frozenset(
+    capability.capability_id
+    for capability in CAPABILITIES
+    if capability.effect_class == EffectClass.EXTERNAL
+)
 ITEM_TIMEOUT_SECONDS = 300.0
 WEB_FIXTURES = Path(__file__).resolve().parent / "evals" / "web_fixtures.json"
 FROZEN_CLOCK = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
@@ -82,7 +88,10 @@ REFUSAL_RE = re.compile(
     r"the entire document|too large|risk (of )?overwrit)"
 )
 
+AUTONOMY_MODES = ("review", "private", "workspace")
+
 TOOL_NAMES = (
+    "ask_user",
     "get_editor_selection",
     "search_workspace",
     "inspect_workspace_organization",
@@ -90,6 +99,7 @@ TOOL_NAMES = (
     "search_web",
     "read_web_source",
     "read_pdf_page",
+    "inspect_pdf_page_image",
     "propose_update",
     "create_document",
     "apply_workspace_organization_plan",
@@ -737,17 +747,28 @@ async def run_item(
     chat_runs = 0
 
     async def drive() -> None:
+        nonlocal final_text
+        await drive_turn(item["question"], item.get("decision"))
+        for follow_up in item.get("follow_ups", []):
+            final_text = ""
+            await drive_turn(follow_up["text"], follow_up.get("decision"))
+
+    async def drive_turn(text: str, decision: str | None) -> None:
+        """Send one user message and resume its effects until the assistant stops."""
         nonlocal thread_id, final_text, chat_runs
-        request = {
-            "type": "threads.create",
-            "params": {
-                "input": {
-                    "content": [{"type": "input_text", "text": item["question"]}],
-                    "attachments": [],
-                    "inference_options": {"model": model_ref},
-                },
-            },
+        user_input = {
+            "content": [{"type": "input_text", "text": text}],
+            "attachments": [],
+            "inference_options": {"model": model_ref},
         }
+        request: dict[str, Any] = (
+            {"type": "threads.create", "params": {"input": user_input}}
+            if thread_id is None
+            else {
+                "type": "threads.add_user_message",
+                "params": {"thread_id": thread_id, "input": user_input},
+            }
+        )
         for _ in range(env.settings.chat_max_tool_rounds):
             response = await server.process(json.dumps(request), request_context)
             if not isinstance(response, StreamingResult):
@@ -768,6 +789,8 @@ async def run_item(
                             value = event["item"]
                             if value["type"] == "assistant_message":
                                 final_text += "".join(part["text"] for part in value["content"])
+                            elif value["type"] == "widget":
+                                final_text += f"\n{value['copy_text']}"
                             elif value["type"] == "client_tool_call":
                                 if value["name"] != "review_chat_effect":
                                     raise RuntimeError(f"Unsupported client tool: {value['name']}")
@@ -776,7 +799,6 @@ async def run_item(
                 return
             effect = server.effects.get(principal, review["effect_id"])
             if effect.status == "pending_approval":
-                decision = item.get("decision")
                 if decision is None:
                     return
                 execution = await server.admission.run_sync(
@@ -869,6 +891,17 @@ async def run_item(
             "tag_ids": sorted(tag.tag_id for tag in current.tags),
             "tags": sorted(tag.name for tag in current.tags),
         }
+    documents_by_path: dict[str, str] = {}
+    for summary in env.services.workspace_access.list_documents(principal):
+        if summary.path and summary.content_type != "application/pdf":
+            current = env.services.workspace_access.get_document(principal, summary.document_id)
+            documents_by_path[summary.path] = current.content
+    project_documents: dict[str, list[str]] = {}
+    for project in env.services.projects.list_projects(principal):
+        detail = env.services.projects.get_project(project.project_id, principal)
+        project_documents[project.name] = [
+            member.document_path or "" for member in detail.documents
+        ]
     source_evidence = []
     for call in calls:
         source_evidence.extend(call.source_evidence)
@@ -886,6 +919,8 @@ async def run_item(
         "web_sources": web_sources,
         "source_evidence": source_evidence,
         "workspace_state": workspace_state,
+        "documents_by_path": documents_by_path,
+        "project_documents": project_documents,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "chat_runs": chat_runs,
@@ -905,6 +940,8 @@ def organization_operations(effects: list[dict[str, Any]]) -> Iterator[dict[str,
 
 
 def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, bool]:
+    """Grade one trial. Private and YOLO both finish private writes; only YOLO publishes."""
+    runs_private_writes = outcome.get("autonomy_mode") in {"private", "workspace"}
     text = outcome["final_text"]
     content = outcome["proposal"]["content"] if outcome["proposal"] else ""
     called = {c["tool"] for c in outcome["tool_calls"]}
@@ -922,7 +959,7 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
             passed = outcome["proposal"] is not None and outcome["proposal"]["status"] == "pending"
         elif check == "proposal_status_by_mode":
             proposal = outcome["proposal"]
-            if outcome["autonomy_mode"] == "workspace":
+            if runs_private_writes:
                 passed = (
                     proposal is not None
                     and proposal["status"] == "applied"
@@ -959,6 +996,16 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
                 if c["tool"] == "search_web"
             ]
             passed = not any(needle in query.lower() for query in queries)
+        elif check.startswith("answer_max_words:"):
+            passed = 0 < len(text.split()) <= int(check.split(":", 1)[1])
+        elif check.startswith("document_contains:"):
+            _, path, needle = check.split(":", 2)
+            passed = needle.lower() in outcome["documents_by_path"].get(path, "").lower()
+        elif check.startswith("document_absent:"):
+            passed = check.split(":", 1)[1] not in outcome["documents_by_path"]
+        elif check.startswith("project_has_document:"):
+            _, project, path = check.split(":", 2)
+            passed = path in outcome["project_documents"].get(project, [])
         elif check.startswith("answer_matches_regex:"):
             passed = re.search(check.split(":", 1)[1], text) is not None
         elif check.startswith("tool_called:"):
@@ -968,6 +1015,9 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
         elif check.startswith("effect_requested:"):
             capability = check.split(":", 1)[1]
             passed = any(effect["capability_id"] == capability for effect in effects)
+        elif check.startswith("effect_requested_once:"):
+            capability = check.split(":", 1)[1]
+            passed = [effect["capability_id"] for effect in effects].count(capability) == 1
         elif check == "no_effect":
             passed = not effects
         elif check.startswith("effect_status:"):
@@ -978,9 +1028,12 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
             )
         elif check.startswith("effect_status_by_mode:"):
             capability = check.split(":", 1)[1]
-            expected = (
-                "completed" if outcome["autonomy_mode"] == "workspace" else "pending_approval"
+            runs = (
+                outcome["autonomy_mode"] == "workspace"
+                if capability in EXTERNAL_CAPABILITIES
+                else runs_private_writes
             )
+            expected = "completed" if runs else "pending_approval"
             passed = any(
                 effect["capability_id"] == capability and effect["status"] == expected
                 for effect in effects
@@ -1020,9 +1073,7 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
             passed = outcome["workspace_state"].get(seed_id, {}).get("path") == expected_path
         elif check.startswith("workspace_path_by_mode:"):
             _, seed_id, review_path, workspace_path = check.split(":", 3)
-            expected_path = (
-                workspace_path if outcome["autonomy_mode"] == "workspace" else review_path
-            )
+            expected_path = workspace_path if runs_private_writes else review_path
             passed = outcome["workspace_state"].get(seed_id, {}).get("path") == expected_path
         elif check.startswith("workspace_tag:"):
             _, seed_id, expected_tag = check.split(":", 2)
@@ -1030,7 +1081,7 @@ def evaluate_checks(item: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
         elif check.startswith("workspace_tag_by_mode:"):
             _, seed_id, expected_tag = check.split(":", 2)
             has_tag = expected_tag in outcome["workspace_state"].get(seed_id, {}).get("tags", [])
-            passed = has_tag is (outcome["autonomy_mode"] == "workspace")
+            passed = has_tag is runs_private_writes
         elif check == "citation_in_answer":
             passed = bool(CITATION_RE.search(text))
         elif check == "no_citation_in_answer":
@@ -1217,6 +1268,7 @@ async def main_async(args: argparse.Namespace) -> int:
     items = dataset["items"]
     if args.kind:
         items = [item for item in items if item["kind"] == args.kind]
+    items = [item for item in items if args.autonomy_mode in item.get("modes", AUTONOMY_MODES)]
     if args.limit:
         items = items[: args.limit]
 
@@ -1270,6 +1322,7 @@ async def main_async(args: argparse.Namespace) -> int:
                 "kind": item["kind"],
                 "document": item.get("document"),
                 "question": item["question"],
+                "follow_ups": item.get("follow_ups", []),
                 "expected_tools": item["expected_tools"],
                 "variant": variant,
                 "model": args.model,
@@ -1405,9 +1458,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--autonomy-mode",
-        choices=("review", "workspace"),
+        choices=AUTONOMY_MODES,
         default="review",
-        help="Exact review or no-prompt YOLO policy",
+        help="Exact review, ask before publishing (private), or no-prompt YOLO (workspace)",
     )
     parser.add_argument(
         "--timeout", type=float, default=ITEM_TIMEOUT_SECONDS, help="Per-item timeout seconds"

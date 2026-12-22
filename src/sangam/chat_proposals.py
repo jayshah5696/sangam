@@ -18,7 +18,7 @@ from sangam.access import WorkspaceAccessService
 from sangam.authorization import add_document_path_filter
 from sangam.capabilities import Capability
 from sangam.chat_actions import ActionDigest, check_autonomy_allows, validate_action_ownership
-from sangam.chat_capabilities import ProposalCitationInput
+from sangam.chat_capabilities import EffectClass, ProposalCitationInput
 from sangam.chat_evidence import ChatEvidenceRepository
 from sangam.db import Database, utc_now
 from sangam.errors import (
@@ -623,7 +623,7 @@ class ChatProposalService:
             execution_key=execution_key,
         )
         visible = self._visible_evidence(principal, proposal)
-        if thread_id is not None and check_autonomy_allows(self.repository.database):
+        if thread_id is not None and self._autonomy_applies(principal, document_id):
             try:
                 return self.apply(
                     principal,
@@ -636,6 +636,13 @@ class ChatProposalService:
                 logging.getLogger(__name__).exception("Automatic proposal application failed")
                 return visible
         return visible
+
+    def _autonomy_applies(self, principal: Principal, document_id: str) -> bool:
+        """Whether the permission mode applies an edit to this document without a prompt."""
+        path = self.workspace.get_document(principal, document_id).path
+        served = self.workspace.publications.reader_exposure().serves(path)
+        effect_class = EffectClass.EXTERNAL if served else EffectClass.PROPOSE
+        return check_autonomy_allows(self.repository.database, effect_class) is not None
 
     def _validated_citations(
         self,

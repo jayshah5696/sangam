@@ -17,6 +17,7 @@ from chatkit.types import (
     ThreadMetadata,
     ThreadStreamEvent,
     UserMessageItem,
+    WidgetItem,
 )
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
@@ -560,6 +561,8 @@ class AssistantRequests:
                             )
                         elif isinstance(event.item, AssistantMessageItem):
                             answer.append("".join(part.text for part in event.item.content))
+                        elif isinstance(event.item, WidgetItem) and event.item.copy_text:
+                            answer.append(event.item.copy_text)
         except asyncio.CancelledError:
             status = "interrupted" if self.closing else "cancelled"
         except Exception as failure:  # noqa: BLE001 - Persist every provider/stream failure as a terminal job.

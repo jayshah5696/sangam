@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sangam.capabilities import Capability
 
+AutonomyMode = Literal["review", "private", "workspace"]
+
 
 class MutationRequest(BaseModel):
     """Public mutation bodies reject misspelled or stale client fields."""
@@ -959,7 +961,7 @@ class ChatRuntimeConfig(BaseModel):
     default_model: str
     available_models: list[ChatModelInfo]
     reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max"]
-    autonomy_mode: Literal["review", "workspace"]
+    autonomy_mode: AutonomyMode
 
 
 class ChatModelInfo(BaseModel):
@@ -973,13 +975,14 @@ class ChatModelInfo(BaseModel):
     compatibility: Literal["verified", "unknown", "unsupported"]
     supports_tools: bool | None
     supports_reasoning: bool | None
+    supports_images: bool | None
     operator_override: bool
     enabled: bool
 
 
 class ChatModelSettings(BaseModel):
     workspace_enabled: bool
-    autonomy_mode: Literal["review", "workspace"]
+    autonomy_mode: AutonomyMode
     default_model: str
     enabled_models: list[str]
     catalog: list[ChatModelInfo]
@@ -992,7 +995,7 @@ class ChatModelSelectionUpdate(BaseModel):
 
     expected_version: int = Field(ge=1)
     workspace_enabled: bool
-    autonomy_mode: Literal["review", "workspace"] = "review"
+    autonomy_mode: AutonomyMode = "review"
     default_model: str = Field(min_length=1, max_length=320)
     enabled_models: list[str] = Field(min_length=1, max_length=100)
     unknown_model_overrides: list[str] = Field(default_factory=list, max_length=100)
@@ -1124,6 +1127,7 @@ class CreateChatTurnContext(MutationRequest):
     pdf_page_number: int | None = Field(default=None, ge=1)
     annotation_id: str | None = Field(default=None, max_length=200)
     selected_text: str = Field(default="", max_length=20_000)
+    timezone: str | None = Field(default=None, max_length=100)
 
 
 class ChatTurnContext(BaseModel):

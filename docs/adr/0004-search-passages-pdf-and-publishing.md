@@ -22,6 +22,7 @@ Sangam indexes Markdown, HTML, PDF pages, and annotations in SQLite FTS5, stores
    - Background extraction atomically claims a pending PDF row in SQLite before spawning the parser subprocess so concurrent workers never double-parse the same document.
    - Parser subprocess stderr/stdout diagnostics are redirected to a temporary file (`parser.log`) rather than an in-memory pipe so noisy corrupt PDFs cannot exhaust memory.
    - Every parser failure (including plugin errors) is persisted in SQLite so the UI can surface status and offer retry.
+   - PDFium is not thread-safe (`pdf_page_image.py`, `pdf_page_renderer.py`). The server process never imports it. Each page image render runs in its own child process, which serializes PDFium use without a lock and lets a deadline kill a stuck render. Keep `pypdfium2` imports inside the child module.
 
 3. **Revision-pinned publications, conditional headers, and metadata idempotency (`publication.py`, `conditions.py`, `service.py`, `schemas.py`, `activity.py`, `security.py`, `projects.py`)**
    - Publications pin an immutable `revision_id` that readers see until deliberately updated, while also returning `document_revision_id` (current head) so clients can detect draft drift. Creating a publication defaults `revision_id` to the current head; patching omits `revision_id` to keep the published revision unchanged.

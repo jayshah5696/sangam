@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from typing import Any
 
+from sangam.chat_capabilities import EffectClass
 from sangam.db import Database
 from sangam.errors import (
     AuthenticationError,
@@ -57,13 +59,29 @@ class ActionDigest:
             raise ConflictError(message)
 
 
-def check_autonomy_allows(database: Database) -> bool:
-    """Run authorized actions immediately when the operator enables YOLO autonomy mode."""
+@dataclass(frozen=True)
+class PolicyApproval:
+    """Who and why, when the permission mode approves an action without a prompt."""
+
+    approved_by: str
+    reason: str
+
+
+def check_autonomy_allows(database: Database, effect_class: EffectClass) -> PolicyApproval | None:
+    """Approve by policy, or return None when a person must decide.
+
+    Review always asks. Private asks only for external effects. YOLO never asks.
+    """
     with database.connection() as connection:
         settings = connection.execute(
             "SELECT autonomy_mode FROM chat_model_settings WHERE id = 1"
         ).fetchone()
-    return settings is not None and settings["autonomy_mode"] == "workspace"
+    mode = settings["autonomy_mode"] if settings is not None else "review"
+    if mode == "workspace":
+        return PolicyApproval("policy:yolo", "YOLO autonomy mode")
+    if mode == "private" and effect_class != EffectClass.EXTERNAL:
+        return PolicyApproval("policy:private", "Private autonomy mode")
+    return None
 
 
 def classify_retry_safety(error: Exception) -> bool:

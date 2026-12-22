@@ -492,6 +492,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         content_type: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        match_any: bool = False,
     ) -> list[DocumentSummary]:
         def operation() -> list[DocumentSummary]:
             return self.documents.search_documents(
@@ -506,6 +507,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
                 ),
                 limit=limit,
                 offset=offset,
+                match_any=match_any,
             )
 
         return self.audited(principal, reads("search", "document"), operation)

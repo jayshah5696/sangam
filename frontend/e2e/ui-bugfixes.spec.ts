@@ -7,22 +7,21 @@ import { expect, openIfClosed, test as base } from './fixtures'
 
 const documentIdentity = z.object({ document_id: z.string() })
 const htmlPolicy = z.object({ enabled: z.boolean(), version: z.number().int() })
-const test = base.extend<{ htmlJavascriptEnabled: boolean }>({
-  htmlJavascriptEnabled: async ({ request, browserName }, runFixture) => {
+const test = base.extend<{ interactivePreviewTitle: string }>({
+  interactivePreviewTitle: async ({ request }, runFixture) => {
     const response = await request.get('/api/v1/settings/html-javascript')
     expect(response.ok(), await response.text()).toBeTruthy()
     const original = htmlPolicy.parse(await response.json())
-    const enabled = browserName !== 'webkit'
-    if (enabled !== original.enabled) {
+    if (!original.enabled) {
       const changed = await request.put('/api/v1/settings/html-javascript', {
-        data: { enabled, expected_version: original.version },
+        data: { enabled: true, expected_version: original.version },
       })
       expect(changed.ok(), await changed.text()).toBeTruthy()
     }
     try {
-      await runFixture(enabled)
+      await runFixture('Interactive HTML preview')
     } finally {
-      if (enabled !== original.enabled) {
+      if (!original.enabled) {
         const current = htmlPolicy.parse(await (await request.get('/api/v1/settings/html-javascript')).json())
         const restored = await request.put('/api/v1/settings/html-javascript', {
           data: { enabled: original.enabled, expected_version: current.version },
@@ -36,7 +35,7 @@ const article = `<!doctype html><html><head><style>
   body { margin: 0; padding: 32px; background: #f7f5ef; color: #23382e; font: 16px/1.7 system-ui; }
   h1 { font-size: 30px; line-height: 1.2; } h2 { font-size: 20px; }
   section { border-top: 1px solid #c7d1c9; padding: 16px 0; }
-</style></head><body><h1>Workspace field notes</h1><p>A practical guide to keeping drafts and sources together.</p>
+</style></head><body><script>document.body.dataset.scripted = 'true'</script><h1>Workspace field notes</h1><p>A practical guide to keeping drafts and sources together.</p>
 ${Array.from({ length: 12 }, (_, index) => `<section><h2>Note ${index + 1}</h2><p>Keep the draft readable and record the sources behind each decision. Review changes before publishing and retain the original evidence.</p></section>`).join('')}
 </body></html>`
 
@@ -134,11 +133,11 @@ test('brand and tree counts keep visible labels in accessible names', async ({ p
   const draftCount = drafts.locator('[data-item-section="decoration"]')
   await expect(folderCount).toHaveText('2')
   const checkNames = async (documents: number) => {
-    await expect(row).toHaveAccessibleName(`${folder} ${documents}`)
+    await expect(row).toHaveAccessibleName(`${folder}, ${documents} documents`)
     await expect(folderCount).toHaveText(String(documents))
     await expect(folderCount).toBeVisible()
-    await expect(draftCount).toHaveText(/^[1-9]\d*$/)
-    await expect(drafts).toHaveAccessibleName(`Drafts ${await draftCount.innerText()}`)
+    await expect(draftCount).toHaveText(/^\s*[1-9]\d*$/)
+    await expect(drafts).toHaveAccessibleName(`Drafts, ${await draftCount.innerText()} drafts`)
     await expect(draftCount).toBeVisible()
     const results = await new AxeBuilder({ page }).withRules(['label-content-name-mismatch']).analyze()
     expect(results.violations).toEqual([])
@@ -180,10 +179,128 @@ test('brand and tree counts keep visible labels in accessible names', async ({ p
   await capture(page, testInfo, 'accessible-brand-settings')
 })
 
+test('long tree names end in one line and Tab reaches a scrolled tree', async ({
+  page,
+  request,
+}, testInfo) => {
+  const suffix = randomUUID().slice(0, 6)
+  const folder = `Long folder ${suffix} with a name that cannot fit inside the workspace sidebar`
+  const filename = `Long note ${suffix} with a name that cannot fit inside the workspace sidebar.md`
+  const createdFolder = await request.post('/api/v1/folders', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { path: folder },
+  })
+  expect(createdFolder.ok(), await createdFolder.text()).toBeTruthy()
+  const create = async (title: string, path: string) => {
+    const response = await request.post('/api/v1/documents', {
+      headers: { 'Idempotency-Key': randomUUID() },
+      data: { title, path, content: `# ${title}` },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return documentIdentity.parse(await response.json())
+  }
+  const selected = await create('Selected long note', `${folder}/${filename}`)
+  for (let index = 0; index < 60; index += 1) {
+    await create(`Filler ${index}`, `${folder}/filler-${suffix}-${index}.md`)
+  }
+  await create('Short', `A short ${suffix}/a.md`)
+
+  await page.goto(`/documents/${selected.document_id}`)
+  await revealSidebar(page)
+  const tree = page.locator('.sangam-file-tree')
+  const row = tree.getByRole('treeitem', { name: filename, exact: true })
+  const folderRow = tree.getByRole('treeitem', { name: `${folder}, 61 documents`, exact: true })
+  await expect(row).toBeInViewport()
+  const unusedWidth = (treeRow: typeof row, last: string) =>
+    treeRow.evaluate((element, selector) => {
+      const content = element.querySelector('[data-item-section="content"]')!.getBoundingClientRect()
+      return content.right - element.querySelector(selector)!.getBoundingClientRect().right
+    }, last)
+  expect(await unusedWidth(row, '[data-item-section="content"] > :first-child')).toBeLessThanOrEqual(1)
+  const scroller = tree.locator('[data-file-tree-virtualized-scroll]')
+  const sort = page.getByRole('button', { name: /^Sort:/ })
+  const expectTabToReachTree = async () => {
+    await sort.focus()
+    await page.keyboard.press('Tab')
+    await expect
+      .poll(() =>
+        tree.evaluate((host) => document.activeElement === host && Boolean(host.shadowRoot?.activeElement)),
+      )
+      .toBe(true)
+    await page.keyboard.press('Tab')
+    await expect
+      .poll(() => tree.evaluate((host) => host.shadowRoot?.activeElement?.getAttribute('role')))
+      .toBe('treeitem')
+  }
+  await expect(folderRow).toHaveCount(0)
+  await expectTabToReachTree()
+
+  await scroller.evaluate((element) => element.scrollTo(0, element.scrollHeight))
+  await row.focus()
+  await scroller.evaluate((element) => element.scrollTo(0, 0))
+  await expect(folderRow).toBeInViewport()
+  await expect(row).not.toBeInViewport()
+  await expectTabToReachTree()
+
+  const count = folderRow.locator('[data-item-section="decoration"]')
+  await expect(count).toHaveText('61')
+  const countText = await count.locator('span').first().boundingBox()
+  expect(countText!.width).toBeGreaterThan(10)
+  await expect(count).toBeInViewport({ ratio: 0.9 })
+  expect(await count.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+  const layout = await folderRow.evaluate((element) => {
+    const name = element.querySelector('[data-item-section="content"] > :first-child')!
+    const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT)
+    const characters: DOMRect[] = []
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      for (let index = 0; index < text.textContent!.length; index += 1) {
+        const range = document.createRange()
+        range.setStart(text, index)
+        range.setEnd(text, index + 1)
+        characters.push(range.getBoundingClientRect())
+      }
+    }
+    const box = name.getBoundingClientRect()
+    return {
+      overflow: getComputedStyle(name).textOverflow,
+      startVisible: characters[0]!.left >= box.left - 1,
+      direction: getComputedStyle(name).direction,
+      clipped: name.scrollWidth > name.clientWidth,
+      lines: new Set(characters.map((rect) => Math.round(rect.top))).size,
+      countGap:
+        element.querySelector('[data-item-section="decoration"]')!.getBoundingClientRect().left - box.right,
+    }
+  })
+  expect(layout).toMatchObject({
+    overflow: 'ellipsis',
+    direction: 'ltr',
+    startVisible: true,
+    clipped: true,
+    lines: 1,
+  })
+  expect(layout.countGap).toBeGreaterThanOrEqual(0)
+  expect(await unusedWidth(folderRow, '[data-item-section="decoration"]')).toBeLessThanOrEqual(1)
+  const shortFolder = tree.getByRole('treeitem', { name: `A short ${suffix}, 1 documents`, exact: true })
+  await expect(shortFolder).toBeInViewport()
+  expect(await unusedWidth(shortFolder, '[data-item-section="decoration"]')).toBeLessThanOrEqual(1)
+  await capture(page, testInfo, 'long-tree-names')
+
+  await folderRow.focus()
+  await folderRow.press('F2')
+  const rename = tree.locator('input[data-item-rename-input]')
+  await expect(rename).toBeFocused()
+  await expect(rename).toHaveValue(folder)
+  await expect(rename).toBeInViewport({ ratio: 0.9 })
+  expect((await rename.boundingBox())!.width).toBeGreaterThan(100)
+  await rename.press('Escape')
+  await expect(rename).toHaveCount(0)
+  await expectNoHorizontalOverflow(page)
+})
+
 test('HTML preview keeps collapsed source text compact and expanded text scrollable', async ({
   page,
   request,
-  htmlJavascriptEnabled,
+  interactivePreviewTitle,
 }, testInfo) => {
   const response = await request.post('/api/v1/documents', {
     headers: { 'Idempotency-Key': randomUUID() },
@@ -197,13 +314,11 @@ test('HTML preview keeps collapsed source text compact and expanded text scrolla
   const sourceText = surface.locator('.html-source-text')
   const summary = sourceText.locator('summary')
   await expect(preview).toBeVisible()
-  await expect(preview).toHaveAttribute(
-    'title',
-    htmlJavascriptEnabled ? 'Interactive HTML preview' : 'Safe HTML preview',
-  )
+  await expect(preview).toHaveAttribute('title', interactivePreviewTitle)
   await expect(
     page.frameLocator('.html-preview').getByRole('heading', { name: 'Workspace field notes', exact: true }),
   ).toBeVisible()
+  await expect(page.frameLocator('.html-preview').locator('body')).toHaveAttribute('data-scripted', 'true')
   await expect(sourceText).not.toHaveAttribute('open', '')
   await capture(page, testInfo, 'html-preview-collapsed')
 

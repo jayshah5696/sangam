@@ -99,8 +99,9 @@ present.
 ## Chat proposals
 
 Workspace chat creates revision-pinned **proposals** for edits to existing
-documents. Review mode leaves proposals pending. YOLO mode attempts to apply
-them under the requester's current grants. The owner opens **Review changes**
+documents. Review mode leaves proposals pending. Private and YOLO modes attempt
+to apply them under the requester's current grants. Private mode leaves a
+proposal pending when it would change a file that a publication serves. The owner opens **Review changes**
 to apply, edit, request a revision for, or dismiss pending and stale proposals.
 Proposals survive server restarts.
 

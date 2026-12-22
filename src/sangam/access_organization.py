@@ -88,12 +88,18 @@ class OrganizationAccess(FolderAccess):
         path_prefix: str | None,
         offset: int,
         limit: int,
+        trashed: bool = False,
     ) -> OrganizationSnapshotPage:
         return self.audited(
             principal,
             reads("list_organization", "workspace"),
             lambda: self._inspect_workspace_organization(
-                principal, item_type=item_type, path_prefix=path_prefix, offset=offset, limit=limit
+                principal,
+                item_type=item_type,
+                path_prefix=path_prefix,
+                offset=offset,
+                limit=limit,
+                trashed=trashed,
             ),
         )
 
@@ -105,10 +111,15 @@ class OrganizationAccess(FolderAccess):
         path_prefix: str | None,
         offset: int,
         limit: int,
+        trashed: bool = False,
     ) -> OrganizationSnapshotPage:
-        """Return a bounded, path-authorized organization snapshot."""
+        """Return a bounded, path-authorized snapshot; trashed lists only documents in Trash."""
         if item_type not in {None, "document", "folder", "tag"}:
             raise ValidationError("Unknown organization item type")
+        if trashed:
+            if item_type not in {None, "document"}:
+                raise ValidationError("Only documents can be listed from Trash")
+            item_type = "document"
         normalized_prefix = (
             self.organization.normalize_folder_path(path_prefix) if path_prefix else None
         )
@@ -134,6 +145,7 @@ class OrganizationAccess(FolderAccess):
                 sort="path",
                 limit=source_limit,
                 offset=0,
+                trashed=trashed,
             )
             items.extend(
                 OrganizationDocumentSnapshot(
@@ -199,6 +211,46 @@ class OrganizationAccess(FolderAccess):
             limit=limit,
             next_offset=offset + limit if offset + limit < len(items) else None,
         )
+
+    def organization_plan_reaches_readers(
+        self, principal: Principal, plan: ApplyOrganizationPlan
+    ) -> bool:
+        """Whether any operation would change what publication readers see."""
+        exposure = self.publications.reader_exposure()
+        for operation in self._normalize_organization_plan(plan).operations:
+            if isinstance(operation, OrganizationTrashDocument):
+                reaches = operation.document_id in exposure.documents or exposure.serves(
+                    operation.expected_source_path
+                )
+            elif isinstance(operation, OrganizationMoveDocument):
+                reaches = (
+                    operation.document_id in exposure.relative
+                    or exposure.serves(operation.expected_source_path)
+                    or exposure.serves(operation.destination_path)
+                )
+            elif isinstance(operation, OrganizationMaterializeDocument):
+                reaches = operation.document_id in exposure.relative or exposure.serves(
+                    operation.destination_path
+                )
+            elif isinstance(operation, OrganizationRestoreDocument):
+                document = self.documents.get_document(operation.document_id, include_deleted=True)
+                reaches = exposure.serves(document.path) or (
+                    document.deleted and document.document_id in exposure.documents
+                )
+            elif isinstance(operation, OrganizationDuplicateDocument):
+                source = self.documents.get_document(operation.document_id)
+                reaches = exposure.serves(
+                    operation.destination_path or default_duplicate_path(source)
+                )
+            elif isinstance(operation, OrganizationMoveFolder):
+                reaches = exposure.serves_under(
+                    operation.expected_source_path
+                ) or exposure.serves_under(operation.destination_path)
+            else:
+                reaches = False
+            if reaches:
+                return True
+        return False
 
     def apply_workspace_organization_plan(
         self,

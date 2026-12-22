@@ -359,9 +359,9 @@ request
 Request contract:
 
 - **Shared runtime:** Runs through the normal ChatKit pipeline, admission
-  limits, tool permissions, and review policy. YOLO can apply a chat proposal
-  from an assistant request. Direct `proposals.create` calls create pending
-  proposals for explicit review in either mode.
+  limits, tool permissions, and review policy. Private and YOLO modes can apply
+  a chat proposal from an assistant request. Direct `proposals.create` calls
+  create pending proposals for explicit review in every mode.
 - **Bounded waiting:** Default wait returns immediately; maximum wait is 2
   seconds. Accepted work continues after `execute` finishes or disconnects.
 - **Polling and resources:** Retain `request_key` and `conversation_id`. Inspect
@@ -435,7 +435,7 @@ grants (without requiring `inference`):
   Also exposed at `sangam://proposal/{proposal_id}`.
 - `proposals_create(...)`: Creates an owned suggestion against an exact
   `expected_revision_id` with `summary`, full `content`, `operation_key`, and
-  optional rationale/citations. Never auto-applies, even in YOLO mode.
+  optional rationale/citations. Never auto-applies, in any permission mode.
 - `proposals_apply(...)`: Commits exact reviewed `content` against
   `expected_revision_id` using `operation_key`, honoring Sangam's apply
   reservation and returning `applied_revision_id`. Stale bases conflict instead
@@ -473,11 +473,15 @@ main Sangam's **Review changes** inbox.
 ### Resource subscriptions
 
 On protocol `2026-07-28`, clients can subscribe via `subscriptions/listen` to
-explicit `sangam://` URIs. Each stream checks canonical state once per second
-(picking up REST and UI changes too) and emits only the changed URI. Streams do
-not trigger model turns or guarantee every intermediate event; reconnect by
-subscribing again and re-reading current state. Revocation, expiry, or lost
-access ends the stream when its authorization check detects the change.
+explicit `sangam://` URIs. A committed change (from REST and the UI too) wakes
+each stream, which emits only the changed URI. Changes close together share one
+check, and each stream checks at most four times a second. An idle stream also
+checks every 30 seconds for token expiry and for database changes made outside
+the server. Streams do not trigger model turns or guarantee every intermediate
+event; reconnect by subscribing again and re-reading current state. Revocation,
+expiry, or lost access ends the stream when its authorization check detects the
+change. The server sends no list-changed notifications
+([ADR 0010](adr/0010-mcp-events.md#catalog-changes)).
 Each stream checks its own authority. Workspace resources show the draft and
 saved revision separately. Document resources return metadata.
 

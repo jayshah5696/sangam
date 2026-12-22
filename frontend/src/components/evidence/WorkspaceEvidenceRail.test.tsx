@@ -66,6 +66,9 @@ vi.mock('@tanstack/react-query', () => ({
         ],
       }
     }
+    if (options.queryKey[0] === 'revision') {
+      return { data: { revision_id: 'rev-pinned', content: 'Pinned revision content' } }
+    }
     return { data: null, isLoading: false }
   },
 }))
@@ -154,7 +157,10 @@ beforeEach(async () => {
   state.navigate.mockReset()
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('WorkspaceEvidenceRail', () => {
   it('displays empty message when no evidence is kept in workspace', () => {
@@ -263,5 +269,25 @@ describe('WorkspaceEvidenceRail', () => {
     expect(dialog).toBeTruthy()
     expect(within(dialog).getByText('Passage from paper A.')).toBeTruthy()
     expect(within(dialog).getByText('Passage from paper B.')).toBeTruthy()
+  })
+
+  it('keeps the comparison open and shows the error when the evidence write fails', async () => {
+    await workspaceEvidenceStore.keepEvidence({
+      sourceDocumentId: 'doc-src-changed',
+      sourceTitle: 'Updated Source',
+      sourceContentType: 'text/markdown',
+      pinnedRevisionId: 'rev-pinned',
+      selectedText: 'Updated source content',
+    })
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+
+    render(<WorkspaceEvidenceRail document={activeDraftDoc} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Compare source versions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Update to current head revision' }))
+
+    expect(await screen.findByText('QuotaExceededError')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Compare source versions' })).toBeTruthy()
   })
 })

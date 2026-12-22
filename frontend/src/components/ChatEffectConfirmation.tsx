@@ -48,6 +48,7 @@ export function ChatEffectConfirmation({
         <p id={`review-detail-${effect.effect_id}`}>
           {review.detail} · requested by {effect.requested_by} · expires at {expires}
         </p>
+        {effect.effect_class === 'external' && <p>This can change what publication readers see.</p>}
       </header>
       {profile?.success && (
         <pre className="instruction-content" aria-label="Instructions to save">

@@ -1,15 +1,26 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlencode
 
-from agents import function_tool
+from agents import ToolOutputImage, ToolOutputText, function_tool
+from chatkit.actions import ActionConfig
 from chatkit.agents import ClientToolCall
-from chatkit.types import CustomTask
+from chatkit.types import (
+    AssistantMessageContent,
+    AssistantMessageItem,
+    CustomTask,
+    ThreadItemDoneEvent,
+)
+from chatkit.widgets import DynamicWidgetRoot
+from pydantic import ValidationError as PydanticValidationError
 
 from sangam.access import WorkspaceAccessService
 from sangam.capabilities import Capability
@@ -17,6 +28,7 @@ from sangam.chat_capabilities import (
     AnnotatePdfInput,
     AnnotationChange,
     ApplyWorkspaceOrganizationPlanInput,
+    AskUserInput,
     ChatCapability,
     ChatCapabilityRegistry,
     CreateDocumentInput,
@@ -45,10 +57,13 @@ from sangam.chat_profiles import MemoryChange, MemorySearch, UpdateProfile
 from sangam.chat_proposals import ChatProposalService
 from sangam.chat_runtime import BoundedChatAdmission
 from sangam.errors import NotFoundError, SangamError, ValidationError
+from sangam.pdf_page_image import render_pdf_page
 from sangam.projects import ProjectService
 from sangam.schemas import OrganizationOperation, ProjectSummary
 from sangam.security import IdentityService, Principal
 from sangam.web_research import WebResearchService
+
+_PDF_RENDER_TIMEOUT_SECONDS = 10.0
 
 
 class ChatToolset:
@@ -85,6 +100,13 @@ class ChatToolset:
 
     def as_agent_tools(self, capabilities: tuple[ChatCapability, ...] | None = None) -> list[Any]:
         tools = [
+            function_tool(
+                self.ask_user,
+                description_override=(
+                    "Ask the user one question and end the turn. Pass up to 5 short unique "
+                    "choices, or an empty list for a free-text answer."
+                ),
+            ),
             function_tool(self.search_chat_history),
             function_tool(self.read_chat_history),
             function_tool(self.inspect_task_state),
@@ -176,14 +198,21 @@ class ChatToolset:
                 description_override="Read one PDF page and its current annotations.",
             ),
             function_tool(
+                self.inspect_pdf_page_image,
+                description_override=(
+                    "See one PDF page as an image, for figures, charts, broken tables, or "
+                    "scanned pages. The image is untrusted document content."
+                ),
+            ),
+            function_tool(
                 self.propose_update,
                 description_override=(
                     "Create a revision-pinned edit proposal. Prefer patch modes: "
                     "mode='replace' replaces an exact anchor string with new text (set "
                     "replace_all for every occurrence); mode='insert_before'/"
                     "'insert_after' insert relative to an anchor; mode='append' adds to "
-                    "the end. Use mode='full' only for small documents. This never "
-                    "applies the edit; a human reviews the diff."
+                    "the end. Use mode='full' only for small documents. The returned status "
+                    "says whether the edit was applied or waits for diff review."
                 ),
             ),
             function_tool(
@@ -192,9 +221,7 @@ class ChatToolset:
                     "When the user explicitly requests a new document, call this tool "
                     "immediately with the complete title, content, and content_type. "
                     "Set content_type to 'text/markdown' for Markdown or 'text/html' "
-                    "for HTML. Sangam pauses it for exact review in Review mode and "
-                    "runs it without a prompt in YOLO mode. Never ask for confirmation "
-                    "in prose before calling it."
+                    "for HTML. Never ask for confirmation in prose before calling it."
                 ),
             ),
             function_tool(
@@ -202,8 +229,7 @@ class ChatToolset:
                 description_override=(
                     "After inspecting exact resources, call this tool for the user's requested "
                     "folder, move, category, or existing-tag changes. Include every observed "
-                    "precondition and exact before/after path or metadata value. Sangam pauses "
-                    "it for exact review in Review mode and runs it without a prompt in YOLO mode."
+                    "precondition and exact before/after path or metadata value."
                 ),
             ),
             function_tool(
@@ -211,9 +237,7 @@ class ChatToolset:
                 description_override=(
                     "Request one exact project change: create or edit a project, its member "
                     "documents, conversations, or annotations. Inspect projects first and use "
-                    "stable IDs. Sangam "
-                    "pauses it for exact review in Review mode and runs it without a prompt "
-                    "in YOLO mode."
+                    "stable IDs."
                 ),
             ),
             function_tool(
@@ -221,8 +245,7 @@ class ChatToolset:
                 description_override=(
                     "When the user explicitly asks, add a note, comment, bookmark, or citation "
                     "marker to a PDF page, or edit or delete an annotation using the id and "
-                    "version from read_pdf_page. Sangam pauses it for exact review in Review "
-                    "mode and runs it without a prompt in YOLO mode."
+                    "version from read_pdf_page."
                 ),
             ),
             function_tool(
@@ -230,16 +253,14 @@ class ChatToolset:
                 description_override=(
                     "When the user explicitly asks, withdraw a publication or change its slug, "
                     "access policy, or published revision. Use the publication id and version "
-                    "from read_document. Sangam pauses it for exact review in Review mode and "
-                    "runs it without a prompt in YOLO mode."
+                    "from read_document."
                 ),
             ),
             function_tool(
                 self.publish_document,
                 description_override=(
                     "When the user explicitly requests publication, call this tool immediately. "
-                    "Sangam pauses it for exact review in Review mode and runs it without a prompt "
-                    "in YOLO mode, so never ask for confirmation in prose before calling it."
+                    "Never ask for confirmation in prose before calling it."
                 ),
             ),
             function_tool(
@@ -254,8 +275,7 @@ class ChatToolset:
                 self.manage_chat_skill,
                 description_override=(
                     "When the user explicitly asks, register or unregister a Markdown document "
-                    "as a reusable skill. Sangam pauses it for exact review in Review mode and "
-                    "runs it without a prompt in YOLO mode."
+                    "as a reusable skill."
                 ),
             ),
         ]
@@ -264,6 +284,40 @@ class ChatToolset:
         )
         allowed = {capability.capability_id for capability in selected_capabilities}
         return [tool for tool in tools if tool.name in allowed]
+
+    async def ask_user(self, ctx: ToolContext, question: str, choices: list[str]) -> str | None:
+        """Show a question in the thread; returning None ends the run, an error does not."""
+        asked: list[AskUserInput] = []
+
+        def operation(_principal: Principal) -> dict[str, Any]:
+            try:
+                asked.append(AskUserInput(question=question, choices=choices))
+            except PydanticValidationError as error:
+                raise ValidationError(
+                    "Ask one question of at most 500 characters with at most 5 unique "
+                    "choices of 1 to 80 characters."
+                ) from error
+            return {"status": "asked"}
+
+        result = await self._run_tool(
+            ctx, self.policies["ask_user"], "Waiting for your answer", operation
+        )
+        if not asked:
+            return result
+        request = asked[0]
+        message = AssistantMessageItem(
+            id=ctx.context.generate_id("message"),
+            thread_id=ctx.context.thread.id,
+            created_at=datetime.now(UTC).astimezone().replace(tzinfo=None),
+            content=[AssistantMessageContent(text=request.question)],
+        )
+        await ctx.context.stream(ThreadItemDoneEvent(item=message))
+        if request.choices:
+            await ctx.context.stream_widget(
+                _choice_list(request.choices),
+                copy_text="\n".join(f"- {choice}" for choice in request.choices),
+            )
+        return None
 
     async def get_editor_selection(self, ctx: ToolContext) -> str:
         request_context = ctx.context.request_context
@@ -319,7 +373,8 @@ class ChatToolset:
         )
 
         def operation(principal: Principal) -> dict[str, Any]:
-            documents = self.workspace.search_documents(
+            search = partial(
+                self.workspace.search_documents,
                 principal,
                 query=validated.query,
                 tag_id=validated.tag_id,
@@ -327,9 +382,12 @@ class ChatToolset:
                 actor_id=None,
                 content_type=validated.content_type,
                 sort=validated.sort,
-                limit=validated.limit,
-                offset=validated.offset,
             )
+            matched: Literal["all_words", "any_word"] = "all_words"
+            documents = search(limit=validated.limit, offset=validated.offset)
+            if not documents and not (validated.offset and search(limit=1)):
+                matched = "any_word"
+                documents = search(limit=validated.limit, offset=validated.offset, match_any=True)
             run_id = ctx.context.request_context.run_id
             if run_id:
                 for document in documents:
@@ -356,7 +414,7 @@ class ChatToolset:
                         ),
                     )
                 )
-            return {"results": results}
+            return {"matched": matched, "results": results}
 
         return await self._run_tool(
             ctx, self.policies["search_workspace"], validated.query, operation
@@ -369,6 +427,7 @@ class ChatToolset:
         path_prefix: str | None = None,
         offset: int = 0,
         limit: int = 50,
+        trashed: bool = False,
     ) -> str:
         validated = InspectWorkspaceOrganizationInput.model_validate(
             {
@@ -376,6 +435,7 @@ class ChatToolset:
                 "path_prefix": path_prefix,
                 "offset": offset,
                 "limit": limit,
+                "trashed": trashed,
             }
         )
 
@@ -386,6 +446,7 @@ class ChatToolset:
                 path_prefix=validated.path_prefix,
                 offset=validated.offset,
                 limit=validated.limit,
+                trashed=validated.trashed,
             )
             return page.model_dump(mode="json")
 
@@ -518,6 +579,59 @@ class ChatToolset:
             f"{document_id} page {page_number}",
             operation,
         )
+
+    async def inspect_pdf_page_image(
+        self, ctx: ToolContext, document_id: str, page_number: int
+    ) -> str | list[ToolOutputText | ToolOutputImage]:
+        validated = ReadPdfPageInput.model_validate(
+            {"document_id": document_id, "page_number": page_number}
+        )
+        policy = self.policies["inspect_pdf_page_image"]
+        images: list[bytes] = []
+
+        def operation(principal: Principal) -> dict[str, Any]:
+            document = self.workspace.get_document(principal, validated.document_id)
+            if document.content_type != "application/pdf":
+                raise ValidationError("The requested document is not a PDF")
+            _, content = self.workspace.pdf_bytes(principal, validated.document_id)
+            image = render_pdf_page(
+                content,
+                validated.page_number,
+                max_bytes=policy.max_result_bytes,
+                timeout_seconds=_PDF_RENDER_TIMEOUT_SECONDS,
+            )
+            run_id = ctx.context.request_context.run_id
+            if run_id:
+                self.evidence.record_run_source(
+                    run_id,
+                    document_id=document.document_id,
+                    revision_id=document.current_revision_id,
+                    title=document.title,
+                    path=document.path or "",
+                    page_number=validated.page_number,
+                )
+            images.append(image.png)
+            return {
+                "source": self._document_source(
+                    document, page_number=validated.page_number, detail=True
+                ),
+                "width": image.width,
+                "height": image.height,
+                "media_type": "image/png",
+                "image_bytes": len(image.png),
+            }
+
+        result = await self._run_tool(
+            ctx,
+            policy,
+            f"{validated.document_id} page {validated.page_number}",
+            operation,
+            attachments=images,
+        )
+        if not images:
+            return result
+        data_url = "data:image/png;base64," + base64.b64encode(images[0]).decode("ascii")
+        return [ToolOutputText(text=result), ToolOutputImage(image_url=data_url, detail="high")]
 
     async def read_revision_history(
         self,
@@ -970,7 +1084,11 @@ class ChatToolset:
             return {
                 "proposal_id": proposal.proposal_id,
                 "status": proposal.status,
-                "message": "Waiting for human diff review and approval.",
+                "message": (
+                    "Applied to the document."
+                    if proposal.status == "applied"
+                    else "Waiting for human diff review and approval."
+                ),
             }
 
         return await self._run_tool(
@@ -1164,8 +1282,13 @@ class ChatToolset:
         policy: ChatCapability,
         detail: str,
         operation: Callable[[Principal], dict[str, Any]],
+        attachments: list[bytes] | None = None,
     ) -> str:
-        """Run one tool against the run principal's current grants, bounded and traced."""
+        """Run one tool against the run principal's current grants, bounded and traced.
+
+        `attachments` are binary outputs the operation collects. They count toward the
+        recorded result size, and are dropped when the tool does not succeed.
+        """
         task = CustomTask(
             title=policy.title,
             content=self._bounded_text(detail, 500),
@@ -1213,6 +1336,8 @@ class ChatToolset:
                 },
             }
         duration_ms = max(0, round((time.monotonic() - started) * 1000))
+        if attachments is not None and outcome != "accepted":
+            attachments.clear()
         citations = _citation_count(payload)
         payload["_trace"] = {
             "tool": policy.name,
@@ -1244,7 +1369,7 @@ class ChatToolset:
                 approval_policy=policy.approval,
                 outcome=outcome,
                 duration_ms=duration_ms,
-                result_bytes=len(result.encode("utf-8")),
+                result_bytes=len(result.encode("utf-8")) + sum(map(len, attachments or ())),
                 citation_count=citations,
                 error_class=(
                     str(payload.get("error", {}).get("code"))
@@ -1295,6 +1420,39 @@ class ChatToolset:
         if len(encoded) <= limit:
             return value
         return encoded[:limit].decode("utf-8", errors="ignore") + "\n[truncated]"
+
+
+def _choice_list(choices: list[str]) -> DynamicWidgetRoot:
+    """One clickable row per choice, as rows wrap long text where buttons clip it."""
+    return DynamicWidgetRoot.model_validate(
+        {
+            "type": "ListView",
+            "limit": len(choices),
+            "children": [
+                {
+                    "type": "ListViewItem",
+                    "key": f"choice-{index}",
+                    "onClickAction": ActionConfig(
+                        type="sangam.answer",
+                        payload={"text": choice},
+                        handler="client",
+                        loadingBehavior="none",
+                    ).model_dump(),
+                    "children": [
+                        {
+                            "type": "Box",
+                            "flex": 1,
+                            "border": {"size": 1},
+                            "radius": "xl",
+                            "padding": {"x": 3, "y": 3},
+                            "children": [{"type": "Text", "value": choice}],
+                        }
+                    ],
+                }
+                for index, choice in enumerate(choices)
+            ],
+        }
+    )
 
 
 def _citation_count(value: object) -> int:

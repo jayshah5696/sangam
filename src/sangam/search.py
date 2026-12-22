@@ -38,11 +38,11 @@ class SearchIndex:
                 repaired += len(rows)
 
     @staticmethod
-    def compile_expression(query: str) -> str | None:
+    def compile_expression(query: str, *, match_any: bool = False) -> str | None:
         terms = re.findall(r"[\w-]+", query, flags=re.UNICODE)
         if not terms:
             return None
-        return " AND ".join(f'"{term}"*' for term in terms)
+        return (" OR " if match_any else " AND ").join(f'"{term}"*' for term in terms)
 
     @staticmethod
     def replace(connection: sqlite3.Connection, document_id: str) -> None:

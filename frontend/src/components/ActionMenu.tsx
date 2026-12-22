@@ -98,14 +98,9 @@ export function ActionMenu({ label, icon, children, className = '' }: ActionMenu
 
   useLayoutEffect(() => {
     if (!open || !position.visible) return
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        menuRef.current
-          ?.querySelector<HTMLElement>('button:not(:disabled), [role="menuitem"]:not(:disabled)')
-          ?.focus()
-      })
-    })
-    return () => cancelAnimationFrame(frame)
+    menuRef.current
+      ?.querySelector<HTMLElement>('button:not(:disabled), [role="menuitem"]:not(:disabled)')
+      ?.focus()
   }, [open, position.visible])
 
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -161,7 +156,7 @@ export function ActionMenu({ label, icon, children, className = '' }: ActionMenu
             style={{
               top: position.top,
               left: position.left,
-              visibility: position.visible ? 'visible' : 'hidden',
+              opacity: position.visible ? undefined : 0,
             }}
             onKeyDown={moveFocus}
           >

@@ -66,6 +66,10 @@ selection:
 
 - **Review every effect** (default): Pauses every durable effect for an exact
   approval decision.
+- **Private · ask before publishing**: Runs private changes without prompting
+  and attempts to apply chat proposals. Publishing, and any other change that
+  publication readers would see, still waits for approval. See
+  [permission modes](../chat-capabilities.md#permission-modes).
 - **YOLO · run without approval**: Runs effects without prompting and attempts
   to apply chat proposals, subject to the same grants and revision checks.
 

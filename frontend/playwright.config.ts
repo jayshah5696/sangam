@@ -33,7 +33,7 @@ export default defineConfig({
     {
       name: 'webkit-mobile-evidence',
       testMatch:
-        /(?:mcp-setup|mcp-workspace|feature-workflows|ui-bugfixes|workspace-evidence|create-to-write|revision-history)\.spec\.ts/,
+        /(?:mcp-setup|mcp-workspace|feature-workflows|ui-bugfixes|workspace-evidence|create-to-write|revision-history|html-javascript)\.spec\.ts/,
       use: { ...devices['iPhone 13'] },
     },
     {

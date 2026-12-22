@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Annotated, Literal
+from types import GenericAlias
+from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
 from sangam.access import WorkspaceAccessService, writes
 from sangam.db import Database, utc_now
@@ -42,6 +43,20 @@ class TaskDraft(ContinuityModel):
         if len({note.key for note in self.notes}) != len(self.notes):
             raise ValueError("Task fields must have unique keys")
         return self
+
+
+def task_draft_schema(allowed: set[str]) -> type[TaskDraft]:
+    """Build a TaskDraft type whose notes may cite only the allowed message IDs."""
+    literal: Any = Literal.__getitem__(tuple(sorted(allowed)))
+    enum = Field(json_schema_extra={"enum": [*sorted(allowed)]})
+    source_ids: Any = GenericAlias(list, (Annotated[literal, enum],))
+    note: Any = create_model(
+        "TaskNote",
+        __base__=TaskNote,
+        source_item_ids=(source_ids, Field(min_length=1, max_length=4)),
+    )
+    notes: Any = GenericAlias(list, (note,))
+    return create_model("TaskDraft", __base__=TaskDraft, notes=(notes, Field(max_length=12)))
 
 
 class TaskState(TaskDraft):

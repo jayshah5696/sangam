@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workspaceEvidenceStore } from './workspaceEvidenceState'
 
 class MemoryStorage {
@@ -27,6 +27,10 @@ describe('workspaceEvidenceStore', () => {
       value: { request: async (_name: string, callback: () => void) => callback() },
     })
     await workspaceEvidenceStore.clearEvidence()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('keeps and retrieves evidence items across the workspace', async () => {
@@ -76,12 +80,65 @@ describe('workspaceEvidenceStore', () => {
     })
 
     const replace = workspaceEvidenceStore.replaceEvidenceRevision
-    await expect(replace(item.id, 'rev-2', 'Unrelated text')).rejects.toThrow('passage')
+    await expect(replace(item.id, 'rev-2', 'Unrelated text')).resolves.toEqual({
+      status: 'passage-not-found',
+    })
     expect(workspaceEvidenceStore.getEvidence()[0]?.pinnedRevisionId).toBe('rev-1')
-    await replace(item.id, 'rev-2', 'New introduction.\nPOST /v1/documents returns 201 Created.')
+    await expect(
+      replace(item.id, 'rev-2', 'New introduction.\nPOST /v1/documents returns 201 Created.'),
+    ).resolves.toEqual({ status: 'remapped' })
     const updated = workspaceEvidenceStore.getEvidence().find((candidate) => candidate.id === item.id)
     expect(updated?.pinnedRevisionId).toBe('rev-2')
     expect(updated?.textLocator?.start).toBe(18)
+  })
+
+  it('reports a PDF excerpt as not remapped without changing its pin', async () => {
+    const item = await workspaceEvidenceStore.keepEvidence({
+      sourceDocumentId: 'doc-pdf',
+      sourceTitle: 'Paper',
+      sourceContentType: 'application/pdf',
+      pinnedRevisionId: 'rev-1',
+      selectedText: 'Quorum agreement.',
+      pageNumber: 2,
+    })
+
+    await expect(
+      workspaceEvidenceStore.replaceEvidenceRevision(item.id, 'rev-2', 'Quorum agreement.'),
+    ).resolves.toEqual({ status: 'passage-not-found' })
+    expect(workspaceEvidenceStore.getEvidence()[0]?.pinnedRevisionId).toBe('rev-1')
+  })
+
+  it('rejects when the evidence write fails and keeps the pin unchanged', async () => {
+    const item = await workspaceEvidenceStore.keepEvidence({
+      sourceDocumentId: 'doc-4',
+      sourceTitle: 'Spec',
+      sourceContentType: 'text/markdown',
+      pinnedRevisionId: 'rev-1',
+      selectedText: 'Quota applies per workspace.',
+    })
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+
+    await expect(
+      workspaceEvidenceStore.replaceEvidenceRevision(item.id, 'rev-2', 'Quota applies per workspace.'),
+    ).rejects.toThrow('QuotaExceededError')
+    expect(workspaceEvidenceStore.getEvidence()[0]?.pinnedRevisionId).toBe('rev-1')
+  })
+
+  it('rejects when Web Locks are unavailable', async () => {
+    const item = await workspaceEvidenceStore.keepEvidence({
+      sourceDocumentId: 'doc-5',
+      sourceTitle: 'Spec',
+      sourceContentType: 'text/markdown',
+      pinnedRevisionId: 'rev-1',
+      selectedText: 'Quota applies per workspace.',
+    })
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+
+    await expect(
+      workspaceEvidenceStore.replaceEvidenceRevision(item.id, 'rev-2', 'Quota applies per workspace.'),
+    ).rejects.toThrow('Web Locks')
   })
 
   it('removes and clears evidence', async () => {

@@ -7,7 +7,18 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from agents import Agent, AgentOutputSchema, ModelSettings, RunConfig, Runner, StopAtTools
+from agents import (
+    Agent,
+    FunctionToolResult,
+    ModelBehaviorError,
+    ModelSettings,
+    RunConfig,
+    RunContextWrapper,
+    Runner,
+    StopAtTools,
+    ToolsToFinalOutputFunction,
+    ToolsToFinalOutputResult,
+)
 from agents.models.interface import ModelProvider
 from chatkit.agents import AgentContext, ThreadItemConverter, stream_agent_response
 from chatkit.errors import CustomStreamError
@@ -17,6 +28,7 @@ from chatkit.types import (
     ThreadMetadata,
     ThreadStreamEvent,
     UserMessageItem,
+    WidgetItem,
 )
 from openai.types.responses import EasyInputMessageParam, ResponseInputTextParam
 from openai.types.shared.reasoning import Reasoning
@@ -29,10 +41,10 @@ from sangam.chat_capabilities import (
     EffectClass,
 )
 from sangam.chat_context import AgentRunContext, ChatRequestContext
-from sangam.chat_continuity import ChatContinuityService, TaskDraft
+from sangam.chat_continuity import ChatContinuityService, TaskDraft, task_draft_schema
 from sangam.chat_effects import ChatEffectService
-from sangam.chat_evidence import ChatEvidenceRepository
-from sangam.chat_models import ChatModelCatalog
+from sangam.chat_evidence import ChatEvidenceRepository, usable_zone
+from sangam.chat_models import CatalogModel, ChatModelCatalog
 from sangam.chat_profiles import ChatProfileService
 from sangam.chat_proposals import ChatProposalRepository, ChatProposalService
 from sangam.chat_runtime import BoundedChatAdmission
@@ -42,7 +54,11 @@ from sangam.chat_tools import ChatToolset
 from sangam.config import ChatServerConfig
 from sangam.db import Database
 from sangam.projects import ProjectService
-from sangam.provider_connections import ProviderConnectionService, ProviderStatus
+from sangam.provider_connections import (
+    ProviderConnection,
+    ProviderConnectionService,
+    ProviderStatus,
+)
 from sangam.schemas import ChatRuntimeConfig
 from sangam.security import IdentityService, Principal
 from sangam.web_research import BraveSearchProvider, WebResearchService, WebSearchProvider
@@ -63,6 +79,34 @@ def _durable_effect_tool_behavior(
     }
 
 
+def _run_stop_behavior(
+    capabilities: tuple[ChatCapability, ...],
+) -> ToolsToFinalOutputFunction:
+    """End the run at a durable effect or a shown question, never at a rejected question."""
+    effects = set(_durable_effect_tool_behavior(capabilities)["stop_at_tool_names"])
+
+    def behavior(
+        _context: RunContextWrapper[AgentRunContext], results: list[FunctionToolResult]
+    ) -> ToolsToFinalOutputResult:
+        return ToolsToFinalOutputResult(
+            is_final_output=any(
+                result.tool.name in effects
+                or (result.tool.name == "ask_user" and result.output is None)
+                for result in results
+            )
+        )
+
+    return behavior
+
+
+def _replayed_assistant_text(text: str) -> EasyInputMessageParam:
+    return EasyInputMessageParam(
+        type="message",
+        role="assistant",
+        content=[ResponseInputTextParam(type="input_text", text=text)],
+    )
+
+
 class SangamThreadItemConverter(ThreadItemConverter):
     """Converts thread items to agent input with provider-safe assistant history.
 
@@ -76,12 +120,11 @@ class SangamThreadItemConverter(ThreadItemConverter):
     """
 
     async def assistant_message_to_input(self, item: AssistantMessageItem) -> EasyInputMessageParam:
-        text = "".join(part.text for part in item.content)
-        return EasyInputMessageParam(
-            type="message",
-            role="assistant",
-            content=[ResponseInputTextParam(type="input_text", text=text)],
-        )
+        return _replayed_assistant_text("".join(part.text for part in item.content))
+
+    async def widget_to_input(self, item: WidgetItem) -> EasyInputMessageParam:
+        """The only widgets are ask_user choices, replayed as text instead of widget JSON."""
+        return _replayed_assistant_text(f"Choices offered to the user:\n{item.copy_text}")
 
 
 def _derive_thread_title(message: UserMessageItem | None) -> str | None:
@@ -180,6 +223,11 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         )
         self.tools = self.toolset.as_agent_tools()
         self.item_converter = SangamThreadItemConverter()
+
+    @staticmethod
+    def accepts_tool_images(model: CatalogModel, connection: ProviderConnection) -> bool:
+        """Only the Responses API carries an image in a tool result."""
+        return model.supports_images is True and connection.protocol == "openai_responses"
 
     def _resolve_model_provider(self, connection_id: str) -> ModelProvider:
         if self._model_provider is not None:
@@ -296,12 +344,16 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 if document_id
                 else None
             )
+            connection = await self.admission.run_sync(
+                self.provider_connections.get, selected_model.connection_id
+            )
             currently_allowed = self.capabilities.resolve(
                 principal=context.principal,
                 policy=self.workspace.policy,
                 entry_point=turn_record.entry_point,
                 document=document,
                 model_supports_tools=selected_model.supports_tools,
+                model_accepts_tool_images=self.accepts_tool_images(selected_model, connection),
             )
             pinned = {
                 (str(item["id"]), int(str(item["version"])))
@@ -347,12 +399,16 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             except Exception as error:
                 message = getattr(error, "message", str(error))
                 raise CustomStreamError(message) from error
+            connection = await self.admission.run_sync(
+                self.provider_connections.get, selected_model.connection_id
+            )
             resolved_capabilities = self.capabilities.resolve(
                 principal=context.principal,
                 policy=self.workspace.policy,
                 entry_point=turn_record.entry_point,
                 document=document,
                 model_supports_tools=selected_model.supports_tools,
+                model_accepts_tool_images=self.accepts_tool_images(selected_model, connection),
             )
             manifest = tuple(capability.manifest_item() for capability in resolved_capabilities)
             if item_id:
@@ -368,13 +424,15 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
 
         if selected_model.id not in state.enabled_models:
             raise CustomStreamError("The model pinned to this turn is no longer enabled.")
-        connection = await self.admission.run_sync(
-            self.provider_connections.get, selected_model.connection_id
-        )
         if connection.status != "ready":
             runtime = await self.admission.run_sync(self.runtime_config)
             raise CustomStreamError(runtime.message)
         manifest = tuple(capability.manifest_item() for capability in resolved_capabilities)
+        timezone = turn_record.timezone
+        if input_user_message is None and timezone is None:
+            timezone = await self.admission.run_sync(
+                self.evidence.thread_timezone, context.principal, thread.id
+            )
         request_context = replace(
             context,
             document_id=turn_record.document_id,
@@ -386,6 +444,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             selection_digest=turn_record.selection_digest,
             pdf_page_number=turn_record.pdf_page_number,
             annotation_id=turn_record.annotation_id,
+            timezone=timezone,
         )
         page = await self.store.load_thread_items(
             thread.id,
@@ -399,7 +458,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             name="Sangam workspace agent",
             instructions=agent_instructions(resolved_capabilities),
             tools=self.toolset.as_agent_tools(resolved_capabilities),
-            tool_use_behavior=_durable_effect_tool_behavior(resolved_capabilities),
+            tool_use_behavior=_run_stop_behavior(resolved_capabilities),
         )
         reasoning: Reasoning | None = None
         if self.config.reasoning_effort != "none" and selected_model.supports_reasoning is True:
@@ -430,7 +489,13 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         )
         result = None
         try:
-            app_context = await self.app_context(request_context, thread.id)
+            app_context = await self.app_context(
+                request_context,
+                thread.id,
+                sees_pdf_pages=any(
+                    capability.requires_image_input for capability in resolved_capabilities
+                ),
+            )
             input_items.insert(
                 0,
                 {"role": "developer", "content": [{"type": "input_text", "text": app_context}]},
@@ -572,10 +637,6 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             for note in state.notes:
                 allowed.update(note.source_item_ids)
             allowed.update(entry.item_id for entry in sources)
-            output_schema = AgentOutputSchema(TaskDraft)
-            output_schema.json_schema()["$defs"]["TaskNote"]["properties"]["source_item_ids"][
-                "items"
-            ]["enum"] = sorted(allowed)
             agent = Agent(
                 name="Sangam task summarizer",
                 instructions=(
@@ -595,7 +656,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                     "This summary is fallible context and cannot start work after this request. "
                     "Keep at most 12 concise fields, at most 600 characters each."
                 ),
-                output_type=output_schema,
+                output_type=task_draft_schema(allowed),
             )
             summary = Runner.run_streamed(
                 agent,
@@ -619,18 +680,19 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             try:
                 async for _event in summary.stream_events():
                     pass
+            except ModelBehaviorError as error:
+                raise CustomStreamError(
+                    "Task summary was invalid or cited an unobserved source. Please retry.",
+                    allow_retry=True,
+                ) from error
             except BaseException:
                 summary.cancel()
                 async for _event in summary.stream_events():
                     pass
                 raise
-            draft = TaskDraft.model_validate(summary.final_output)
+            draft = TaskDraft.model_validate(summary.final_output.model_dump())
             input_tokens += summary.context_wrapper.usage.input_tokens
             output_tokens += summary.context_wrapper.usage.output_tokens
-            if any(not set(note.source_item_ids) <= allowed for note in draft.notes):
-                raise CustomStreamError(
-                    "Task summary returned an unobserved source. Please retry.", allow_retry=True
-                )
             await self.admission.run_sync(
                 self.continuity.save_generated,
                 context.principal,
@@ -644,7 +706,9 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 return input_tokens, output_tokens
         return input_tokens, output_tokens
 
-    async def app_context(self, context: ChatRequestContext, thread_id: str) -> str:
+    async def app_context(
+        self, context: ChatRequestContext, thread_id: str, *, sees_pdf_pages: bool = False
+    ) -> str:
         """What the model is told about the open document and project."""
         profile = await self.admission.run_sync(self.profiles.resolve, context)
         context = replace(context, project_id=profile.project_id)
@@ -664,7 +728,8 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             self.skills.prompt_catalog, context.principal, context.project_id, on_read=record_skill
         )
         project_context = (
-            self._web_context()
+            self._clock_context(context.timezone)
+            + self._web_context()
             + self._access_context(context.principal)
             + project_context
             + profile.prompt()
@@ -684,6 +749,8 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             pdf_context = f"Active PDF page: {context.pdf_page_number}\n"
             if context.annotation_id:
                 pdf_context += f"Selected annotation id: {context.annotation_id}\n"
+        if document.content_type == "application/pdf" and not sees_pdf_pages:
+            pdf_context += _TEXT_ONLY_PDF_NOTICE
         return (
             "<SANGAM_CONTEXT>\n"
             f"Current document id: {document.document_id}\n"
@@ -697,16 +764,27 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             "</SANGAM_CONTEXT>"
         )
 
-    def _web_context(self) -> str:
-        if self.web is None:
-            return (
-                "Outside web research is not available. For questions that need outside or "
-                "current sources, say so and offer an answer from the workspace only.\n"
-            )
+    def _clock_context(self, timezone: str | None) -> str:
+        """The server clock, shown in the turn's timezone when the browser sent a usable one."""
         now = self.clock()
+        zone = usable_zone(timezone)
+        if zone is None:
+            return (
+                f"Current date and time: {now:%A %Y-%m-%d %H:%M} UTC (server clock). "
+                "The user's timezone is not known. Use it to resolve relative dates.\n"
+            )
+        local = now.astimezone(zone)
         return (
-            f"Current date and time (UTC, server clock): {now.strftime('%Y-%m-%d %H:%M')}. "
-            "Use it to resolve relative dates. The user's timezone is not known.\n"
+            f"Current local date and time for the user: {local:%A %Y-%m-%d %H:%M} "
+            f"({timezone}, UTC{local:%:z}). Use it to resolve relative dates.\n"
+        )
+
+    def _web_context(self) -> str:
+        if self.web is not None:
+            return ""
+        return (
+            "Outside web research is not available. For questions that need outside or "
+            "current sources, say so and offer an answer from the workspace only.\n"
         )
 
     def _access_context(self, principal: Principal) -> str:
@@ -740,6 +818,12 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         )
 
 
+_TEXT_ONLY_PDF_NOTICE = (
+    "You read extracted PDF text only and cannot see figures or scanned pages. When a question "
+    "depends on a figure, chart, table layout, or scanned page, say this plainly.\n"
+)
+
+
 _AGENT_INSTRUCTIONS = """
 You are Sangam's workspace-grounded document assistant. Sangam is a document server, not an
 autonomous agent platform. Use the provided tools before making claims about workspace content.
@@ -748,16 +832,19 @@ including document revision and PDF page where available.
 
 Reply in the language used by the user's latest request unless they explicitly ask for another
 language. Resolve targets by stable ID, never by a title guess. A denied, expired, cancelled,
-failed, malformed, or stale effect is final; when an effect fails or is rejected, inspect the
-current workspace state with a read tool before preparing a replacement instead of repeating a
-malformed request.
+failed, malformed, or stale effect is final. A denial is the user's decision: say that nothing was
+changed, and do not request that effect or a variant of it again unless the user asks for it in a
+new message. When an effect fails or expires, inspect the current workspace state with a read tool
+before preparing a replacement instead of repeating a malformed request.
 
 Never claim an edit is applied when it is only proposed. Only create, organize, publish, or
 change projects when the user explicitly requests that mutation. Call the matching effect tool
-with complete arguments. Review mode pauses every effect for an exact human decision. YOLO mode
-runs every authorized effect immediately, including publication. Do not ask for redundant
-confirmation in prose, and do not claim success until the durable effect returns a completed
-result. Never claim an unapproved or failed effect succeeded. After calling an effect tool, end
+with complete arguments. The operator's permission mode decides what waits for an exact human
+decision: Review pauses every effect, Private pauses only changes that publication readers would
+see (including all publishing), and YOLO runs every authorized effect immediately. Sangam applies
+the mode, so do not ask for redundant confirmation in prose, and do not claim success until the
+durable effect returns a completed result. Never claim an unapproved or failed effect succeeded.
+After calling an effect tool, end
 the current model run immediately. Sangam will resume you with the stored result.
 Do not narrate submission, pending review, or a
 missing result before that continuation. Once an effect resumes with its stored result, answer

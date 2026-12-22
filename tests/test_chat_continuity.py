@@ -5,12 +5,19 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
+from agents import AgentOutputSchema, ModelBehaviorError
 from chatkit.types import UserMessageItem, UserMessageTextContent
 from pydantic import ValidationError as SchemaError
 from test_chat import create_thread, install_fake_model, send_user_message
 
 from sangam.chat_context import ChatRequestContext
-from sangam.chat_continuity import ChatContinuityService, HistorySearch, TaskDraft, TaskNote
+from sangam.chat_continuity import (
+    ChatContinuityService,
+    HistorySearch,
+    TaskDraft,
+    TaskNote,
+    task_draft_schema,
+)
 from sangam.errors import ConflictError, NotFoundError, ValidationError
 from sangam.security import Principal
 
@@ -196,3 +203,34 @@ def test_summary_budget_and_duplicate_keys_are_rejected():
         TaskDraft(notes=[note, note])
     with pytest.raises(SchemaError):
         TaskNote(key="large", kind="constraint", text="x" * 601, source_item_ids=["source"])
+
+
+@pytest.mark.parametrize("allowed", [{"only"}, {"later", "early"}])
+def test_task_schema_enumerates_exactly_the_allowed_sources(allowed):
+    schema = AgentOutputSchema(task_draft_schema(allowed))
+    assert schema.is_strict_json_schema()
+    items = schema.json_schema()["$defs"]["TaskNote"]["properties"]["source_item_ids"]["items"]
+    assert items["enum"] == sorted(allowed)
+    note = {"key": "goal", "kind": "objective", "text": "Task", "corrected": False}
+    valid = {"notes": [{**note, "source_item_ids": [min(allowed)]}]}
+    assert isinstance(schema.validate_json(json.dumps(valid)), TaskDraft)
+    with pytest.raises(ModelBehaviorError):
+        schema.validate_json(json.dumps({"notes": [{**note, "source_item_ids": ["invented"]}]}))
+
+
+def test_compaction_asks_for_a_retry_when_the_summary_invents_a_source(client):
+    thread = create_thread(client)
+    seed(client, thread, "objective", "Write an Atlas launch report")
+    for index in range(4):
+        seed(client, thread, f"filler-{index}", f"Discuss detail {index}")
+    chat = client.app.state.services.chat
+    chat.config = replace(chat.config, max_context_messages=2)
+    invented = TaskDraft(
+        notes=[TaskNote(key="goal", kind="objective", text="Task", source_item_ids=["invented"])]
+    )
+    install_fake_model(client, [invented.model_dump_json()])
+    events = send_user_message(client, thread, "Continue")
+    [error] = [event for event in events if event["type"] == "error"]
+    assert "unobserved source" in error["message"]
+    assert error["allow_retry"] is True
+    assert chat.continuity.get(owner(), thread).version == 0
