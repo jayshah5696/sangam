@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -138,6 +139,7 @@ def test_follow_up_turns_share_a_thread_and_grade_only_the_last_answer(tmp_path:
         env = evals.EvalEnvironment("sk-test", tmp_path, "review")
         env.seed(evals._seed_documents())
         env.seed_case({"fixtures": {"projects": [{"name": "VR"}]}})
+        env.services.chat.config = replace(env.services.chat.config, max_context_messages=20)
         seen = []
         env.services.chat._model_provider = ScriptedModelProvider(
             [

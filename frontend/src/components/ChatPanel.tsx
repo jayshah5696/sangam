@@ -715,6 +715,7 @@ export function ChatPanel({
               density={chatDensity}
               domainKey={configQuery.data.domain_key}
               inferenceEnabled={configQuery.data.inference_enabled}
+              editsNeedReview={configQuery.data.autonomy_mode === 'review'}
               models={models}
               initialThreadId={threadId}
               initialPrompt={initialPrompt}
@@ -1008,6 +1009,7 @@ function WorkspaceChatSurface({
   density,
   domainKey,
   inferenceEnabled,
+  editsNeedReview,
   models,
   initialThreadId,
   activeThreadId,
@@ -1026,6 +1028,7 @@ function WorkspaceChatSurface({
   density: 'compact' | 'normal' | 'spacious'
   domainKey: string
   inferenceEnabled: boolean
+  editsNeedReview: boolean
   models: Array<{ id: string; label: string; description: string; default?: boolean }>
   initialThreadId: string | null
   activeThreadId: string | null
@@ -1133,9 +1136,10 @@ function WorkspaceChatSurface({
       models,
       attachments: { enabled: false },
     },
-    disclaimer: compact
-      ? undefined
-      : { text: 'Edits stay as proposals until you review and apply the diff.' },
+    disclaimer:
+      compact || !editsNeedReview
+        ? undefined
+        : { text: 'Edits stay as proposals until you review and apply the diff.' },
     threadItemActions: { retry: true, feedback: false },
     thread: { autoScroll: true },
     onReady: () => {},

@@ -9,6 +9,7 @@ import type { JsonPayload } from '../api'
 const state = vi.hoisted(() => ({
   // SAFETY: the null placeholder is replaced by the options ChatPanel passes to useChatKit.
   options: null as UseChatKitOptions | null,
+  autonomyMode: 'review',
   sendUserMessage: vi.fn(async () => {}),
   createChatTurnContext: vi.fn(async () => ({ context_id: 'ctx_1' })),
 }))
@@ -36,7 +37,7 @@ vi.mock('../api', async (original) => ({
     chatConfig: async () => ({
       transport_status: 'ready',
       inference_enabled: true,
-      autonomy_mode: 'review',
+      autonomy_mode: state.autonomyMode,
       available_models: [],
       domain_key: 'local-dev',
     }),
@@ -51,6 +52,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   state.options = null
+  state.autonomyMode = 'review'
   state.sendUserMessage.mockClear()
 })
 
@@ -71,6 +73,18 @@ async function click(type: string, payload?: Record<string, JsonPayload>) {
     )
   })
 }
+
+describe('composer footer', () => {
+  it.each([
+    ['review', true],
+    ['private', false],
+    ['workspace', false],
+  ])('promises reviewed edits only when that is true: %s', async (mode, promised) => {
+    state.autonomyMode = mode
+    await mountChat()
+    expect(state.options?.disclaimer !== undefined).toBe(promised)
+  })
+})
 
 describe('clarification choices', () => {
   it('sends the clicked choice as an ordinary user message', async () => {
