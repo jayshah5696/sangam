@@ -140,6 +140,9 @@ token rotation therefore revoke invocation immediately.
 
 Trusted previews inject a small static `window.sangamApp` bridge. The sandboxed
 HTML never receives the publication token, preview token, or OpenRouter key. The
+parent page sends the preview token to the preview shell by message, once per
+frame, before any document code runs. It never puts the token in the frame URL,
+because browsers keep that URL in performance records that scripts can read. The
 parent publication page mediates `postMessage` requests and invokes the same
 public HTTP endpoint. The endpoint is intentionally usable outside the iframe by
 anyone who already has access; it is not protected by the fiction that a request

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { APIRequestContext } from '@playwright/test'
+import { z } from 'zod'
 
 import { expect, test } from './fixtures'
 
@@ -18,6 +19,45 @@ const interactiveHtml = `<!doctype html>
   fetch('/api/v1/trusted-previews/content').then(() => 'false', () => 'true')
     .then(blocked => { document.body.dataset.networkBlocked = blocked; });
 </script></body></html>`
+
+const probingHtml = `<!doctype html>
+<html><body><p id="result">not run</p><script>
+  const attempts = {
+    variable: () => typeof token === 'undefined' ? '' : token,
+    globals: () => Object.getOwnPropertyNames(window).map(name => {
+      try { return typeof window[name] === 'string' ? window[name] : ''; } catch { return ''; }
+    }).join(' '),
+    addresses: () => [location.href, document.URL, document.baseURI, document.referrer].join(' '),
+    history: () => JSON.stringify(history.state) + (window.navigation?.currentEntry?.url ?? ''),
+    navigation: () => JSON.stringify(performance.getEntriesByType('navigation')),
+    entries: () => JSON.stringify(performance.getEntries()),
+  };
+  const seen = {};
+  for (const [name, read] of Object.entries(attempts)) {
+    try { seen[name] = String(read()); } catch (error) { seen[name] = 'blocked: ' + error.name; }
+  }
+  seen.messages = '';
+  addEventListener('message', event => { seen.messages += JSON.stringify(event.data) ?? ''; });
+  setTimeout(() => {
+    document.body.dataset.seen = JSON.stringify(seen);
+    document.getElementById('result').textContent = 'JavaScript ran';
+  }, 1000);
+</script></body></html>`
+
+test('a previewed script cannot read the preview token', async ({ page, request }) => {
+  await enableHtmlJavascript(request)
+  const document = await createHtml(request, probingHtml)
+  const grant = page.waitForResponse((response) => response.url().includes('/trusted-preview?'))
+  await page.goto(`/documents/${document.document_id}`)
+  const { token } = z.object({ token: z.string().min(20) }).parse(await (await grant).json())
+  const frame = page.frameLocator('iframe[title="Interactive HTML preview"]')
+  await expect(frame.locator('#result')).toHaveText('JavaScript ran')
+  const seen = z
+    .record(z.string(), z.string())
+    .parse(JSON.parse((await frame.locator('body').getAttribute('data-seen')) ?? '{}'))
+  expect(Object.keys(seen)).toHaveLength(7)
+  expect(Object.keys(seen).filter((name) => decodeURIComponent(seen[name]!).includes(token))).toEqual([])
+})
 
 test('HTML JavaScript runs in the isolated workbench preview and can be disabled', async ({
   page,
@@ -158,12 +198,12 @@ async function enableHtmlJavascript(request: APIRequestContext) {
   expect(enabled.ok(), await enabled.text()).toBeTruthy()
 }
 
-async function createHtml(request: APIRequestContext) {
+async function createHtml(request: APIRequestContext, content = interactiveHtml) {
   const response = await request.post('/api/v1/documents', {
     headers: { 'Idempotency-Key': randomUUID() },
     data: {
       title: `Interactive HTML ${randomUUID().slice(0, 8)}`,
-      content: interactiveHtml,
+      content,
       content_type: 'text/html',
     },
   })

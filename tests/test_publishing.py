@@ -587,7 +587,7 @@ def test_trusted_preview_obeys_read_scope(client: TestClient) -> None:
     assert forbidden.status_code == 403
 
 
-def test_trusted_preview_uses_fragment_grant_restrictive_csp_and_live_trust_check(
+def test_trusted_preview_uses_message_grant_restrictive_csp_and_live_trust_check(
     client: TestClient, settings: Settings
 ) -> None:
     image = settings.workspace_root / "interactive" / "preview.png"
@@ -610,8 +610,8 @@ def test_trusted_preview_uses_fragment_grant_restrictive_csp_and_live_trust_chec
     assert grant["token"] not in grant["url"]
     assert "?" not in grant["url"]
     shell = client.get("/trusted-preview/")
-    assert "location.hash" in shell.text
-    assert "history.replaceState" in shell.text
+    assert "location.hash" not in shell.text
+    assert "sangam.preview/grant" in shell.text
     assert shell.headers["Referrer-Policy"] == "no-referrer"
     shell_csp = shell.headers["Content-Security-Policy"]
     assert "frame-ancestors" in shell_csp

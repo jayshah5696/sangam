@@ -20,6 +20,7 @@ Sangam stores user and agent documents, renders Markdown/HTML/PDF previews, embe
    - `iframe srcdoc` inherits its host document's Content-Security-Policy. The MCP local host computes SHA-256 hashes for only the compiled MCP App's exact inline scripts, keeping the main application's strict CSP intact.
    - Loopback detection for same-origin browser requests prefers the `Origin` header over `request.base_url` so a reverse proxy cannot make a public browser appear to be localhost.
    - `GET /api/v1/chat/models` is readable by authenticated chat clients because the catalog contains no credentials; mutations remain administrator-only.
+   - The trusted preview token reaches the isolated shell by `postMessage`, once per frame, and stays in a private scope there. Never put it in the frame URL or send it again on a later load event: document scripts can read performance records and can reload the frame.
    - Provider connection probes spend external credentials outside Sangam and are ledgered like writes.
    - `SelectableHtmlText` renders plain selectable text outside article iframes so users can select passages without granting the iframe same-origin access, script privileges, or selection-submission authority.
 

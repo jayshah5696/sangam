@@ -5,6 +5,10 @@ import { attachAppBridge } from '../appBridge'
 import { StateMessage } from './ui/StateMessage'
 import { queryKeys } from '../queryKeys'
 
+/**
+ * Shows one HTML revision in the isolated preview shell. The shell gets its token by message, once per
+ * frame: later load events can come from document scripts, which must never receive it.
+ */
 export function TrustedHtmlPreview({
   document,
   revisionId,
@@ -33,6 +37,12 @@ export function TrustedHtmlPreview({
   const activeGrant = suppliedGrant ?? grant.data
   const hasGrant = Boolean(activeGrant)
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const grantedFrameRef = useRef<HTMLIFrameElement | null>(null)
+  const sendGrantOnce = (frame: HTMLIFrameElement) => {
+    if (!activeGrant || grantedFrameRef.current === frame) return
+    grantedFrameRef.current = frame
+    frame.contentWindow?.postMessage({ type: 'sangam.preview/grant', token: activeGrant.token }, '*')
+  }
   useEffect(() => {
     if (!appSlug || !hasGrant || !iframeRef.current) return undefined
     return attachAppBridge({
@@ -61,7 +71,8 @@ export function TrustedHtmlPreview({
       title={title}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      src={`${activeGrant.url}#token=${encodeURIComponent(activeGrant.token)}`}
+      src={activeGrant.url}
+      onLoad={(event) => sendGrantOnce(event.currentTarget)}
     />
   )
 }

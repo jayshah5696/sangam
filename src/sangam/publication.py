@@ -71,7 +71,7 @@ class PublicationAppTarget:
 
 
 class PreviewTokenService:
-    """Issues fragment-delivered HMAC grants for the isolated preview origin."""
+    """Issues HMAC grants that the embedding page hands to the isolated preview shell."""
 
     def __init__(self, *, secret: str, ttl_seconds: int, base_url: str) -> None:
         self.secret = secret.encode("utf-8")

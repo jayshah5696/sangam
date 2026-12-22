@@ -1455,10 +1455,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         shell = """<!doctype html><meta charset=\"utf-8\"><title>Trusted Sangam preview</title>
 <p id=\"status\">Opening trusted preview…</p><script>
-const token = new URLSearchParams(location.hash.slice(1)).get('token');
-history.replaceState(null, '', location.pathname);
-if (!token) document.getElementById('status').textContent = 'Preview token is missing.';
-else fetch('/api/v1/trusted-previews/content', {
+(() => {
+'use strict';
+const missing = setTimeout(() => {
+  document.getElementById('status').textContent = 'Preview token is missing.';
+}, 10000);
+const receive = event => {
+  if (event.source !== parent || event.data?.type !== 'sangam.preview/grant') return;
+  removeEventListener('message', receive);
+  clearTimeout(missing);
+  open(event.data.token);
+};
+addEventListener('message', receive);
+const open = token => fetch('/api/v1/trusted-previews/content', {
   headers: {Authorization: `Sangam-Preview ${token}`}
 })
   .then(response => { if (!response.ok) throw new Error(); return response.text(); })
@@ -1507,6 +1516,7 @@ else fetch('/api/v1/trusted-previews/content', {
   .catch(() => {
     document.getElementById('status').textContent = 'Preview expired or was revoked.';
   });
+})();
 </script>"""
         return HTMLResponse(
             shell,
