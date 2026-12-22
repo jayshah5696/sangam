@@ -7,6 +7,43 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 See the generated notes attached to each GitHub Release.
 
+## [0.16.0] - 2026-12-21
+
+### Added
+
+- Add a Private chat permission mode beside Review and YOLO. Private changes run at once. Anything that changes what publication readers see waits for approval (#629).
+- Let chat inspect one PDF page as an image, so it can read charts and figures. The tool appears only for models known to accept images (#629).
+- Let chat ask one clarification question with up to five choices. An answer never counts as approval (#629).
+- Resolve chat dates in the browser's timezone (#629).
+- Let chat list documents in Trash, so it can find and restore them (#629).
+
+### Changed
+
+- Wake MCP resource streams when a change commits, instead of a query each second (#629).
+- Return partial matches from chat search when no document has every word (#629).
+- Upgrade `@pierre/trees` to 1.4.0 and remove most local workarounds (#629).
+- Upgrade the MCP SDKs and document the options for agent event delivery (#627).
+
+### Fixed
+
+- Show the interactive HTML preview under WebKit (#629).
+- Report failed clipboard copies, evidence storage errors and failed project attachments during URL capture (#629).
+- Stop chat from repeating a request after a denial (#629).
+- Focus the first menu item reliably when reduced motion is on (#629).
+
+### Security
+
+- Keep the short-lived preview token away from scripts in a previewed HTML document. The token opened only that revision and its assets (#629).
+
+### Upgrade notes
+
+- This release adds migrations `047_private_autonomy_mode.sql` and `048_chat_turn_timezone.sql`. They run at startup. Migrations only go forward, so create and verify a backup first. A rollback to an older version needs that backup.
+- Refresh the model list once in **AI & models** settings to enable PDF page images.
+- `pypdfium2`, a compiled library, is a new dependency. No new secret is required.
+
+Follow the [release checklist](docs/operations/release-checklist.md) before
+upgrading.
+
 ## [0.15.2] - 2026-12-19
 
 ### Fixed

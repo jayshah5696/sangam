@@ -66,7 +66,7 @@ docker run --rm -p 127.0.0.1:8000:8000 \
   -v "$PWD/data/database:/data/database" \
   -v "$PWD/data/workspace:/data/workspace" \
   -v "$PWD/data/backups:/data/backups" \
-  ghcr.io/jayshah5696/sangam:0.15.2
+  ghcr.io/jayshah5696/sangam:0.16.0
 ```
 
 Open <http://127.0.0.1:8000> once the container starts.
