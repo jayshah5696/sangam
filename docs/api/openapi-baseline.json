@@ -9450,7 +9450,7 @@
   "info": {
     "description": "Revision-aware document workspace API for humans and scoped agents. Read a document immediately before changing it, send its current revision as expected_revision_id, and give every intended mutation an Idempotency-Key.",
     "title": "Sangam API",
-    "version": "0.15.2"
+    "version": "0.16.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -39750,7 +39750,7 @@
     }
   },
   "x-sangam-baseline-review": {
-    "date": "2026-12-21",
-    "reason": "Add nullable supports_images to ChatModelInfo, the private chat autonomy mode, and an optional browser timezone on chat turn contexts"
+    "date": "2026-12-22",
+    "reason": "Bump release metadata to 0.16.0"
   }
 }
