@@ -6,7 +6,7 @@
 
 export const INBOX_FOLDER = 'inbox'
 
-export type CaptureKind = 'pdf' | 'image' | 'markdown' | 'html'
+export type CaptureKind = 'pdf' | 'image' | 'markdown' | 'html' | 'csv' | 'xlsx'
 
 export type CaptureText = { kind: 'link'; url: string } | { kind: 'text'; text: string }
 
@@ -15,6 +15,8 @@ const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp'])
 
 export function captureKindForFile(file: { name: string; type: string }): CaptureKind | null {
   const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
+  if (extension === 'csv') return 'csv'
+  if (extension === 'xlsx') return 'xlsx'
   if (file.type === 'application/pdf' || extension === 'pdf') return 'pdf'
   if (IMAGE_TYPES.has(file.type) || (!file.type && IMAGE_EXTENSIONS.has(extension))) return 'image'
   if (file.type === 'text/html' || extension === 'html' || extension === 'htm') return 'html'
@@ -48,7 +50,7 @@ function slug(value: string) {
 /** A dated Inbox path; `suffix` keeps two captures with the same title apart. */
 export function inboxPath(
   title: string,
-  extension: 'md' | 'html' | 'pdf',
+  extension: 'md' | 'html' | 'pdf' | 'csv',
   now: Date,
   suffix: string,
 ): string {

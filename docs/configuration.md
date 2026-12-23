@@ -113,6 +113,10 @@ Set `SANGAM_OPENROUTER_API_KEY` or pass `--env-file` to run the judge.
 
 ## Web research
 
+The owner can override the reasoning effort, the step limit, and web research in
+**Settings -> AI & models** without a restart. A saved choice takes priority over
+these variables until the owner selects **Server default**.
+
 Web research is disabled by default. Setting `SANGAM_WEB_RESEARCH_ENABLED=true`
 without `SANGAM_BRAVE_SEARCH_API_KEY` fails startup validation.
 

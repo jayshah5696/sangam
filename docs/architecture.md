@@ -15,8 +15,8 @@ their grants.
 ## Core concepts
 
 - **Document:** The unit of identity. A document has a path (e.g.,
-  `research/notes.md`), a content type (`text/markdown`, `text/html`, or
-  `application/pdf`), tags and a category, and an immutable revision chain.
+  `research/notes.md`), a content type (`text/markdown`, `text/html`,
+  `text/csv`, or `application/pdf`), tags and a category, and an immutable revision chain.
 - **Revision:** Every save creates a new immutable revision. Diffs, restores,
   citations, and publications point at exact revisions, so those references remain stable.
 - **Workspace:** A plain directory tree on disk that mirrors the SQLite
@@ -271,7 +271,9 @@ directly. Review mode pauses each durable effect for an exact decision. Private 
 applies chat proposals and executes private effects, and pauses publishing and any other
 change that publication readers would see. YOLO mode applies chat proposals and executes
 effects, including publication. All of them require actor, scope, revision, and path checks
-to pass. See [chat-capabilities.md](chat-capabilities.md)
+to pass. In YOLO mode, the owner can also turn on the
+[workspace agent](chat-capabilities.md#workspace-agent), which replaces the document tools
+with programs over the app's own routes. See [chat-capabilities.md](chat-capabilities.md)
 and the [capability lifecycle diagram](assets/chat-capability-lifecycle.html)
 for details, and [operations/integrations.md](operations/integrations.md) for
 provider setup.

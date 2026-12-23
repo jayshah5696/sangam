@@ -16,9 +16,10 @@ Sangam records non-obvious implementation decisions in this directory instead of
 | [0008](0008-generated-api-schema-layer.md) | Generated API schema layer and the frontend overlay rules | `frontend/scripts/generate-api.mjs`, `frontend/src/generated/zod.gen.ts`, `frontend/src/api.ts`, `docs/api/openapi-baseline.json` |
 | [0009](0009-interactive-documents.md) | Isolated interactive documents and host-mediated capabilities | `TrustedHtmlPreview.tsx`, `appBridge.ts`, `app_bridge.py`, `api.py` |
 | [0010](0010-mcp-events.md) | MCP resource updates and agent events | `mcp_server.py`, `mcp_events.py`, `db.py`, `chat_proposals.py`, `host.tsx` |
+| [0011](0011-workspace-agent-programs.md) | Workspace agent programs over the app's own operations | `workspace_actions.py`, `workspace_agent.py`, `chat_agent_settings.py`, `chat_capabilities.py`, `chat_tools.py`, `chat.py`, `spreadsheets.py`, `screenControl.ts` |
 
 ## Adding a new ADR
 
-1. Pick the next 4-digit sequence number (`0011-...`).
+1. Pick the next 4-digit sequence number (`0012-...`).
 2. State the context, decision, and invariants concisely.
 3. Add a row to the index table above and verify with `just test-docs`.

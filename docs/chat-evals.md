@@ -248,3 +248,27 @@ latency differences on edit tasks reproduce more reliably.
 | `--baseline-ref REF` | Run the retrieval check from a Git ref on the same judge cases (requires `--judge-cases`, which requires `--judge-model`). |
 | `--timeout SECS` | Per-item timeout in seconds (default `300`). |
 | `--env-file PATH` | Extra `.env` file for `SANGAM_OPENROUTER_API_KEY`. |
+
+## Compare the workspace agent with the document tools
+
+`just eval-agent` sends real requests to both the
+[workspace agent](chat-capabilities.md#workspace-agent) and the document tools. Each
+trial starts the whole app with a new seeded workspace, simulates the browser, and
+checks the final state through the API.
+
+```sh
+just eval-agent                                        # both variants, 3 trials each
+just eval-agent "--suite held-out --variant agent"     # only the harder requests
+just eval-agent "--only rename-everywhere --trials 1 --verbose"
+```
+
+The report counts passed trials, trials that changed something else, links with a
+wrong document ID, time, and tokens. The requests are in `scripts/evals/agent_tasks.py`. The
+harder ones in `agent_tasks_held_out.py` are kept apart: do not change the agent's
+instructions to fix a single failure there.
+
+Some requests need something that the document tools do not have, such as screen
+control or backups. Those tools fail such a request in every trial, so compare the
+results for each task and not only the total.
+
+`just agent-demo` starts the same seeded workspace with the agent on, for a person to try.

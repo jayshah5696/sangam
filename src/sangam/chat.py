@@ -35,7 +35,9 @@ from openai.types.shared.reasoning import Reasoning
 
 from sangam.access import WorkspaceAccessService
 from sangam.capabilities import Capability
+from sangam.chat_agent_settings import ChatAgentSettingsRepository
 from sangam.chat_capabilities import (
+    ApprovalPolicy,
     ChatCapability,
     ChatCapabilityRegistry,
     EffectClass,
@@ -53,15 +55,23 @@ from sangam.chat_store import SQLiteChatKitStore
 from sangam.chat_tools import ChatToolset
 from sangam.config import ChatServerConfig
 from sangam.db import Database
+from sangam.errors import ValidationError
 from sangam.projects import ProjectService
 from sangam.provider_connections import (
     ProviderConnection,
     ProviderConnectionService,
     ProviderStatus,
 )
-from sangam.schemas import ChatRuntimeConfig
+from sangam.schemas import (
+    ChatAgentSettings,
+    ChatRuntimeConfig,
+    SavedChatAgentSettings,
+    UpdateChatAgentSettings,
+)
 from sangam.security import IdentityService, Principal
 from sangam.web_research import BraveSearchProvider, WebResearchService, WebSearchProvider
+from sangam.workspace_actions import WorkspaceActions
+from sangam.workspace_agent import WorkspaceProgramRunner, agent_guidance, workspace_brief
 
 _MAX_TITLE_LENGTH = 48
 
@@ -69,12 +79,13 @@ _MAX_TITLE_LENGTH = 48
 def _durable_effect_tool_behavior(
     capabilities: tuple[ChatCapability, ...],
 ) -> StopAtTools:
-    """Pause the model run until the browser returns the durable effect result."""
+    """Pause the model run until the browser returns a durable effect or screen result."""
     return {
         "stop_at_tool_names": [
             capability.capability_id
             for capability in capabilities
-            if capability.effect_class in {EffectClass.WRITE, EffectClass.EXTERNAL}
+            if capability.approval_policy == ApprovalPolicy.EXACT_EFFECT
+            or capability.capability_id == "control_screen"
         ]
     }
 
@@ -172,17 +183,19 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         self.store_adapter = SQLiteChatKitStore[ChatRequestContext](database)
         super().__init__(self.store_adapter)
 
-        if (
-            web_search_provider is None
-            and config.web_research_enabled
-            and config.web_search_api_key
-        ):
+        self.database = database
+        self.environment_config = config
+        self.agent_settings_repository = ChatAgentSettingsRepository(database)
+        self.applied_settings_version = 1
+        self.programs = WorkspaceProgramRunner()
+        if web_search_provider is None and config.web_search_api_key:
             web_search_provider = BraveSearchProvider(config.web_search_api_key)
-        self.web = (
+        self.web_service = (
             WebResearchService(database, web_search_provider)
-            if config.web_research_enabled and web_search_provider is not None
+            if web_search_provider is not None
             else None
         )
+        self.web = self.web_service if config.web_research_enabled else None
         self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
         self.capabilities = ChatCapabilityRegistry(web_enabled=self.web is not None)
         self.evidence = ChatEvidenceRepository(database, workspace)
@@ -220,9 +233,62 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             projects=projects,
             max_result_bytes=config.max_tool_result_bytes,
             web=self.web,
+            programs=self.programs,
         )
         self.tools = self.toolset.as_agent_tools()
         self.item_converter = SangamThreadItemConverter()
+
+    def attach_actions(self, actions: WorkspaceActions) -> None:
+        """Give programs the app's actions. The app is built after this server."""
+        self.programs.actions = actions
+
+    def agent_settings(self) -> ChatAgentSettings:
+        saved = self._apply_agent_settings()
+        return ChatAgentSettings(
+            **saved.model_dump(),
+            workspace_agent_active=(
+                saved.workspace_agent and self.model_catalog.state().autonomy_mode == "workspace"
+            ),
+            effective_reasoning_effort=self.config.reasoning_effort,
+            effective_max_steps=self.config.max_turns,
+            effective_web_research=self.web is not None,
+            web_research_available=self.web_service is not None,
+        )
+
+    def update_agent_settings(self, change: UpdateChatAgentSettings) -> ChatAgentSettings:
+        if change.web_research and self.web_service is None:
+            raise ValidationError(
+                "Web research needs a search key. Set SANGAM_BRAVE_SEARCH_API_KEY on the server"
+            )
+        self.agent_settings_repository.update(change)
+        return self.agent_settings()
+
+    def _apply_agent_settings(self) -> SavedChatAgentSettings:
+        """Overlay the saved choices on the environment defaults for runs that start next.
+
+        Version 1 is the untouched row, which leaves every environment default in force.
+        """
+        saved = self.agent_settings_repository.get()
+        if saved.version == self.applied_settings_version:
+            return saved
+        defaults = self.environment_config
+        self.config = replace(
+            self.config,
+            reasoning_effort=saved.reasoning_effort or defaults.reasoning_effort,
+            max_turns=saved.max_steps or defaults.max_turns,
+        )
+        wanted = saved.web_research
+        enabled = defaults.web_research_enabled if wanted is None else wanted
+        self.web = self.web_service if enabled else None
+        self.toolset.web = self.web
+        self.capabilities.web_enabled = self.web is not None
+        self.applied_settings_version = saved.version
+        return saved
+
+    def workspace_agent_active(self, principal: Principal) -> bool:
+        """Programs run for the owner only, and only when no change needs a decision."""
+        active = self.agent_settings().workspace_agent_active
+        return active and principal.administrator
 
     @staticmethod
     def accepts_tool_images(model: CatalogModel, connection: ProviderConnection) -> bool:
@@ -240,6 +306,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         try:
             await self.admission.close(timeout=timeout)
         finally:
+            await self.programs.close()
             await self.store_adapter.close(timeout=timeout)
 
     def runtime_config(self, *, request_is_loopback: bool = True) -> ChatRuntimeConfig:
@@ -291,6 +358,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             available_models=available,
             reasoning_effort=self.config.reasoning_effort,
             autonomy_mode=state.autonomy_mode,
+            workspace_agent=self.agent_settings().workspace_agent_active,
         )
 
     async def respond(
@@ -322,6 +390,9 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 thread.title = title
                 await self.store.save_thread(thread, context)
 
+        workspace_agent = await self.admission.run_sync(
+            self.workspace_agent_active, context.principal
+        )
         item_id = input_user_message.id if input_user_message else None
         turn_record = (
             await self.admission.run_sync(
@@ -332,6 +403,9 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         )
         if turn_record is not None:
             document_id = turn_record.document_id
+            workspace_agent = workspace_agent and any(
+                item["id"] == "run_program" for item in turn_record.capability_manifest
+            )
             if not turn_record.model_ref:
                 raise CustomStreamError("The stored turn context does not include a model.")
             selected_model = await self.admission.run_sync(
@@ -354,6 +428,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 document=document,
                 model_supports_tools=selected_model.supports_tools,
                 model_accepts_tool_images=self.accepts_tool_images(selected_model, connection),
+                workspace_agent=workspace_agent,
             )
             pinned = {
                 (str(item["id"]), int(str(item["version"])))
@@ -409,6 +484,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 document=document,
                 model_supports_tools=selected_model.supports_tools,
                 model_accepts_tool_images=self.accepts_tool_images(selected_model, connection),
+                workspace_agent=workspace_agent,
             )
             manifest = tuple(capability.manifest_item() for capability in resolved_capabilities)
             if item_id:
@@ -456,7 +532,9 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         input_items = await self.item_converter.to_agent_input(list(reversed(page.data)))
         agent: Agent[AgentRunContext] = Agent(
             name="Sangam workspace agent",
-            instructions=agent_instructions(resolved_capabilities),
+            instructions=agent_instructions(
+                resolved_capabilities, self.programs.actions if workspace_agent else None
+            ),
             tools=self.toolset.as_agent_tools(resolved_capabilities),
             tool_use_behavior=_run_stop_behavior(resolved_capabilities),
         )
@@ -495,6 +573,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 sees_pdf_pages=any(
                     capability.requires_image_input for capability in resolved_capabilities
                 ),
+                workspace_agent=workspace_agent,
             )
             input_items.insert(
                 0,
@@ -707,7 +786,12 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         return input_tokens, output_tokens
 
     async def app_context(
-        self, context: ChatRequestContext, thread_id: str, *, sees_pdf_pages: bool = False
+        self,
+        context: ChatRequestContext,
+        thread_id: str,
+        *,
+        sees_pdf_pages: bool = False,
+        workspace_agent: bool = False,
     ) -> str:
         """What the model is told about the open document and project."""
         profile = await self.admission.run_sync(self.profiles.resolve, context)
@@ -735,6 +819,10 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             + profile.prompt()
             + skills_prompt
         )
+        if workspace_agent:
+            project_context += await self.admission.run_sync(
+                workspace_brief, self.database, self.clock(), context.timezone
+            )
         if not context.document_id:
             return (
                 "<SANGAM_CONTEXT>\nNo current document is open.\n"
@@ -758,8 +846,7 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             f"Revision pinned for this turn: {revision_id}\n"
             f"Content type: {document.content_type}\n"
             f"{pdf_context}"
-            "Call read_document or read_pdf_page before making claims about its content. "
-            "Call get_editor_selection when the user's request refers to selected text.\n"
+            f"{_selection_context(context) if workspace_agent else _READ_FIRST}"
             f"{project_context}"
             "</SANGAM_CONTEXT>"
         )
@@ -818,6 +905,20 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         )
 
 
+_READ_FIRST = (
+    "Call read_document or read_pdf_page before making claims about its content. "
+    "Call get_editor_selection when the user's request refers to selected text.\n"
+)
+
+
+def _selection_context(context: ChatRequestContext) -> str:
+    """The open document's selection, quoted as data. "This document" means the open one."""
+    if not context.selection_text:
+        return "No text is selected.\n"
+    selected = json.dumps(context.selection_text, ensure_ascii=False)
+    return f"Selected text: {selected.replace('<', '\\u003c').replace('>', '\\u003e')}\n"
+
+
 _TEXT_ONLY_PDF_NOTICE = (
     "You read extracted PDF text only and cannot see figures or scanned pages. When a question "
     "depends on a figure, chart, table layout, or scanned page, say this plainly.\n"
@@ -855,11 +956,18 @@ hidden context. Keep tool results bounded and answer plainly.
 """.strip()
 
 
-def agent_instructions(capabilities: tuple[ChatCapability, ...]) -> str:
+def agent_instructions(
+    capabilities: tuple[ChatCapability, ...], actions: WorkspaceActions | None = None
+) -> str:
     """The run's instructions: the shared rules plus guidance for exactly these tools.
+
+    A workspace agent run passes the action catalog and gets that agent's rules instead.
 
     Each capability carries its own guidance, so the prompt can never promise a tool
     the principal was not given or forbid one that it was.
     """
     guidance = [capability.guidance for capability in capabilities if capability.guidance]
+    if actions is not None:
+        guidance = [item.guidance for item in capabilities if item.capability_id != "ask_user"]
+        return "\n\n".join([agent_guidance(actions), *filter(None, guidance)])
     return "\n\n".join([_AGENT_INSTRUCTIONS, *guidance])

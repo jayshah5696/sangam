@@ -9,7 +9,8 @@ import uuid
 import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
-from typing import Any, Literal
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, Query, Request
@@ -22,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
 from sangam import __version__
-from sangam.access import writes
+from sangam.access import WorkspaceAccessService, writes
 from sangam.agent_docs import agent_skill, llms_txt
 from sangam.api_apps import create_apps_router
 from sangam.api_assignments import create_assignments_router
@@ -36,6 +37,7 @@ from sangam.api_saved_views import create_saved_views_router
 from sangam.app_bridge import APP_BRIDGE_SCRIPT
 from sangam.application import build_application_services, initialize_application_state
 from sangam.assignments import AssignmentService
+from sangam.chat_runtime import read_limited_body
 from sangam.conditions import document_etag
 from sangam.config import Settings
 from sangam.errors import (
@@ -72,6 +74,7 @@ from sangam.schemas import (
     DeleteDocument,
     Document,
     DocumentAsset,
+    DocumentChange,
     DocumentSummary,
     DuplicateDocument,
     ErrorResponse,
@@ -111,7 +114,14 @@ from sangam.security import (
     configure_sanitizing_logging,
     sanitize_headers,
 )
+from sangam.spreadsheets import (
+    MAX_WORKBOOK_BYTES,
+    XLSX_TYPE,
+    tables_workbook,
+    workbook_tables,
+)
 from sangam.storage_ownership import StorageOwnership
+from sangam.workspace_actions import WorkspaceActions, acting_principal
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +129,43 @@ logger = logging.getLogger(__name__)
 def _camel_case(value: str) -> str:
     first, *rest = value.split("_")
     return first + "".join(part.capitalize() for part in rest)
+
+
+def _utc_text(value: datetime | None) -> str | None:
+    """Stored timestamps are UTC text, so a bound compares only in the same form."""
+    if value is None:
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
+def _import_workbook(
+    workspace: WorkspaceAccessService,
+    principal: Principal,
+    path: str,
+    content: bytes,
+    idempotency_key: str,
+) -> list[Document]:
+    """Save each sheet as a CSV document: one sheet at the path, several in a folder."""
+    tables = workbook_tables(content)
+    base = re.sub(r"\.(xlsx|csv)$", "", path, flags=re.IGNORECASE)
+    title = base.rsplit("/", 1)[-1]
+    plans = []
+    for name, text in tables:
+        leaf = re.sub(r"[^\w .()-]+", "-", name).strip(" .") or "Sheet"
+        plans.append(
+            {
+                "title": title if len(tables) == 1 else f"{title}: {name}",
+                "content": text,
+                "content_type": "text/csv",
+                "path": f"{base}.csv" if len(tables) == 1 else f"{base}/{leaf}.csv",
+            }
+        )
+    for plan in plans:
+        workspace.preflight_create_document(principal, **plan)
+    return [
+        workspace.create_document(principal, **plan, idempotency_key=f"{idempotency_key}:{index}")
+        for index, plan in enumerate(plans)
+    ]
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -614,6 +661,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         authorization_header: str | None = Header(default=None, alias="Authorization"),
         access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
     ) -> Principal:
+        acting = acting_principal(request.scope, request.state.operation_id)
+        if acting is not None:
+            return services.identity.reauthorize(acting)
         return authentication.resolve(
             authorization_header=authorization_header,
             trusted_identity_assertion=request.headers.get(
@@ -1023,15 +1073,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             principal, include_deleted=include_deleted, limit=limit, offset=offset
         )
 
+    @app.get("/api/v1/changes", response_model=list[DocumentChange])
+    def list_changes(
+        since: Annotated[datetime | None, Query()] = None,
+        until: Annotated[datetime | None, Query()] = None,
+        actor_id: str | None = Query(default=None, max_length=120),
+        limit: int = Query(default=100, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        principal: Principal = principal_dependency,
+    ) -> list[DocumentChange]:
+        return workspace.list_changes(
+            principal,
+            since=_utc_text(since),
+            until=_utc_text(until),
+            actor_id=actor_id,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.post("/api/v1/spreadsheets", response_model=list[Document], status_code=201)
+    async def import_spreadsheet(
+        request: Request,
+        path: str = Query(min_length=1, max_length=400),
+        idempotency_key: str = Header(alias="Idempotency-Key"),
+        principal: Principal = principal_dependency,
+    ) -> list[Document]:
+        content = await read_limited_body(request, max_bytes=MAX_WORKBOOK_BYTES)
+        return await asyncio.to_thread(
+            _import_workbook, workspace, principal, path, content, idempotency_key
+        )
+
+    @app.get("/api/v1/spreadsheets", response_class=Response)
+    def export_spreadsheet(
+        document_id: Annotated[list[str], Query(min_length=1, max_length=50)],
+        principal: Principal = principal_dependency,
+    ) -> Response:
+        documents = [workspace.get_document(principal, item) for item in document_id]
+        if any(item.content_type != "text/csv" for item in documents):
+            raise ValidationError("Only CSV documents can be exported to Excel")
+        content = tables_workbook([(item.title, item.content) for item in documents])
+        return Response(
+            content=content,
+            media_type=XLSX_TYPE,
+            headers={
+                "Cache-Control": "private, no-store",
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(documents[0].title)}.xlsx"
+                ),
+            },
+        )
+
     @app.get("/api/v1/search", response_model=list[DocumentSummary])
     def search_documents(
         q: str = Query(default="", max_length=500),
         tag_id: str | None = Query(default=None),
         category: str | None = Query(default=None, max_length=120),
         actor_id: str | None = Query(default=None, max_length=120),
-        content_type: Literal["text/markdown", "text/html", "application/pdf"] | None = Query(
-            default=None
-        ),
+        content_type: Literal["text/markdown", "text/html", "text/csv", "application/pdf"]
+        | None = Query(default=None),
         sort: str = Query(default="relevance", pattern="^(relevance|updated|title|path)$"),
         limit: int = Query(default=50, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
@@ -1664,6 +1763,7 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
         fallback_suffix = {
             "text/markdown": ".md",
             "text/html": ".html",
+            "text/csv": ".csv",
             "application/pdf": ".pdf",
         }[document.content_type]
         filename = (document.path or document.title).rsplit("/", 1)[-1]
@@ -2032,4 +2132,6 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
                 return FileResponse(candidate)
             return FileResponse(frontend_dist / "index.html")
 
+    if hasattr(services, "chat"):
+        services.chat.attach_actions(WorkspaceActions(app))
     return app

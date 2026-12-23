@@ -20,6 +20,7 @@ import {
   citationHref,
   citationTargetFromData,
   historyCitationTargetFromData,
+  linkedDocumentId,
   type CitationDataPayload,
   type CitationTarget,
 } from '../citationNavigation'
@@ -31,6 +32,7 @@ import { ChatInstructions } from './ChatInstructions'
 import { shortId } from '../chatEffectCopy'
 import { appliedChatEffectQueryKeys, chatProposalQueryKeys } from '../chatInvalidation'
 import { queryKeys } from '../queryKeys'
+import { planScreenChange, type ScreenRequest, type ScreenState } from '../screenControl'
 
 import { CompletionRow } from './chat/CompletionRow'
 import { PendingReviewCard, reviewViewFor, type PendingReview } from './chat/PendingReviewCard'
@@ -85,7 +87,7 @@ export function ChatPanel({
   const activeSelectedText = selectedText ?? ''
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { preferences } = useTheme()
+  const { preferences, updatePreferences } = useTheme()
   const threadStorageKey = THREAD_STORAGE_KEY
   const [threadId, setThreadId] = useState<string | null>(
     () => initialThreadId ?? localStorage.getItem(threadStorageKey),
@@ -319,6 +321,18 @@ export function ChatPanel({
     },
     [],
   )
+  const pendingPageRef = useRef<{ path: string; answering: boolean } | null>(null)
+  /** Appearance changes at once. A page opens after the answer, because it may close this chat. */
+  const controlScreen = useCallback(
+    (request: ScreenRequest) => {
+      const page = `${window.location.pathname}${window.location.search}`
+      const { change, result } = planScreenChange(request, preferences, page)
+      if (change) updatePreferences(change.preferences)
+      if (change?.openPath) pendingPageRef.current = { path: change.openPath, answering: false }
+      return result
+    },
+    [preferences, updatePreferences],
+  )
   const liveRef = useRef({
     documentId: activeDocument?.document_id ?? null,
     revisionId: activeDocument?.current_revision_id ?? null,
@@ -331,6 +345,8 @@ export function ChatPanel({
     refreshProposals,
     navigate,
     requestEffectReview,
+    controlScreen,
+    workspaceAgent: false,
   })
   useEffect(() => {
     liveRef.current = {
@@ -345,6 +361,8 @@ export function ChatPanel({
       refreshProposals,
       navigate,
       requestEffectReview,
+      controlScreen,
+      workspaceAgent: configQuery.data?.workspace_agent ?? false,
     }
   })
   useEffect(() => {
@@ -394,7 +412,18 @@ export function ChatPanel({
     },
     [discardThreadReviews, queryClient, threadStorageKey],
   )
-  const handleResponseEnd = useCallback(() => void liveRef.current.refreshProposals(), [])
+  const handleResponseEnd = useCallback(() => {
+    const { workspaceAgent, navigate: go, refreshProposals: refresh } = liveRef.current
+    if (workspaceAgent) void queryClient.invalidateQueries()
+    else void refresh()
+    const page = pendingPageRef.current
+    if (!page?.answering) return
+    pendingPageRef.current = null
+    void go({ href: page.path })
+  }, [queryClient])
+  const handleScreenResult = useCallback(() => {
+    if (pendingPageRef.current) pendingPageRef.current.answering = true
+  }, [])
   const handleCitationDeeplink = useCallback(
     ({ name, data }: { name: string; data?: CitationDataPayload }) => {
       if (name === 'conversation') {
@@ -408,12 +437,21 @@ export function ChatPanel({
       if (name !== 'document') return
       const target = citationTargetFromData(data)
       if (!target) return
-      setOpenedCitation(target)
-      void liveRef.current.navigate({ href: citationHref(target) }).then(() => {
-        announceCitationNavigation(target)
-      })
+      const open = (citation: CitationTarget) => {
+        setOpenedCitation(citation)
+        void liveRef.current.navigate({ href: citationHref(citation) }).then(() => {
+          announceCitationNavigation(citation)
+        })
+      }
+      if (!liveRef.current.workspaceAgent) return open(target)
+      void queryClient
+        .fetchQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments, staleTime: 60_000 })
+        .then(
+          (documents) => open({ ...target, documentId: linkedDocumentId(target.documentId, documents) }),
+          () => open(target),
+        )
     },
-    [],
+    [queryClient],
   )
   const resetChatSurface = useCallback(() => {
     const currentThreadId = threadIdRef.current
@@ -722,6 +760,7 @@ export function ChatPanel({
               activeThreadId={threadId}
               onThreadChange={handleThreadChange}
               onResponseEnd={handleResponseEnd}
+              onClientResult={handleScreenResult}
               hasDocument={Boolean(activeDocument)}
               hasSelection={Boolean(activeSelectedText)}
               onCitationDeeplink={handleCitationDeeplink}
@@ -923,6 +962,7 @@ type LiveChatContext = {
     effect_id?: string
     argument_digest?: string
   }) => Promise<Record<string, JsonPayload>>
+  controlScreen: (request: ScreenRequest) => ScreenState
 }
 
 /** Tell the server what the person is looking at: a document, or the workspace, and a project. */
@@ -949,15 +989,25 @@ const chatTurnRequestSchema = z.object({
   type: z.enum(['threads.create', 'threads.add_user_message']),
 })
 
-export function chatRequestNeedsTurnContext(body: BodyInit | null | undefined): boolean {
+function chatRequestMatches(body: BodyInit | null | undefined, schema: z.ZodType): boolean {
   if (!body || Object.prototype.toString.call(body) !== '[object String]') return false
   try {
     // SAFETY: body string representation verified via Object.prototype.toString
-    const request = JSON.parse(body as string)
-    return chatTurnRequestSchema.safeParse(request).success
+    return schema.safeParse(JSON.parse(body as string)).success
   } catch {
     return false
   }
+}
+
+export function chatRequestNeedsTurnContext(body: BodyInit | null | undefined): boolean {
+  return chatRequestMatches(body, chatTurnRequestSchema)
+}
+
+const clientResultRequestSchema = z.object({ type: z.literal('threads.add_client_tool_output') })
+
+/** The request that returns a client tool's result, after which the answer continues. */
+function chatRequestReturnsClientResult(body: BodyInit | null | undefined): boolean {
+  return chatRequestMatches(body, clientResultRequestSchema)
 }
 
 const answerActionSchema = z.object({
@@ -1015,6 +1065,7 @@ function WorkspaceChatSurface({
   activeThreadId,
   onThreadChange,
   onResponseEnd,
+  onClientResult,
   hasDocument,
   hasSelection,
   onCitationDeeplink,
@@ -1034,6 +1085,7 @@ function WorkspaceChatSurface({
   activeThreadId: string | null
   onThreadChange: (thread: { threadId: string | null }) => void
   onResponseEnd: () => void
+  onClientResult: () => void
   hasDocument: boolean
   hasSelection: boolean
   onCitationDeeplink: (event: { name: string; data?: CitationDataPayload }) => void
@@ -1075,6 +1127,7 @@ function WorkspaceChatSurface({
         headers.set('X-Sangam-Context-ID', snapshot.context_id)
       } else {
         headers.delete('X-Sangam-Context-ID')
+        if (chatRequestReturnsClientResult(init?.body)) onClientResult()
       }
       const controller = startsTurn ? new AbortController() : null
       if (controller) {
@@ -1087,7 +1140,7 @@ function WorkspaceChatSurface({
       if (startsTurn && response.ok) liveRef.current.clearInstructionsOverride()
       return response
     },
-    [liveRef],
+    [liveRef, onClientResult],
   )
   const chatkitTheme = useMemo(
     () => ({ colorScheme: theme, typography, density }),
@@ -1146,6 +1199,7 @@ function WorkspaceChatSurface({
     onError: () => setPhase('error'),
     onClientTool: ({ name, params }) => {
       if (name === 'review_chat_effect') return liveRef.current.requestEffectReview(params)
+      if (name === 'control_screen') return liveRef.current.controlScreen(params)
       return { error: 'Unknown client tool' }
     },
     widgets: {

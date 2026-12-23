@@ -9,6 +9,7 @@ import {
   citationLink,
   citationTargetFromData,
   citationTargetFromLocation,
+  linkedDocumentId,
   type CitationTarget,
 } from './citationNavigation'
 import { internalDocumentHref } from './internalLinks'
@@ -77,5 +78,20 @@ describe('citation navigation', () => {
   it('rejects malformed page numbers and missing document identifiers', () => {
     expect(citationTargetFromData({ revision_id: 'rev-1' })).toBeNull()
     expect(citationTargetFromData({ document_id: 'doc-1', page_number: '-4' })?.pageNumber).toBeUndefined()
+  })
+})
+
+describe('linkedDocumentId', () => {
+  const guide = '52786cee-df27-4480-8181-314d98b23e29'
+  const costs = '76b9ffb6-90dc-4205-85ec-480b2113f00a'
+  const twin = '76b9ffb6-0000-4205-85ec-480b2113f00a'
+  const documents = [guide, costs, twin].map((document_id) => ({ document_id }))
+
+  it('repairs a mistyped ID only when one document fits', () => {
+    const ambiguous = '76b9ffb6-90dc-4205-85ec-480b2113b00a'
+    expect(linkedDocumentId('52786cee-df27-4488-8181-314d98b23e29', documents)).toBe(guide)
+    expect(linkedDocumentId(ambiguous, documents)).toBe(ambiguous)
+    expect(linkedDocumentId('5278', documents)).toBe('5278')
+    expect(linkedDocumentId(twin, documents)).toBe(twin)
   })
 })

@@ -888,7 +888,7 @@ function draftFilename(document: DocumentSummary) {
   if (document.content_type === 'text/html') {
     return /\.html?$/i.test(basename) ? basename : `${basename}.html`
   }
-  return ensureMarkdownExtension(basename)
+  return ensureDocumentExtension(basename, document.content_type)
 }
 
 function selectionIdentityForPaths(paths: readonly string[], adapter: WorkspaceTreeAdapter) {

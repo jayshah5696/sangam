@@ -8,7 +8,8 @@ vi.mock('@openai/chatkit-react', () => ({
   useChatKit: () => ({ control: {} }),
 }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => () => {} }))
-vi.mock('../theme', () => ({
+vi.mock('../theme', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../theme')>()),
   useTheme: () => ({ preferences: { theme: 'river' } }),
   themeMode: () => 'light',
 }))

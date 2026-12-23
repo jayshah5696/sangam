@@ -4,6 +4,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { BookmarkCheck } from 'lucide-react'
 import { z } from 'zod'
 import { api } from '../api'
+import { CsvPreview } from '../components/CsvPreview'
 import { HtmlPreview } from '../components/HtmlPreview'
 import { MarkdownPreview } from '../components/MarkdownPreview'
 import { PublicationEvidenceDrawer } from '../components/publication/PublicationEvidenceDrawer'
@@ -106,6 +107,8 @@ function PublicationPage() {
             ) : (
               <HtmlPreview content={content.content} resolveAsset={resolveAsset} />
             )
+          ) : content.content_type === 'text/csv' ? (
+            <CsvPreview content={content.content} />
           ) : (
             <MarkdownPreview content={content.content} resolveAsset={resolveAsset} />
           )}

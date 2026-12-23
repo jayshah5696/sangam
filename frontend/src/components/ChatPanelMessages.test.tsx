@@ -22,7 +22,8 @@ vi.mock('@openai/chatkit-react', () => ({
   },
 }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
-vi.mock('../theme', () => ({
+vi.mock('../theme', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../theme')>()),
   useTheme: () => ({ preferences: { theme: 'river' } }),
   themeMode: () => 'light',
   uiFonts: [],

@@ -30,7 +30,7 @@ type CaptureOutcome = {
   message?: string
 }
 
-const FILE_ACCEPT = '.pdf,.md,.markdown,.txt,.html,.htm,image/png,image/jpeg,image/gif,image/webp'
+const FILE_ACCEPT = '.pdf,.md,.markdown,.txt,.html,.htm,.csv,.xlsx,image/png,image/jpeg,image/gif,image/webp'
 
 /**
  * One way to bring material in. Everything becomes a file in the Inbox folder;
@@ -160,7 +160,7 @@ export function CaptureDialog({
         )}
         <label className="capture-drop">
           <FileUp size="var(--icon-control)" aria-hidden="true" />
-          <span>Add PDFs, images, Markdown, or HTML files — or drop them here</span>
+          <span>Add PDFs, images, Markdown, HTML, CSV, or Excel files — or drop them here</span>
           <input
             type="file"
             multiple
@@ -195,7 +195,7 @@ export function CaptureDialog({
             compact
             kind="error"
             title="Some files cannot be captured"
-            description={`${unsupported.map((file) => file.name).join(', ')} will be skipped. Sangam keeps PDFs, PNG, JPEG, GIF, and WebP images, Markdown, text, and HTML.`}
+            description={`${unsupported.map((file) => file.name).join(', ')} will be skipped. Sangam keeps PDFs, PNG, JPEG, GIF, and WebP images, Markdown, text, HTML, CSV, and Excel (.xlsx).`}
           />
         )}
         {health.data?.karakeep_configured && (
@@ -373,6 +373,18 @@ async function saveToInbox(item: CaptureItem): Promise<Document> {
         'text/html',
         await item.file.text(),
       )
+    case 'csv':
+      return api.createDocument(
+        title,
+        inboxPath(title, 'csv', now, suffix),
+        'text/csv',
+        await item.file.text(),
+      )
+    case 'xlsx': {
+      const [first] = await api.importWorkbook(item.file, inboxPath(title, 'csv', now, suffix))
+      if (!first) throw new Error('The workbook has no sheets with values')
+      return first
+    }
     case 'image': {
       const note = await api.createDocument(
         title,

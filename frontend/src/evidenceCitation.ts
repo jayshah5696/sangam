@@ -119,7 +119,7 @@ export const evidenceItemSchema = z
     sourceDocumentId: z.string().min(1),
     sourceTitle: z.string(),
     sourcePath: z.string().nullable().optional(),
-    sourceContentType: z.enum(['text/markdown', 'text/html', 'application/pdf']),
+    sourceContentType: z.enum(['text/markdown', 'text/html', 'text/csv', 'application/pdf']),
     pinnedRevisionId: z.string().min(1).optional(),
     pageNumber: z.number().int().positive().optional(),
     annotationId: z.string().min(1).optional(),

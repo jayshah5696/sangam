@@ -42,7 +42,7 @@ class SearchFilters(BaseModel):
     query: str = Field(default="", max_length=500)
     sort: Literal["relevance", "updated", "title", "path"] = "relevance"
     tag_id: str | None = Field(default=None, max_length=200)
-    content_type: Literal["text/markdown", "text/html", "application/pdf"] | None = None
+    content_type: Literal["text/markdown", "text/html", "text/csv", "application/pdf"] | None = None
 
 
 class SaveView(MutationRequest):
@@ -64,7 +64,7 @@ class DocumentSummary(BaseModel):
 
     document_id: str
     title: str
-    content_type: Literal["text/markdown", "text/html", "application/pdf"]
+    content_type: Literal["text/markdown", "text/html", "text/csv", "application/pdf"]
     path: str | None
     current_revision_id: str
     content_hash: str
@@ -93,6 +93,26 @@ class DocumentSummary(BaseModel):
 
 class Document(DocumentSummary):
     content: str
+
+
+TEXT_CONTENT_TYPES = frozenset({"text/markdown", "text/html", "text/csv"})
+
+
+class DocumentChange(BaseModel):
+    """One saved revision and the document it belongs to now."""
+
+    revision_id: str
+    changed_at: str
+    operation: str
+    summary: str | None
+    changed_by: str
+    changed_by_name: str
+    document_id: str
+    title: str
+    path: str | None
+    content_type: str
+    deleted: bool
+    current_revision_id: str
 
 
 ImageMediaType = Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
@@ -226,7 +246,7 @@ class CreateDocument(MutationRequest):
     title: str = Field(min_length=1, max_length=240)
     content: str = ""
     path: str | None = None
-    content_type: Literal["text/markdown", "text/html"] = "text/markdown"
+    content_type: Literal["text/markdown", "text/html", "text/csv"] = "text/markdown"
 
 
 class UpdateDocumentMetadata(MutationRequest):
@@ -429,7 +449,7 @@ class OrganizationDocumentSnapshot(BaseModel):
     kind: Literal["document"] = "document"
     document_id: str
     title: str
-    content_type: Literal["text/markdown", "text/html", "application/pdf"]
+    content_type: Literal["text/markdown", "text/html", "text/csv", "application/pdf"]
     path: str | None
     current_revision_id: str
     metadata_version: int
@@ -838,7 +858,7 @@ class PublicationContent(BaseModel):
     title: str
     slug: str
     revision_id: str
-    content_type: Literal["text/markdown", "text/html"]
+    content_type: Literal["text/markdown", "text/html", "text/csv"]
     content: str
     trust_level: Literal["untrusted", "trusted_interactive"]
     javascript_enabled: bool
@@ -962,6 +982,7 @@ class ChatRuntimeConfig(BaseModel):
     available_models: list[ChatModelInfo]
     reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max"]
     autonomy_mode: AutonomyMode
+    workspace_agent: bool
 
 
 class ChatModelInfo(BaseModel):
@@ -978,6 +999,39 @@ class ChatModelInfo(BaseModel):
     supports_images: bool | None
     operator_override: bool
     enabled: bool
+
+
+ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
+
+
+class SavedChatAgentSettings(BaseModel):
+    """The stored choices. A null field follows the server's environment."""
+
+    workspace_agent: bool
+    reasoning_effort: ReasoningEffort | None
+    max_steps: int | None
+    web_research: bool | None
+    version: int
+
+
+class ChatAgentSettings(SavedChatAgentSettings):
+    """The stored choices, and what a run started now would use."""
+
+    workspace_agent_active: bool
+    effective_reasoning_effort: ReasoningEffort
+    effective_max_steps: int
+    effective_web_research: bool
+    web_research_available: bool
+
+
+class UpdateChatAgentSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    workspace_agent: bool
+    reasoning_effort: ReasoningEffort | None = None
+    max_steps: int | None = Field(default=None, ge=1, le=200)
+    web_research: bool | None = None
 
 
 class ChatModelSettings(BaseModel):

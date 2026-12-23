@@ -106,6 +106,30 @@ class WorkspaceSearchInput(StrictCapabilityModel):
     sort: Literal["relevance", "updated", "title", "path"] = "relevance"
 
 
+class RunProgramInput(StrictCapabilityModel):
+    purpose: str = Field(min_length=1, max_length=160)
+    code: str = Field(min_length=1, max_length=60_000)
+
+
+class RunProgramResult(BaseModel):
+    ok: bool
+
+
+class ControlScreenInput(StrictCapabilityModel):
+    """What to change in the owner's browser. Every field left null stays as it is."""
+
+    open_path: str | None = Field(default=None, max_length=500, pattern=r"^/([^/].*)?$")
+    theme: str | None = Field(default=None, max_length=80)
+    custom_theme_json: str | None = Field(default=None, max_length=4_000)
+    ui_font: Literal["system", "inter", "plex", "serif"] | None = None
+    ui_density: Literal["compact", "default", "comfortable"] | None = None
+    editor_size: Literal["small", "default", "large"] | None = None
+    editor_mode: Literal["edit", "split", "preview"] | None = None
+    left_sidebar: bool | None = None
+    right_sidebar: bool | None = None
+    right_tab: Literal["properties", "research", "outline", "history", "chat"] | None = None
+
+
 class CitationSource(StrictCapabilityModel):
     document_id: str = Field(max_length=200)
     title: str = Field(max_length=500)
@@ -543,7 +567,7 @@ class ProposeUpdateResult(StrictCapabilityModel):
 class CreateDocumentInput(StrictCapabilityModel):
     title: str = Field(min_length=1, max_length=240)
     content: str = Field(max_length=2_000_000)
-    content_type: Literal["text/markdown", "text/html"]
+    content_type: Literal["text/markdown", "text/html", "text/csv"]
     path: str | None = Field(default=None, max_length=500)
 
 
@@ -581,6 +605,7 @@ class ChatCapability:
     guidance: str = ""
     requires_web: bool = False
     requires_image_input: bool = False
+    workspace_agent_only: bool = False
 
     @property
     def name(self) -> str:
@@ -1211,10 +1236,69 @@ CAPABILITIES: tuple[ChatCapability, ...] = (
 )
 
 
+WORKSPACE_AGENT_CAPABILITIES: tuple[ChatCapability, ...] = (
+    ChatCapability(
+        "run_program",
+        1,
+        "Work in the workspace",
+        "Run a program over every action the owner has in the app.",
+        RunProgramInput,
+        RunProgramResult,
+        EffectClass.WRITE,
+        ApprovalPolicy.NONE,
+        (),
+        ("workspace", "document"),
+        (),
+        60_000,
+        200.0,
+        requires_administrator=True,
+        workspace_agent_only=True,
+    ),
+    ChatCapability(
+        "control_screen",
+        1,
+        "Change the screen",
+        "Open a page or change appearance and layout in the owner's browser.",
+        ControlScreenInput,
+        EffectRequestResult,
+        EffectClass.WRITE,
+        ApprovalPolicy.NONE,
+        (),
+        ("workspace", "document"),
+        (),
+        10_000,
+        10.0,
+        requires_administrator=True,
+        workspace_agent_only=True,
+        guidance=(
+            "control_screen acts in the browser the owner is looking at. open_path takes an app "
+            "path: /documents/{document_id}, /, /chat, /projects, /activity, /review, "
+            "/publications, /trash, /backups, /reconciliation, or /settings?category=NAME, where "
+            "NAME is appearance, workbench, organization, models (AI settings), agents (tokens "
+            "and access), or operations. Call it with every field null to read the current "
+            "appearance and the names of the themes and colors. Appearance lives only in the "
+            "browser, so no program action can read or change it. It ends your turn and Sangam "
+            "resumes you with the state the browser reports. Report that state, not "
+            "what you asked for."
+        ),
+    ),
+)
+
+_WORKSPACE_AGENT_KEEPS = frozenset(
+    {
+        "ask_user",
+        "search_web",
+        "read_web_source",
+        "inspect_pdf_page_image",
+        "activate_chat_skill",
+    }
+)
+
+
 class ChatCapabilityRegistry:
     def __init__(
         self,
-        capabilities: tuple[ChatCapability, ...] = CAPABILITIES,
+        capabilities: tuple[ChatCapability, ...] = CAPABILITIES + WORKSPACE_AGENT_CAPABILITIES,
         *,
         web_enabled: bool = False,
     ) -> None:
@@ -1245,11 +1329,25 @@ class ChatCapabilityRegistry:
         document: Document | None,
         model_supports_tools: bool | None,
         model_accepts_tool_images: bool = False,
+        workspace_agent: bool = False,
     ) -> tuple[ChatCapability, ...]:
+        """The tools of one run.
+
+        A workspace agent keeps `_WORKSPACE_AGENT_KEEPS` and its own tools. Everything else
+        is an action inside run_program.
+        """
         if model_supports_tools is False:
             return ()
         resolved: list[ChatCapability] = []
         for capability in self.capabilities:
+            if workspace_agent:
+                if not (
+                    capability.workspace_agent_only
+                    or capability.capability_id in _WORKSPACE_AGENT_KEEPS
+                ):
+                    continue
+            elif capability.workspace_agent_only:
+                continue
             if capability.requires_web and not self.web_enabled:
                 continue
             if capability.requires_image_input and not model_accepts_tool_images:
@@ -1260,6 +1358,7 @@ class ChatCapabilityRegistry:
                 continue
             if (
                 document is not None
+                and not workspace_agent
                 and capability.allowed_content_types
                 and document.content_type not in capability.allowed_content_types
             ):
@@ -1317,6 +1416,7 @@ WORKSPACE_CHAT_PARITY: dict[str, WorkspaceChatParityEntry] = {
     "list_documents": WorkspaceChatParityEntry(capability_id="search_workspace"),
     "search_documents": WorkspaceChatParityEntry(capability_id="search_workspace"),
     "search_pdf_pages": WorkspaceChatParityEntry(capability_id="search_workspace"),
+    "list_changes": WorkspaceChatParityEntry(capability_id="run_program"),
     "get_document": WorkspaceChatParityEntry(capability_id="read_document"),
     "get_document_backlinks": WorkspaceChatParityEntry(capability_id="read_document"),
     "document_publication": WorkspaceChatParityEntry(capability_id="read_document"),

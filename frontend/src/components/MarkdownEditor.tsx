@@ -47,7 +47,7 @@ type MarkdownEditorProps = {
   onSelectionChange?: (selection: EditorSelection) => void
   initialViewState?: EditorViewState
   onViewStateChange?: (viewState: EditorViewState) => void
-  contentType?: 'text/markdown' | 'text/html'
+  contentType?: 'text/markdown' | 'text/html' | 'text/csv'
   focusOnOpen?: boolean
   onFocused?: () => void
   onReady?: () => () => void
@@ -268,7 +268,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             EditorView.editable.of(!readOnlyRef.current),
           ]),
           history(),
-          contentType === 'text/html' ? html() : markdown(),
+          contentType === 'text/html' ? html() : contentType === 'text/markdown' ? markdown() : [],
           contentType === 'text/markdown'
             ? autocompletion({
                 override: [createDocumentLinkCompletionSource(availableDocumentsRef, currentDocumentIdRef)],

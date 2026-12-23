@@ -13,6 +13,7 @@ import {
   ArrowRightLeft,
   BookmarkCheck,
   Columns2,
+  Download,
   ImagePlus,
   MessageSquare,
   MoreHorizontal,
@@ -66,6 +67,7 @@ const MarkdownPreview = lazy(() =>
 const MarkdownEditor = lazy(() =>
   import('../MarkdownEditor').then((module) => ({ default: module.MarkdownEditor })),
 )
+const CsvPreview = lazy(() => import('../CsvPreview').then((module) => ({ default: module.CsvPreview })))
 const HtmlPreview = lazy(() => import('../HtmlPreview').then((module) => ({ default: module.HtmlPreview })))
 const TrustedHtmlPreview = lazy(() =>
   import('../TrustedHtmlPreview').then((module) => ({ default: module.TrustedHtmlPreview })),
@@ -637,6 +639,11 @@ export function DocumentWorkspace({
             <MarkdownPreview content={content} readable resolveAsset={resolveAsset} />
           </Suspense>
         )}
+        {mode !== 'edit' && document.content_type === 'text/csv' && (
+          <Suspense fallback={<div className="csv-preview muted">Preparing table…</div>}>
+            <CsvPreview content={content} />
+          </Suspense>
+        )}
         {mode !== 'edit' && document.content_type === 'text/html' && (
           <Suspense fallback={<div className="markdown-preview muted">Preparing HTML preview…</div>}>
             {htmlJavascript.data?.enabled && saveState === 'saved' ? (
@@ -920,6 +927,10 @@ function CitedRevisionEvidence({
             <Suspense fallback={<div className="markdown-preview muted">Preparing cited HTML…</div>}>
               <HtmlPreview content={revision.content} />
             </Suspense>
+          ) : document.content_type === 'text/csv' ? (
+            <Suspense fallback={<div className="csv-preview muted">Preparing cited table…</div>}>
+              <CsvPreview content={revision.content} />
+            </Suspense>
           ) : null}
           {document.content_type === 'text/html' && <SelectableHtmlText content={revision.content} />}
           {passage && (
@@ -1047,6 +1058,11 @@ function DocumentToolbar({
             <MessageSquare size="var(--icon-inline)" /> Ask
           </button>
         </div>
+        {document.content_type === 'text/csv' && (
+          <a className="secondary-action" href={api.workbookUrl([document.document_id])} download>
+            <Download size="var(--icon-inline)" /> Download Excel
+          </a>
+        )}
         <ActionDialog
           label="Document actions"
           icon={<MoreHorizontal size="var(--icon-control)" />}

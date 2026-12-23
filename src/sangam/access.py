@@ -37,9 +37,11 @@ from sangam.errors import (
 )
 from sangam.idempotency import request_hash
 from sangam.schemas import (
+    TEXT_CONTENT_TYPES,
     DeleteDocument,
     Document,
     DocumentAsset,
+    DocumentChange,
     DocumentSummary,
     DuplicateDocument,
     PathMutation,
@@ -480,6 +482,28 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
 
         return self.audited(principal, reads("list", "document"), operation)
 
+    def list_changes(
+        self,
+        principal: Principal,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        actor_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[DocumentChange]:
+        def operation() -> list[DocumentChange]:
+            return self.documents.list_changes(
+                since=since,
+                until=until,
+                actor_id=actor_id,
+                path_prefixes=self.policy.allowed_prefixes(principal, Capability.READ),
+                limit=limit,
+                offset=offset,
+            )
+
+        return self.audited(principal, reads("list_changes", "document"), operation)
+
     def search_documents(
         self,
         principal: Principal,
@@ -666,7 +690,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         self._authorize_destination_path(principal, capability=Capability.CREATE, path=path)
         self.documents._validate_content_size(content)
         normalized_path = self.documents._normalize_path(path) if path is not None else None
-        if content_type not in {"text/markdown", "text/html"}:
+        if content_type not in TEXT_CONTENT_TYPES:
             raise ValidationError("Unsupported text document content type")
         self.documents._validate_path_type(normalized_path, content_type)
         if normalized_path is not None:

@@ -11,7 +11,7 @@ from typing import Literal, Protocol
 from sangam.db import Database, utc_now
 from sangam.errors import NotFoundError, ValidationError
 from sangam.schemas import Document, ReconciliationConflict, ReconciliationReport
-from sangam.workspace import WorkspaceFilesystem
+from sangam.workspace import WorkspaceFilesystem, text_content_type
 
 
 @dataclass(frozen=True)
@@ -222,9 +222,7 @@ class ReconciliationService:
             title=self.workspace.title_from_path(normalized),
             content=content,
             path=normalized,
-            content_type=(
-                "text/html" if normalized.lower().endswith((".html", ".htm")) else "text/markdown"
-            ),
+            content_type=text_content_type(normalized),
             actor_id="system:reconcile",
             idempotency_key=f"reindex:{normalized}:{fingerprint}",
         )

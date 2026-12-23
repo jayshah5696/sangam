@@ -25,7 +25,9 @@ function inboxState(document: DocumentSummary): InboxState {
             ? 'PDF'
             : document.content_type === 'text/html'
               ? 'HTML'
-              : 'Note',
+              : document.content_type === 'text/csv'
+                ? 'Table'
+                : 'Note',
         attention: false,
       }
   }

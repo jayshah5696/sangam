@@ -110,6 +110,10 @@ verify-mcp-assistant port="8899":
 mcp-demo port="8873" inference="false": build-frontend
     env -u SANGAM_TOKEN SANGAM_MCP_ENABLED=true ./scripts/with-isolated-sangam.sh "{{ port }}" bash -c 'uv run python scripts/mcp_demo.py --inference="$1" && while kill -0 "$SANGAM_VERIFY_PID" 2>/dev/null; do sleep 1; done' _ "{{ inference }}"
 
+# Leave a disposable, seeded workspace agent running until Ctrl+C. Needs SANGAM_OPENROUTER_API_KEY.
+agent-demo port="8931": build-frontend
+    env -u SANGAM_TOKEN ./scripts/with-isolated-sangam.sh "{{ port }}" bash -c 'uv run python scripts/agent_demo.py && while kill -0 "$SANGAM_VERIFY_PID" 2>/dev/null; do sleep 1; done'
+
 # Verify settings inventories, version propagation, and dependency audits. Needs a built frontend.
 check-distribution:
     uv run python scripts/verify-release-config.py
@@ -201,6 +205,10 @@ eval-chat model="openai/gpt-5.6-luna" reasoning="medium" output="test-results/ch
 eval-chat-yolo model="openai/gpt-5.6-luna" reasoning="medium" output="test-results/chat-evals-yolo.json":
     mkdir -p test-results
     uv run python scripts/run_chat_evals.py --model "{{ model }}" --reasoning-effort "{{ reasoning }}" --autonomy-mode workspace --output "{{ output }}"
+
+# Compare the workspace agent with the fixed chat tools on real requests. Uses OpenRouter credit.
+eval-agent args="":
+    uv run python scripts/run_agent_evals.py {{ args }}
 
 # Run the web research eval family five times per case (requires SANGAM_OPENROUTER_API_KEY).
 eval-chat-web model="openai/gpt-5.6-luna" reasoning="medium" output="test-results/chat-evals-web.json" judge_model="openai/gpt-5.6-sol":

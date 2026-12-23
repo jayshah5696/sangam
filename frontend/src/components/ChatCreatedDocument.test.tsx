@@ -8,7 +8,8 @@ const state = vi.hoisted(() => ({ navigate: vi.fn() }))
 
 vi.mock('@openai/chatkit-react', () => ({ ChatKit: () => null, useChatKit: () => ({ control: {} }) }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => state.navigate }))
-vi.mock('../theme', () => ({
+vi.mock('../theme', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../theme')>()),
   useTheme: () => ({ preferences: { theme: 'river' } }),
   themeMode: () => 'light',
 }))

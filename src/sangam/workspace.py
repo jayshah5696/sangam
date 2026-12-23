@@ -36,12 +36,22 @@ _RESERVED_NAMES: set[str] = {
     "LPT9",
 }
 
+DOCUMENT_SUFFIXES = {".md", ".html", ".htm", ".csv", ".pdf"}
+
+
+def text_content_type(path: str) -> str:
+    """The type a text document at this path must have."""
+    suffix = PurePosixPath(path).suffix.lower()
+    return {".html": "text/html", ".htm": "text/html", ".csv": "text/csv"}.get(
+        suffix, "text/markdown"
+    )
+
 
 def canonicalize_document_path(raw_path: str) -> str:
     """Validate document-path syntax without consulting the filesystem."""
     normalized = _canonicalize_relative_path(raw_path, kind="Document")
-    if PurePosixPath(normalized).suffix.lower() not in {".md", ".html", ".htm", ".pdf"}:
-        raise InvalidPathError("Sangam document paths must end in .md, .html, .htm, or .pdf")
+    if PurePosixPath(normalized).suffix.lower() not in DOCUMENT_SUFFIXES:
+        raise InvalidPathError("Sangam document paths must end in .md, .html, .htm, .csv, or .pdf")
     return normalized
 
 
@@ -382,7 +392,7 @@ class DiskWorkspaceFilesystem:
         for file_path in root.rglob("*"):
             if file_path.is_symlink() or not file_path.is_file():
                 continue
-            if file_path.suffix.lower() not in {".md", ".html", ".htm", ".pdf"}:
+            if file_path.suffix.lower() not in DOCUMENT_SUFFIXES:
                 continue
             try:
                 resolved = file_path.resolve(strict=False)
