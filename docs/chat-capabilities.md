@@ -342,6 +342,58 @@ effects, idempotency records, backups, and audit records can retain earlier
 text. Deleting a conversation is a separate action. Task summaries and prior
 messages cannot create or restore saved facts.
 
+## Workspace agent
+
+The workspace agent is a second way to run chat. It is off by default. When it is
+on, chat does not get the document tools described above. It gets one tool that
+runs small Python programs over the app's own HTTP operations. An owner can turn
+it on in **Settings -> AI & models**.
+
+A run uses the workspace agent only when all three conditions hold:
+
+- **Workspace agent** is on.
+- The permission mode is YOLO. No other mode has an approval step for programs.
+- The requester is the owner. Agent tokens and MCP assistant requests keep the
+  document tools.
+
+| Tool | Purpose |
+| --- | --- |
+| `run_program` | Run an async Python program whose functions are the app's operations. |
+| `control_screen` | Open a page, or change the theme, font, density, editor, and sidebars in the owner's browser. |
+| `ask_user` | Ask one question when looking cannot settle the choice. |
+| `search_web`, `read_web_source` | Research public pages, when web research is on. |
+| `inspect_pdf_page_image` | See a PDF page, when the model accepts images. |
+| `activate_chat_skill` | Load a saved skill. |
+
+`WorkspaceActions` in `workspace_actions.py` reads the OpenAPI schema and turns
+each operation into a function. A new endpoint becomes available to the agent
+without a second registration. `BLOCKED` lists the exceptions with a reason for
+each: operations that return a secret, move raw file bytes, or answer an approval
+request.
+
+Each call goes through the same route as a browser request, in process, as the
+owner. Validation, revision checks, idempotency, and the activity ledger all
+apply. Sangam checks the owner's access again before each call, and **Stop**
+prevents the next call.
+
+Programs run in the Monty sandbox, which has no files, network, or environment.
+One program can run for 180 seconds and use 256 MB. If a program fails partway,
+its earlier changes stay saved, and the tool result lists them.
+
+Every turn also starts with a short summary of the workspace: the latest changes
+from the past seven days and the items that wait for the owner. The visible step
+for each program stores what it changed and an excerpt of its result, so that
+later turns can use it.
+
+> [!WARNING]
+> The workspace agent acts without approval. Text in a document or web page could
+> trick the model into an unwanted change or publication. Document edits and moves
+> to Trash can be undone from revision history. Deleting a backup or a project
+> cannot be undone.
+
+See [ADR 0011](adr/0011-workspace-agent-programs.md) for the reasons behind this
+design.
+
 ## Autonomy modes and editorial review
 
 ### Permission modes
@@ -457,7 +509,9 @@ Follow these steps in order:
    both compact and full chat.
 
 Never use prompt text as a security boundary. Never add generic HTTP,
-URL, filesystem, shell, SQL, or credential tools. Never write SQLite or workspace
+URL, filesystem, shell, SQL, or credential tools. `run_program` is the one
+exception to the spirit of this rule. It can call only the operations in
+`WorkspaceActions`, and only in the [workspace agent](#workspace-agent). Never write SQLite or workspace
 files directly from a tool handler, return unbounded output, hide material
 arguments from approval, or retry a durable effect with a fresh operation key.
 

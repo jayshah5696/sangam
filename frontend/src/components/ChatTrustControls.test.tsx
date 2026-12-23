@@ -11,7 +11,10 @@ import {
 
 vi.mock('@openai/chatkit-react', () => ({ ChatKit: () => null, useChatKit: () => ({ control: {} }) }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => () => Promise.resolve() }))
-vi.mock('../theme', () => ({ useTheme: () => ({ preferences: { theme: 'river' } }) }))
+vi.mock('../theme', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../theme')>()),
+  useTheme: () => ({ preferences: { theme: 'river' } }),
+}))
 vi.mock('./RevisionMergeView', () => ({ RevisionMergeView: () => null }))
 
 afterEach(cleanup)

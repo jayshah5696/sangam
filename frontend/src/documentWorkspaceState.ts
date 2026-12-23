@@ -22,8 +22,13 @@ export function materializePath(folder: string, filename: string): string {
   return normalizedFolder ? `${normalizedFolder}/${normalizedFilename}` : normalizedFilename
 }
 
+export function textExtension(contentType: string): '.md' | '.html' | '.csv' {
+  if (contentType === 'text/html') return '.html'
+  return contentType === 'text/csv' ? '.csv' : '.md'
+}
+
 export function defaultFilename(title: string, contentType: string): string {
-  const ext = contentType === 'text/html' ? '.html' : '.md'
+  const ext = textExtension(contentType)
   let trimmed = title.trim()
   if (trimmed.toLowerCase().endsWith(ext)) {
     trimmed = trimmed.slice(0, -ext.length)
@@ -34,7 +39,7 @@ export function defaultFilename(title: string, contentType: string): string {
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
   if (!slug) {
-    return contentType === 'text/html' ? 'interactive.html' : 'first-document.md'
+    return { '.html': 'interactive.html', '.csv': 'table.csv', '.md': 'first-document.md' }[ext]
   }
   return `${slug}${ext}`
 }

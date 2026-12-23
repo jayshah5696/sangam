@@ -45,7 +45,7 @@ export function TextSelectionToolbar({
   documentId: string
   documentTitle: string
   documentPath?: string | null
-  contentType: 'text/markdown' | 'text/html' | 'application/pdf'
+  contentType: 'text/markdown' | 'text/html' | 'text/csv' | 'application/pdf'
   pinnedRevisionId?: string
   selectedText: string
   anchor: TextSelectionAnchor

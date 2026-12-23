@@ -103,7 +103,10 @@ export function ensureDocumentExtension(name: string, contentType: string) {
       ? normalized
       : `${normalized}.html`
   }
-  return normalized.toLowerCase().endsWith('.md') ? normalized : `${normalized}.md`
+  if (contentType === 'text/csv') {
+    return normalized.toLowerCase().endsWith('.csv') ? normalized : `${normalized}.csv`
+  }
+  return ensureMarkdownExtension(name)
 }
 
 function normalizeWorkspacePath(path: string) {

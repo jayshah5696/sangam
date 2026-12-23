@@ -27,7 +27,9 @@ from sangam.idempotency import IdempotencyStore, request_hash
 from sangam.mutations import MutationCoordinator
 from sangam.organization import WorkspaceOrganizationService
 from sangam.schemas import (
+    TEXT_CONTENT_TYPES,
     Document,
+    DocumentChange,
     DocumentSummary,
     Revision,
     RevisionDiff,
@@ -37,7 +39,7 @@ from sangam.schemas import (
 )
 from sangam.search import SearchIndex
 from sangam.search_passages import attach_search_matches
-from sangam.workspace import WorkspaceFilesystem
+from sangam.workspace import WorkspaceFilesystem, text_content_type
 
 
 class PdfImporter(Protocol):
@@ -210,10 +212,7 @@ class DocumentService:
         if path is None:
             return
         suffix = path.lower().rsplit(".", 1)[-1]
-        if suffix == "pdf":
-            expected = "application/pdf"
-        else:
-            expected = "text/html" if suffix in {"html", "htm"} else "text/markdown"
+        expected = "application/pdf" if suffix == "pdf" else text_content_type(path)
         if content_type != expected:
             raise ValidationError(
                 "The workspace path extension must match the document content type"
@@ -706,7 +705,7 @@ class DocumentService:
         validate_metadata_text(title, "Document title")
         self._validate_content_size(content)
         normalized_path = self._normalize_path(path) if path is not None else None
-        if content_type not in {"text/markdown", "text/html"}:
+        if content_type not in TEXT_CONTENT_TYPES:
             raise ValidationError("Unsupported text document content type")
         self._validate_path_type(normalized_path, content_type)
 
@@ -1398,6 +1397,47 @@ class DocumentService:
                 write=write,
                 prepare=prepare,
             )
+
+    def list_changes(
+        self,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        actor_id: str | None = None,
+        path_prefixes: tuple[str, ...] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[DocumentChange]:
+        """Saved changes across every document, newest first, including trashed ones."""
+        conditions: list[str] = []
+        parameters: list[object] = []
+        for clause, value in (
+            ("r.created_at >= ?", since),
+            ("r.created_at < ?", until),
+            ("r.actor_id = ?", actor_id),
+        ):
+            if value is not None:
+                conditions.append(clause)
+                parameters.append(value)
+        add_document_path_filter(conditions, parameters, path_prefixes)
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT r.revision_id, r.created_at AS changed_at, r.operation, r.summary,
+                    r.actor_id AS changed_by, a.display_name AS changed_by_name,
+                    d.document_id, d.title, d.path, d.content_type, d.deleted,
+                    d.current_revision_id
+                FROM revisions r
+                JOIN documents d ON d.document_id = r.document_id
+                JOIN actors a ON a.actor_id = r.actor_id
+                {where}
+                ORDER BY r.created_at DESC, r.revision_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (*parameters, limit, offset),
+            ).fetchall()
+        return [DocumentChange.model_validate(dict(row)) for row in rows]
 
     def history(self, document_id: str) -> list[Revision]:
         self.get_document(document_id, include_deleted=True)

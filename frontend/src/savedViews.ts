@@ -12,6 +12,7 @@ import { queryKeys } from './queryKeys'
 const TYPE_LABELS = {
   'text/markdown': 'Markdown',
   'text/html': 'HTML',
+  'text/csv': 'Table',
   'application/pdf': 'PDF',
 } satisfies Record<NonNullable<SearchFilters['contentType']>, string>
 

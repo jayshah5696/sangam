@@ -16,7 +16,7 @@ export interface SourceComparisonTarget {
   id: string
   sourceDocumentId: string
   sourceTitle: string
-  sourceContentType?: 'text/markdown' | 'text/html' | 'application/pdf'
+  sourceContentType?: 'text/markdown' | 'text/html' | 'text/csv' | 'application/pdf'
   pinnedRevisionId?: string
   pageNumber?: number
   selectedText?: string | null
@@ -60,10 +60,10 @@ export function SourceVersionComparisonModal({
   const pinnedRev = historyQuery.data
   const currentDoc = docQuery.data
   const currentRevId = currentDoc?.current_revision_id || item.sourceCurrentRevisionId
-  // SAFETY: content_type from API document is restricted to text/markdown, text/html, or application/pdf.
+  // SAFETY: content_type from API document is restricted to the four types below.
   const contentType =
     item.sourceContentType ||
-    (currentDoc?.content_type as 'text/markdown' | 'text/html' | 'application/pdf') ||
+    (currentDoc?.content_type as 'text/markdown' | 'text/html' | 'text/csv' | 'application/pdf') ||
     'text/markdown'
 
   const remapped = useMemo(() => {

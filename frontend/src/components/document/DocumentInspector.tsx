@@ -10,6 +10,7 @@ import { useTheme, type InspectorTab } from '../../theme'
 import { useMediaQuery } from '../../useMediaQuery'
 import { RevisionMergeView } from '../RevisionMergeView'
 import { PdfResearchRail } from '../PdfResearchRail'
+import { CsvPreview } from '../CsvPreview'
 import { HtmlPreview } from '../HtmlPreview'
 import { MarkdownPreview } from '../MarkdownPreview'
 import { activateTabFromKeyboard } from '../tabKeyboard'
@@ -399,6 +400,8 @@ export function DocumentInspector({
                 </header>
                 {document.content_type === 'text/markdown' ? (
                   <MarkdownPreview content={previewRevision.content} />
+                ) : document.content_type === 'text/csv' ? (
+                  <CsvPreview content={previewRevision.content} />
                 ) : (
                   <>
                     <HtmlPreview content={previewRevision.content} />

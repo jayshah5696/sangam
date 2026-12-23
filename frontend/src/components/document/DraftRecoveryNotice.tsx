@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { textExtension } from '../../documentWorkspaceState'
 import type { DraftPersistenceOperation, DraftPersistenceState } from '../../documentSessions'
 
 export function offlineRecoveryMessage(state: DraftPersistenceState) {
@@ -9,10 +10,10 @@ export function offlineRecoveryMessage(state: DraftPersistenceState) {
 
 export function recoveryFilename(title: string, contentType: string) {
   const stem = title
-    .replace(/\.(?:html?|md|markdown|txt)$/i, '')
+    .replace(/\.(?:html?|md|markdown|txt|csv)$/i, '')
     .replace(/[^a-z0-9._-]+/gi, '-')
     .replace(/^-+|-+$/g, '')
-  const extension = contentType === 'text/html' ? 'html' : 'md'
+  const extension = textExtension(contentType).slice(1)
   return `${stem || 'sangam-draft'}.recovery.${extension}`
 }
 

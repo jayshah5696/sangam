@@ -32,6 +32,7 @@ from sangam.provider_connections import ProviderConnection as ResolvedProviderCo
 from sangam.schemas import (
     AcknowledgeChatEffectsRequest,
     ApplyChatProposal,
+    ChatAgentSettings,
     ChatEffect,
     ChatEffectDecision,
     ChatEffectDecisionResult,
@@ -47,6 +48,7 @@ from sangam.schemas import (
     DismissChatProposal,
     ProviderConnection,
     ProviderConnectionTest,
+    UpdateChatAgentSettings,
     UpdateProviderConnection,
 )
 from sangam.security import Principal
@@ -176,6 +178,23 @@ def create_chat_router(
         connection_id: str, _principal: Principal = admin_dependency
     ) -> ChatModelSettings:
         return chat.model_catalog.refresh(connection_id)
+
+    @router.get("/chat/agent-settings", response_model=ChatAgentSettings)
+    def get_chat_agent_settings(_principal: Principal = admin_dependency) -> ChatAgentSettings:
+        """Read whether the workspace agent is on, its effort and step limit, and web research."""
+        return chat.agent_settings()
+
+    @router.put("/chat/agent-settings", response_model=ChatAgentSettings)
+    def update_chat_agent_settings(
+        body: UpdateChatAgentSettings, principal: Principal = admin_dependency
+    ) -> ChatAgentSettings:
+        """Change chat agent settings. Null follows the server default."""
+        return chat.workspace.audited(
+            principal,
+            writes("update", "chat_agent_settings"),
+            lambda: chat.update_agent_settings(body),
+            resource_id="workspace",
+        )
 
     @router.get("/chat/connections", response_model=list[ProviderConnection])
     def list_connections(

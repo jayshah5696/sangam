@@ -162,7 +162,7 @@ export function checkSourceChanged(
 export function analyzePassageRecheck(
   oldPassage: string,
   headContent: string,
-  sourceContentType: 'text/markdown' | 'text/html' | 'application/pdf' = 'text/markdown',
+  sourceContentType: 'text/markdown' | 'text/html' | 'text/csv' | 'application/pdf' = 'text/markdown',
   textLocator?: TextLocator,
 ): RecheckAnalysis {
   const trimmed = oldPassage.trim()

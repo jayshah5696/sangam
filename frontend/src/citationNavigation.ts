@@ -73,6 +73,17 @@ export function citationTargetFromData(data: CitationDataPayload | undefined): C
   }
 }
 
+/**
+ * The document a chat link means. A model can mistype a digit of a long ID, so an ID that names
+ * no document falls back to the only document with the same first eight characters.
+ */
+export function linkedDocumentId(documentId: string, documents: { document_id: string }[]): string {
+  if (documents.some((document) => document.document_id === documentId)) return documentId
+  const start = documentId.slice(0, 8)
+  const [match, ...others] = documents.filter((document) => document.document_id.startsWith(start))
+  return match && start.length === 8 && others.length === 0 ? match.document_id : documentId
+}
+
 export function citationTargetFromLocation(documentId: string): CitationTarget | null {
   if (!window.location.pathname.endsWith(`/documents/${documentId}`))
     return pendingTargets.get(documentId) ?? null

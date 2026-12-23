@@ -15,7 +15,8 @@ const state = vi.hoisted(() => {
 
 vi.mock('@openai/chatkit-react', () => ({ ChatKit: () => null, useChatKit: () => ({ control: {} }) }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => () => Promise.resolve() }))
-vi.mock('../theme', () => ({
+vi.mock('../theme', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../theme')>()),
   useTheme: () => ({ preferences: { theme: 'river' } }),
   themeMode: () => 'light',
   uiFonts: [],

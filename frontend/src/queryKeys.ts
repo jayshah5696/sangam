@@ -37,6 +37,7 @@ export const queryKeys = {
   },
   chat: {
     config: ['chat-config'] as const,
+    agentSettings: ['chat-agent-settings'] as const,
     connections: ['chat-connections'] as const,
     models: ['chat-models'] as const,
     profileRoot: ['chat-profile'] as const,

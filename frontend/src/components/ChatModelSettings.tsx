@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Cpu, Plus, RefreshCw, ServerCog, ShieldAlert, Sparkles, TestTube2 } from 'lucide-react'
 import { ChatSkills } from './ChatSkills'
+import { WorkspaceAgentSettings } from './WorkspaceAgentSettings'
 import { StateMessage } from './ui/StateMessage'
 import {
   ApiError,
@@ -74,6 +75,7 @@ export function ChatModelSettings() {
       queryClient.invalidateQueries({ queryKey: queryKeys.chat.models }),
       queryClient.invalidateQueries({ queryKey: queryKeys.chat.connections }),
       queryClient.invalidateQueries({ queryKey: queryKeys.chat.config }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.chat.agentSettings }),
     ])
   }
 
@@ -261,6 +263,8 @@ export function ChatModelSettings() {
             <option value="workspace">YOLO · run without approval</option>
           </select>
         </div>
+
+        <WorkspaceAgentSettings />
 
         <div className="setting-row chat-transport-setting">
           <div>

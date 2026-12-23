@@ -5,6 +5,18 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 ## [Unreleased]
 
+### Added
+
+- Add an optional workspace agent for chat. In YOLO mode, it runs small programs over the app's own operations, so it can do what the owner can do. It is off by default.
+- Let chat open pages and change the theme and layout.
+- Add CSV documents with a table view, Excel import through **Capture**, and Excel export.
+- Add `GET /api/v1/changes`, which lists saved changes across the workspace.
+- Change reasoning effort, the step limit, and web research in **Settings** without a restart.
+
+### Security
+
+- Upgrade `pypdf` to 7.4.2 to fix CVE-2026-150312, a resource exhaustion flaw in PDF parsing.
+
 See the generated notes attached to each GitHub Release.
 
 ## [0.16.0] - 2026-12-21

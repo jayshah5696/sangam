@@ -5,6 +5,7 @@ import base64
 import json
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Literal
@@ -31,6 +32,7 @@ from sangam.chat_capabilities import (
     AskUserInput,
     ChatCapability,
     ChatCapabilityRegistry,
+    ControlScreenInput,
     CreateDocumentInput,
     InspectProfileInput,
     InspectProjectsInput,
@@ -44,6 +46,7 @@ from sangam.chat_capabilities import (
     ReadPdfPageInput,
     ReadRevisionHistoryInput,
     ReadWebSourceInput,
+    RunProgramInput,
     UpdateProjectInput,
     UpdatePublicationInput,
     WebSearchInput,
@@ -62,6 +65,7 @@ from sangam.projects import ProjectService
 from sangam.schemas import OrganizationOperation, ProjectSummary
 from sangam.security import IdentityService, Principal
 from sangam.web_research import WebResearchService
+from sangam.workspace_agent import ProgramRun, WorkspaceProgramRunner
 
 _PDF_RENDER_TIMEOUT_SECONDS = 10.0
 
@@ -82,8 +86,10 @@ class ChatToolset:
         projects: ProjectService,
         max_result_bytes: int,
         web: WebResearchService | None = None,
+        programs: WorkspaceProgramRunner,
     ) -> None:
         self.web = web
+        self.programs = programs
         self.workspace = workspace
         self.proposals = proposals
         self.registry = registry
@@ -272,6 +278,27 @@ class ChatToolset:
                 ),
             ),
             function_tool(
+                self.run_program,
+                description_override=(
+                    "Run an async Python program whose functions are the app's own actions, as "
+                    "the owner. purpose is a short plain phrase the owner sees while it runs. "
+                    "Returns ok, output (the last expression), printed, error, and changes_made."
+                ),
+                failure_error_function=_input_problem,
+            ),
+            function_tool(
+                self.control_screen,
+                description_override=(
+                    "Open a page in the owner's browser, or change its theme, font, density, "
+                    "editor, or sidebars. Null leaves a setting alone. custom_theme_json creates "
+                    'and applies a theme: {"name": "...", "base": "midnight", "colors": '
+                    '{"accent": "#rrggbb"}}. base is an existing theme id. The color keys are '
+                    "appBg, surface, surfaceSoft, text, muted, line, sidebar, sidebarText, and "
+                    "accent. A key left out keeps the base color."
+                ),
+                failure_error_function=_input_problem,
+            ),
+            function_tool(
                 self.manage_chat_skill,
                 description_override=(
                     "When the user explicitly asks, register or unregister a Markdown document "
@@ -318,6 +345,87 @@ class ChatToolset:
                 copy_text="\n".join(f"- {choice}" for choice in request.choices),
             )
         return None
+
+    async def run_program(self, ctx: ToolContext, purpose: str, code: str) -> str:
+        request = RunProgramInput(purpose=purpose, code=code)
+        policy = self.policies["run_program"]
+        request_context = ctx.context.request_context
+        run_id = request_context.run_id
+        task = CustomTask(title=request.purpose, content="Working", status_indicator="loading")
+        await ctx.context.add_workflow_task(task)
+        workflow_item = ctx.context.workflow_item
+        if workflow_item is None:
+            raise RuntimeError("ChatKit did not create a workflow item for the tool call")
+        task_index = workflow_item.workflow.tasks.index(task)
+
+        def authority() -> Principal:
+            if run_id and self.evidence.cancel_requested(run_id):
+                raise ValidationError("The owner stopped this run")
+            current = self.identity.reauthorize(request_context.principal)
+            return replace(current, via=f"chat-run:{run_id}" if run_id else "chat")
+
+        started = time.monotonic()
+        run = await self.programs.run(
+            request.code,
+            reauthorize=lambda: self.runtime.run_sync(authority),
+            timezone=request_context.timezone,
+        )
+        duration_ms = round((time.monotonic() - started) * 1000)
+        result = run.as_result(policy.max_result_bytes)
+        task.status_indicator = "complete"
+        task.content = _program_summary(run)
+        await ctx.context.update_workflow_task(task, task_index)
+        if run_id:
+            for document_id, source in list(run.documents.items())[:50]:
+                await self.runtime.run_sync(
+                    self.evidence.record_run_source, run_id, document_id=document_id, **source
+                )
+            await self.runtime.run_sync(
+                self.evidence.record_tool,
+                run_id=run_id,
+                tool_call_id=getattr(ctx, "tool_call_id", None),
+                capability_id=policy.capability_id,
+                capability_version=policy.version,
+                effect_class=policy.effect,
+                approval_policy=policy.approval,
+                outcome="failed" if run.error else "accepted",
+                duration_ms=duration_ms,
+                result_bytes=len(result.encode("utf-8")),
+                citation_count=0,
+                error_class="program_error" if run.error else None,
+            )
+        return result
+
+    async def control_screen(
+        self,
+        ctx: ToolContext,
+        open_path: str | None = None,
+        theme: str | None = None,
+        custom_theme_json: str | None = None,
+        ui_font: Literal["system", "inter", "plex", "serif"] | None = None,
+        ui_density: Literal["compact", "default", "comfortable"] | None = None,
+        editor_size: Literal["small", "default", "large"] | None = None,
+        editor_mode: Literal["edit", "split", "preview"] | None = None,
+        left_sidebar: bool | None = None,
+        right_sidebar: bool | None = None,
+        right_tab: Literal["properties", "research", "outline", "history", "chat"] | None = None,
+    ) -> None:
+        """Hand the change to the browser. The run ends and resumes with what it reports."""
+        request = ControlScreenInput(
+            open_path=open_path,
+            theme=theme,
+            custom_theme_json=custom_theme_json,
+            ui_font=ui_font,
+            ui_density=ui_density,
+            editor_size=editor_size,
+            editor_mode=editor_mode,
+            left_sidebar=left_sidebar,
+            right_sidebar=right_sidebar,
+            right_tab=right_tab,
+        )
+        ctx.context.client_tool_call = ClientToolCall(
+            name="control_screen", arguments=request.model_dump(exclude_none=True)
+        )
 
     async def get_editor_selection(self, ctx: ToolContext) -> str:
         request_context = ctx.context.request_context
@@ -1420,6 +1528,37 @@ class ChatToolset:
         if len(encoded) <= limit:
             return value
         return encoded[:limit].decode("utf-8", errors="ignore") + "\n[truncated]"
+
+
+def _input_problem(_ctx: object, error: Exception) -> str:
+    """Tell the model what was wrong with its arguments, so the next call can be right."""
+    if isinstance(error, PydanticValidationError):
+        problems = []
+        for item in error.errors()[:5]:
+            where = ".".join(map(str, item["loc"]))
+            problems.append(f"{where}: {item['msg']}")
+        return "The arguments were not accepted. " + "; ".join(problems)
+    return f"The tool failed: {type(error).__name__}"
+
+
+def _program_summary(run: ProgramRun) -> str:
+    """What the owner sees for one program, and what the next turn remembers of it."""
+    lines = []
+    if run.error:
+        lines.append(f"Stopped: {run.error.strip().splitlines()[-1][:300]}")
+    reads = run.calls - run.change_count
+    lines.append(
+        f"{reads} lookup{'' if reads == 1 else 's'}, "
+        f"{run.change_count} change{'' if run.change_count == 1 else 's'}"
+    )
+    lines.extend(f"- {change}" for change in run.changes[:12])
+    if run.change_count > 12:
+        lines.append(f"- and {run.change_count - 12} more")
+    found = run.output if run.output is not None else run.printed
+    if found not in (None, "") and not run.error:
+        text = found if isinstance(found, str) else json.dumps(found, ensure_ascii=False)
+        lines.append(f"Result: {text[:1500]}{' (cut)' if len(text) > 1500 else ''}")
+    return "\n".join(lines)
 
 
 def _choice_list(choices: list[str]) -> DynamicWidgetRoot:

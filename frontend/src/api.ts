@@ -363,6 +363,9 @@ export const chatModelSettingsSchema = contract.chatModelSettingsSchema
 export type ChatModelInfo = z.infer<typeof chatModelInfoSchema>
 export type ChatModelSettings = z.infer<typeof chatModelSettingsSchema>
 
+export type ChatAgentSettings = z.infer<typeof contract.chatAgentSettingsSchema>
+export type ChatAgentSettingsUpdate = z.input<typeof contract.updateChatAgentSettingsSchema>
+
 export type ChatModelSelectionUpdate = Required<z.input<typeof contract.chatModelSelectionUpdateSchema>>
 
 export const providerConnectionSchema = contract.providerConnectionSchema
@@ -510,6 +513,8 @@ async function readJson(response: Response): Promise<JsonPayload | undefined> {
     return undefined
   }
 }
+
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 async function request(path: string, init?: RequestInit): Promise<JsonPayload> {
   const headers = new Headers(init?.headers)
@@ -733,6 +738,14 @@ export const api = {
         method: 'PUT',
         body: JSON.stringify(selection),
       }),
+    )
+  },
+  async chatAgentSettings(): Promise<ChatAgentSettings> {
+    return contract.chatAgentSettingsSchema.parse(await request('/chat/agent-settings'))
+  },
+  async updateChatAgentSettings(change: ChatAgentSettingsUpdate): Promise<ChatAgentSettings> {
+    return contract.chatAgentSettingsSchema.parse(
+      await request('/chat/agent-settings', { method: 'PUT', body: JSON.stringify(change) }),
     )
   },
   async refreshChatModels(): Promise<ChatModelSettings> {
@@ -1071,7 +1084,9 @@ export const api = {
       initialContent ??
       (contentType === 'text/html'
         ? `<!doctype html>\n<html>\n  <head><title>${title}</title></head>\n  <body>\n    <h1>${title}</h1>\n  </body>\n</html>\n`
-        : `# ${title}\n\n`)
+        : contentType === 'text/csv'
+          ? 'Column 1,Column 2\n'
+          : `# ${title}\n\n`)
     return documentSchema.parse(
       await request('/documents', {
         method: 'POST',
@@ -1096,6 +1111,21 @@ export const api = {
         }),
       }),
     )
+  },
+  /** Each sheet with values becomes one table document. */
+  async importWorkbook(file: File, path: string): Promise<Document[]> {
+    const params = new URLSearchParams({ path })
+    return z.array(documentSchema).parse(
+      await request(`/spreadsheets?${params.toString()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': XLSX_TYPE },
+        body: file,
+      }),
+    )
+  },
+  workbookUrl(documentIds: string[]): string {
+    const params = new URLSearchParams(documentIds.map((id) => ['document_id', id]))
+    return `/api/v1/spreadsheets?${params.toString()}`
   },
   async importPdf(file: File, title: string, path: string, supersedesDocumentId?: string): Promise<Document> {
     const params = new URLSearchParams({ title, path })

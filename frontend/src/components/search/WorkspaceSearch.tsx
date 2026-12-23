@@ -1,7 +1,7 @@
 import { useDeferredValue, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Bookmark, FileCode2, FileText, Search, X } from 'lucide-react'
+import { Bookmark, FileCode2, FileText, Search, Table2, X } from 'lucide-react'
 import {
   api,
   DOCUMENT_PAGE_SIZE,
@@ -28,6 +28,7 @@ const TYPE_OPTIONS = [
   { value: '', label: 'All types' },
   { value: 'text/markdown', label: 'Markdown' },
   { value: 'text/html', label: 'HTML' },
+  { value: 'text/csv', label: 'Table' },
   { value: 'application/pdf', label: 'PDF' },
 ] as const
 
@@ -252,9 +253,16 @@ function SavedViews({
   )
 }
 
+const resultIcons = {
+  'text/markdown': FileText,
+  'text/html': FileCode2,
+  'text/csv': Table2,
+  'application/pdf': FileText,
+} satisfies Record<DocumentSummary['content_type'], typeof FileText>
+
 function SearchResult({ document }: { document: DocumentSummary }) {
   const label = document.path ? workspaceBasename(document.path) : document.title
-  const Icon = document.content_type === 'text/html' ? FileCode2 : FileText
+  const Icon = resultIcons[document.content_type]
   const passages = (document.search_matches ?? []).filter(
     (match) => match.source === 'content' || match.source === 'pdf_page' || match.source === 'annotation',
   )

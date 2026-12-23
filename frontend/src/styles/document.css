@@ -2188,3 +2188,56 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .badge-project { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--line); }
 .badge-personal { background: var(--surface-soft); color: var(--muted); border: 1px solid var(--line); }
 .badge-warning { background: var(--warning-soft); color: var(--warning); border: 1px solid var(--line); }
+
+.csv-preview {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.csv-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  max-height: calc(100dvh - 14rem);
+}
+.csv-preview table {
+  width: max-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-body);
+}
+.csv-preview :where(th, td) {
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 7px 12px;
+  text-align: left;
+  vertical-align: top;
+  max-width: 32rem;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  min-width: 5rem;
+}
+.csv-preview th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-soft);
+  font-weight: 600;
+}
+.csv-preview .numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.csv-summary {
+  margin: 0;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-meta);
+}

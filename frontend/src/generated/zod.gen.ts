@@ -270,6 +270,21 @@ export const captureUrlRequestSchema = z.object({
 
 export type CaptureUrlRequest = z.infer<typeof captureUrlRequestSchema>
 
+export const chatAgentSettingsSchema = z.object({
+  effective_max_steps: z.int(),
+  effective_reasoning_effort: z.enum(['none', 'low', 'medium', 'high', 'xhigh', 'max']),
+  effective_web_research: z.boolean(),
+  max_steps: z.int().nullable(),
+  reasoning_effort: z.enum(['none', 'low', 'medium', 'high', 'xhigh', 'max']).nullable(),
+  version: z.int(),
+  web_research: z.boolean().nullable(),
+  web_research_available: z.boolean(),
+  workspace_agent: z.boolean(),
+  workspace_agent_active: z.boolean(),
+})
+
+export type ChatAgentSettings = z.infer<typeof chatAgentSettingsSchema>
+
 export const chatEffectSchema = z.object({
   acknowledged_at: z.string().nullish(),
   acknowledged_by: z.string().nullish(),
@@ -465,6 +480,7 @@ export const chatRuntimeConfigSchema = z.object({
   transport: z.literal('chatkit').optional().default('chatkit'),
   transport_message: z.string(),
   transport_status: z.enum(['ready', 'misconfigured']),
+  workspace_agent: z.boolean(),
 })
 
 export type ChatRuntimeConfig = z.infer<typeof chatRuntimeConfigSchema>
@@ -511,7 +527,7 @@ export type CreateChatTurnContext = z.infer<typeof createChatTurnContextSchema>
 
 export const createDocumentSchema = z.object({
   content: z.string().optional().default(''),
-  content_type: z.enum(['text/markdown', 'text/html']).optional().default('text/markdown'),
+  content_type: z.enum(['text/markdown', 'text/html', 'text/csv']).optional().default('text/markdown'),
   path: z.string().nullish(),
   title: z.string().min(1).max(240),
 })
@@ -586,6 +602,23 @@ export const documentAssetSchema = z.object({
 })
 
 export type DocumentAsset = z.infer<typeof documentAssetSchema>
+
+export const documentChangeSchema = z.object({
+  changed_at: z.string(),
+  changed_by: z.string(),
+  changed_by_name: z.string(),
+  content_type: z.string(),
+  current_revision_id: z.string(),
+  deleted: z.boolean(),
+  document_id: z.string(),
+  operation: z.string(),
+  path: z.string().nullable(),
+  revision_id: z.string(),
+  summary: z.string().nullable(),
+  title: z.string(),
+})
+
+export type DocumentChange = z.infer<typeof documentChangeSchema>
 
 export const documentCommentSchema = z.object({
   body: z.string(),
@@ -1471,7 +1504,7 @@ export const revisionPageSchema = z.object({
 export type RevisionPage = z.infer<typeof revisionPageSchema>
 
 export const searchFiltersSchema = z.object({
-  content_type: z.enum(['text/markdown', 'text/html', 'application/pdf']).nullish(),
+  content_type: z.enum(['text/markdown', 'text/html', 'text/csv', 'application/pdf']).nullish(),
   query: z.string().max(500).optional().default(''),
   sort: z.enum(['relevance', 'updated', 'title', 'path']).optional().default('relevance'),
   tag_id: z.string().max(200).nullish(),
@@ -1589,7 +1622,7 @@ export const documentSchema = z.object({
   category: z.string().nullable(),
   content: z.string(),
   content_hash: z.string(),
-  content_type: z.enum(['text/markdown', 'text/html', 'application/pdf']),
+  content_type: z.enum(['text/markdown', 'text/html', 'text/csv', 'application/pdf']),
   created_at: z.string(),
   created_by: z.string(),
   current_revision_id: z.string(),
@@ -1621,7 +1654,7 @@ export type Document = z.infer<typeof documentSchema>
 export const documentSummarySchema = z.object({
   category: z.string().nullable(),
   content_hash: z.string(),
-  content_type: z.enum(['text/markdown', 'text/html', 'application/pdf']),
+  content_type: z.enum(['text/markdown', 'text/html', 'text/csv', 'application/pdf']),
   created_at: z.string(),
   created_by: z.string(),
   current_revision_id: z.string(),
@@ -1666,7 +1699,7 @@ export type Folder = z.infer<typeof folderSchema>
 
 export const organizationDocumentSnapshotSchema = z.object({
   category: z.string().nullable(),
-  content_type: z.enum(['text/markdown', 'text/html', 'application/pdf']),
+  content_type: z.enum(['text/markdown', 'text/html', 'text/csv', 'application/pdf']),
   current_revision_id: z.string(),
   deleted: z.boolean(),
   document_id: z.string(),
@@ -1811,7 +1844,7 @@ export const publicationContentSchema = z.object({
   app_invocation_enabled: z.boolean().optional().default(false),
   asset_base_url: z.string(),
   content: z.string(),
-  content_type: z.enum(['text/markdown', 'text/html']),
+  content_type: z.enum(['text/markdown', 'text/html', 'text/csv']),
   document_id: z.string(),
   evidence: z.array(publishedEvidenceItemSchema).optional(),
   interactive_preview: trustedPreviewGrantSchema.nullish(),
@@ -1849,6 +1882,16 @@ export const updateAnnotationSchema = z.object({
 })
 
 export type UpdateAnnotation = z.infer<typeof updateAnnotationSchema>
+
+export const updateChatAgentSettingsSchema = z.object({
+  expected_version: z.int().gte(1),
+  max_steps: z.int().gte(1).lte(200).nullish(),
+  reasoning_effort: z.enum(['none', 'low', 'medium', 'high', 'xhigh', 'max']).nullish(),
+  web_research: z.boolean().nullish(),
+  workspace_agent: z.boolean(),
+})
+
+export type UpdateChatAgentSettings = z.infer<typeof updateChatAgentSettingsSchema>
 
 export const updateDocumentSchema = z.object({
   content: z.string(),

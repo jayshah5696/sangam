@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
-import { Bookmark, ChevronDown, FileCode2, FilePlus2, FileText, Pin } from 'lucide-react'
+import { Bookmark, ChevronDown, FileCode2, FilePlus2, FileText, Pin, Table2 } from 'lucide-react'
 import { api } from '../api'
 import { useDocumentSessions } from '../documentSessions'
 import { collectGroups, useWorkbench } from '../workbench'
@@ -17,6 +17,12 @@ import { openSearch, useSavedViews } from '../savedViews'
 import { queryKeys } from '../queryKeys'
 
 const homeSearch = z.object({ capture: z.coerce.boolean().optional() })
+
+const untitled = {
+  'text/markdown': 'Untitled document',
+  'text/html': 'Untitled HTML document',
+  'text/csv': 'Untitled table',
+} as const
 
 export const Route = createFileRoute('/')({ component: Welcome, validateSearch: homeSearch })
 
@@ -71,12 +77,12 @@ function Welcome() {
   }
   const createKeyRef = useRef<string | null>(null)
   const createDocument = useMutation({
-    mutationFn: (contentType: 'text/markdown' | 'text/html') => {
+    mutationFn: (contentType: keyof typeof untitled) => {
       if (!createKeyRef.current) {
         createKeyRef.current = crypto.randomUUID()
       }
       return api.createDocument(
-        contentType === 'text/html' ? 'Untitled HTML document' : 'Untitled document',
+        untitled[contentType],
         undefined,
         contentType,
         undefined,
@@ -142,6 +148,15 @@ function Welcome() {
                 }}
               >
                 <FileCode2 size="var(--icon-inline)" /> HTML
+              </ActionMenuItem>
+              <ActionMenuItem
+                disabled={createDocument.isPending}
+                onSelect={() => {
+                  createDocument.mutate('text/csv')
+                  close()
+                }}
+              >
+                <Table2 size="var(--icon-inline)" /> Table
               </ActionMenuItem>
             </>
           )}

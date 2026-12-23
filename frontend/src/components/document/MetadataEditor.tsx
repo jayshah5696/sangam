@@ -45,7 +45,9 @@ export function MetadataEditor({
                   ? htmlJavascriptEnabled
                     ? 'Interactive HTML'
                     : 'Safe HTML'
-                  : 'Markdown'}
+                  : document.content_type === 'text/csv'
+                    ? 'Table (CSV)'
+                    : 'Markdown'}
             </span>
           </div>
           <div>
