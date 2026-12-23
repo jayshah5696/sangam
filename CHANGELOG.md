@@ -13,6 +13,10 @@ All notable changes to Sangam are documented in this file. Releases follow
 - Add `GET /api/v1/changes`, which lists saved changes across the workspace.
 - Change reasoning effort, the step limit, and web research in **Settings** without a restart.
 
+### Security
+
+- Upgrade `pypdf` to 7.4.2 to fix CVE-2026-150312, a resource exhaustion flaw in PDF parsing.
+
 See the generated notes attached to each GitHub Release.
 
 ## [0.16.0] - 2026-12-21
