@@ -71,13 +71,14 @@ export function extractDraftCitations(content: string, draftDocumentId?: string)
     const pageNumber = params.get('page') ? Number(params.get('page')) : undefined
     const annotationId = params.get('annotation') || undefined
 
-    const textBefore = content.slice(0, match.index)
-    const linesBefore = textBefore.split('\n')
     const quoteLines: string[] = []
     let explicitClaim: string | undefined
 
-    for (let i = linesBefore.length - 1; i >= 0; i--) {
-      const line = (linesBefore[i] ?? '').trim()
+    let end = match.index
+    while (end >= 0) {
+      const start = end === 0 ? 0 : content.lastIndexOf('\n', end - 1) + 1
+      const line = content.slice(start, end).trim()
+      end = start - 1
       if (line === '') {
         if (quoteLines.length > 0) break
         continue

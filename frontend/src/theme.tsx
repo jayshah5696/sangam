@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import type { EditorMode } from './documentSessions'
 
@@ -808,7 +808,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(storageKey, JSON.stringify(preferences))
   }, [preferences])
 
-  const updatePreferences = (patch: Partial<WorkspacePreferences>) => {
+  const updatePreferences = useCallback((patch: Partial<WorkspacePreferences>) => {
     setPreferences((current) => ({
       ...current,
       ...patch,
@@ -816,9 +816,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         ? { ...current.sidebarFooterTools, ...patch.sidebarFooterTools }
         : current.sidebarFooterTools,
     }))
-  }
+  }, [])
+  const value = useMemo(() => ({ preferences, updatePreferences }), [preferences, updatePreferences])
 
-  return <ThemeContext.Provider value={{ preferences, updatePreferences }}>{children}</ThemeContext.Provider>
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }
 
 export function useTheme() {

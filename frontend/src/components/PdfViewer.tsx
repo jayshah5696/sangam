@@ -1,7 +1,9 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -33,7 +35,7 @@ import {
 import workerSource from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { api, type Annotation, type Document, type PdfRect } from '../api'
 import type { PdfViewState } from '../documentSessions'
-import { normalizePdfRect } from '../pdfGeometry'
+import { normalizePdfRect, pageAtOffset } from '../pdfGeometry'
 import { citationLink } from '../citationNavigation'
 import { PdfAnnotationPreview } from './PdfAnnotationPreview'
 import { PdfSelectionToolbar, type PdfTextSelection } from './PdfSelectionToolbar'
@@ -44,6 +46,8 @@ GlobalWorkerOptions.workerSrc = workerSource
 
 type Point = { x: number; y: number }
 type PageSize = { width: number; height: number }
+
+const noAnnotations: Annotation[] = []
 
 type PdfViewerProps = {
   document: Document
@@ -169,6 +173,17 @@ export function PdfViewer({
     setTextSelection(selection)
   }, [])
 
+  const finishArea = useCallback(() => setIsSelectingArea(false), [])
+  const annotationsByPage = useMemo(() => {
+    const byPage = new Map<number, Annotation[]>()
+    for (const annotation of annotations) {
+      const page = byPage.get(annotation.page_number)
+      if (page) page.push(annotation)
+      else byPage.set(annotation.page_number, [annotation])
+    }
+    return byPage
+  }, [annotations])
+
   return (
     <section className="pdf-reader">
       <div className="pdf-toolbar">
@@ -291,11 +306,10 @@ export function PdfViewer({
           if (selectionScrollTop.current !== null && host.scrollTop !== selectionScrollTop.current)
             dismissSelection()
           const position = host.scrollTop + host.offsetTop + host.clientHeight * 0.35
-          const visible = Array.from(host.querySelectorAll<HTMLElement>('[data-pdf-page]'))
-            .filter((element) => element.offsetTop <= position)
-            .at(-1)
-          const nextPage = Number(visible?.dataset.pdfPage ?? 1)
-          updatePdfState({ scrollTop: host.scrollTop, pageNumber: nextPage })
+          updatePdfState({
+            scrollTop: host.scrollTop,
+            pageNumber: pageAtOffset(host.querySelectorAll<HTMLElement>('[data-pdf-page]'), position),
+          })
         }}
       >
         {pdf &&
@@ -309,13 +323,13 @@ export function PdfViewer({
                 pageNumber={number}
                 scale={effectiveScale}
                 pageSize={pageSize}
-                annotations={annotations.filter((annotation) => annotation.page_number === number)}
+                annotations={annotationsByPage.get(number) ?? noAnnotations}
                 active={Math.abs(number - pageNumber) <= 1}
                 isSelectingArea={isSelectingArea && number === pageNumber}
                 onSelectAnnotation={onSelectAnnotation}
                 onTextSelection={captureSelection}
                 setDraft={setDraft}
-                finishArea={() => setIsSelectingArea(false)}
+                finishArea={finishArea}
               />
             )
           })}
@@ -345,7 +359,7 @@ export function PdfViewer({
   )
 }
 
-function PdfPage({
+const PdfPage = memo(function PdfPage({
   pdf,
   documentId,
   pageNumber,
@@ -396,14 +410,24 @@ function PdfPage({
     const host = hostRef.current
     if (!host) return
     const scrollHost = host.closest('.pdf-page-scroll')
-    const observer = new IntersectionObserver(
+    const renderObserver = new IntersectionObserver(
       ([entry]) => {
         if (entry?.isIntersecting) setNearViewport(true)
       },
       { root: scrollHost, rootMargin: '100% 0px' },
     )
-    observer.observe(host)
-    return () => observer.disconnect()
+    const releaseObserver = new IntersectionObserver(
+      ([entry]) => {
+        if (entry && !entry.isIntersecting && scrollHost?.clientHeight) setNearViewport(false)
+      },
+      { root: scrollHost, rootMargin: '300% 0px' },
+    )
+    renderObserver.observe(host)
+    releaseObserver.observe(host)
+    return () => {
+      renderObserver.disconnect()
+      releaseObserver.disconnect()
+    }
   }, [])
 
   useEffect(() => {
@@ -585,7 +609,7 @@ function PdfPage({
       )}
     </article>
   )
-}
+})
 
 function AnnotationPinIcon({ annotation }: { annotation: Annotation }) {
   if (annotation.annotation_type === 'bookmark') return <Bookmark size="var(--icon-inline)" />

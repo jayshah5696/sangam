@@ -2,21 +2,47 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Iterable
 
 from sangam.db import Database
 from sangam.schemas import Document
+
+
+def metadata_fields(connection: sqlite3.Connection, document_id: str) -> dict[str, str]:
+    """Return the indexed text that is neither title, path, nor document content."""
+    row = connection.execute(
+        """
+        SELECT
+            (SELECT group_concat(t.name, ' ') FROM document_tags dt
+             JOIN tags t ON t.tag_id = dt.tag_id WHERE dt.document_id = d.document_id) AS tags,
+            d.category,
+            group_concat(DISTINCT r.actor_id || ' ' || a.display_name) AS authors,
+            group_concat(r.summary, ' ') AS revision_summaries
+        FROM documents d
+        LEFT JOIN revisions r ON r.document_id = d.document_id
+        LEFT JOIN actors a ON a.actor_id = r.actor_id
+        WHERE d.document_id = ?
+        """,
+        (document_id,),
+    ).fetchone()
+    return {field: value or "" for field, value in dict(row).items()}
 
 
 class SearchIndex:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    def rebuild(self, documents: Iterable[Document]) -> None:
+    def rebuild(self) -> int:
+        """Re-index every live document and return how many there are."""
         with self.database.transaction() as connection:
-            connection.execute("DELETE FROM document_search")
-            for document in documents:
-                self.replace(connection, document.document_id)
+            connection.execute("INSERT INTO document_search(document_search) VALUES ('delete-all')")
+            connection.execute("DELETE FROM search_rows")
+            connection.execute("DELETE FROM search_dirty_documents")
+            rows = connection.execute(
+                "SELECT document_id FROM documents WHERE deleted = 0"
+            ).fetchall()
+            for row in rows:
+                self.replace(connection, row["document_id"])
+        return len(rows)
 
     def sync(self, document: Document) -> None:
         """Index canonical state under the writer lock, never a caller's stale snapshot."""
@@ -51,33 +77,33 @@ class SearchIndex:
         Writers that change many documents in one transaction call this per document
         so the index commits with them.
         """
-        connection.execute("DELETE FROM document_search WHERE document_id = ?", (document_id,))
+        indexed = connection.execute(
+            "SELECT search_id FROM search_rows WHERE document_id = ?", (document_id,)
+        ).fetchone()
+        if indexed is not None:
+            connection.execute(
+                "DELETE FROM document_search WHERE rowid = ?", (indexed["search_id"],)
+            )
         connection.execute(
             "DELETE FROM search_dirty_documents WHERE document_id = ?", (document_id,)
         )
         document = connection.execute(
             """
-            SELECT d.title, d.path, d.category, d.deleted, r.content,
-                (SELECT group_concat(t.name, ' ') FROM document_tags dt
-                 JOIN tags t ON t.tag_id = dt.tag_id WHERE dt.document_id = d.document_id) AS tags
+            SELECT d.title, d.path, r.content
             FROM documents d LEFT JOIN revisions r ON r.revision_id = d.current_revision_id
-            WHERE d.document_id = ?
+            WHERE d.document_id = ? AND d.deleted = 0
             """,
             (document_id,),
         ).fetchone()
-        if document is None or document["deleted"]:
+        if document is None:
+            connection.execute("DELETE FROM search_rows WHERE document_id = ?", (document_id,))
             return
-        revision_search = connection.execute(
-            """
-            SELECT
-                group_concat(DISTINCT r.actor_id || ' ' || a.display_name) AS authors,
-                group_concat(r.summary, ' ') AS summaries
-            FROM revisions r
-            JOIN actors a ON a.actor_id = r.actor_id
-            WHERE r.document_id = ?
-            """,
-            (document_id,),
-        ).fetchone()
+        if indexed is None:
+            indexed = connection.execute(
+                "INSERT INTO search_rows(document_id) VALUES (?) RETURNING search_id",
+                (document_id,),
+            ).fetchone()
+        metadata = metadata_fields(connection, document_id)
         pdf_search = connection.execute(
             """
             SELECT
@@ -93,11 +119,11 @@ class SearchIndex:
         connection.execute(
             """
             INSERT INTO document_search(
-                document_id, title, path, content, tags, category, authors, revision_summaries
+                rowid, title, path, content, tags, category, authors, revision_summaries
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                document_id,
+                indexed["search_id"],
                 document["title"],
                 document["path"] or "",
                 " ".join(
@@ -109,9 +135,9 @@ class SearchIndex:
                     )
                     if value
                 ),
-                document["tags"] or "",
-                document["category"] or "",
-                revision_search["authors"] or "",
-                revision_search["summaries"] or "",
+                metadata["tags"],
+                metadata["category"],
+                metadata["authors"],
+                metadata["revision_summaries"],
             ),
         )

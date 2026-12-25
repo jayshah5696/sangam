@@ -12,17 +12,21 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from sangam.schemas import DocumentSummary, SearchMatch
+from sangam.search import metadata_fields
 
 WINDOW = 160
 CONTEXT_BEFORE = 60
 MAX_MATCHES = 3
 MAX_HITS_PER_SOURCE = 200
 MAX_CANDIDATE_PAGES = 50
+_NON_ASCII = re.compile(r"[^\x00-\x7f]")
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 _HTML_HIDDEN = re.compile(r"<(script|style)\b.*?</\1\s*>|<[^>]*>", re.IGNORECASE | re.DOTALL)
@@ -48,6 +52,21 @@ class Term:
     prefix: str
 
 
+@lru_cache(maxsize=4096)
+def _fold_character(character: str) -> str:
+    base = "".join(
+        part for part in unicodedata.normalize("NFD", character) if not unicodedata.combining(part)
+    )
+    return base if len(base) == 1 else character
+
+
+def _fold(text: str) -> str:
+    """Remove diacritics as the FTS tokenizer does, keeping every offset in place."""
+    if text.isascii():
+        return text
+    return _NON_ASCII.sub(lambda match: _fold_character(match.group()), text)
+
+
 def query_terms(query: str) -> list[Term]:
     """Mirror `SearchIndex.compile_expression`: every term is a word-start prefix."""
     terms: list[Term] = []
@@ -55,7 +74,7 @@ def query_terms(query: str) -> list[Term]:
         parts = [part for part in re.split(r"[-_]", raw) if part]
         if not parts:
             continue
-        body = r"[\W_]+".join(re.escape(part) for part in parts)
+        body = r"[\W_]+".join(re.escape(_fold(part)) for part in parts)
         pattern = re.compile(rf"(?<![^\W_]){body}[^\W_]*", re.IGNORECASE)
         terms.append(Term(pattern=pattern, prefix=parts[0].lower()))
     return terms
@@ -63,8 +82,9 @@ def query_terms(query: str) -> list[Term]:
 
 def _hits(text: str, terms: Sequence[Term]) -> list[_Hit]:
     hits: list[_Hit] = []
+    folded = _fold(text)
     for index, term in enumerate(terms):
-        for count, match in enumerate(term.pattern.finditer(text)):
+        for count, match in enumerate(term.pattern.finditer(folded)):
             if count >= MAX_HITS_PER_SOURCE:
                 break
             hits.append(_Hit(match.start(), match.end(), index))
@@ -239,31 +259,20 @@ def _label_match(
     )
 
 
-def _metadata_snippets(
-    connection: sqlite3.Connection, expression: str, document_ids: list[str]
-) -> dict[str, str]:
-    """FTS snippets for documents that matched only tags, category, or authors."""
-    if not document_ids:
-        return {}
-    placeholders = ",".join("?" for _ in document_ids)
-    return {
-        row["document_id"]: row["snippet"]
-        for row in connection.execute(
-            f"""
-            SELECT document_id, snippet(document_search, -1, '[[', ']]', ' … ', 24) AS snippet
-            FROM document_search
-            WHERE document_search MATCH ? AND document_id IN ({placeholders})
-            """,
-            (expression, *document_ids),
-        )
-    }
+def _metadata_snippet(
+    connection: sqlite3.Connection, document_id: str, terms: Sequence[Term]
+) -> str:
+    """Excerpt a document that matched only tags, category, authors, or summaries."""
+    for value in metadata_fields(connection, document_id).values():
+        if hits := _hits(value, terms):
+            return _snippet(value, hits, hits[0])
+    return ""
 
 
 def attach_search_matches(
     connection: sqlite3.Connection,
     documents: list[DocumentSummary],
     query: str,
-    expression: str,
 ) -> list[DocumentSummary]:
     """Return the documents with up to three located passages each.
 
@@ -304,17 +313,14 @@ def attach_search_matches(
             )
             matches = [fallback or SearchMatch(source="metadata", snippet="", exact=None)]
         located.append((document, matches))
-    snippets = _metadata_snippets(
-        connection,
-        expression,
-        [document.document_id for document, matches in located if matches[0].source == "metadata"],
-    )
     results: list[DocumentSummary] = []
     for document, matches in located:
         resolved_matches = matches
         if matches[0].source == "metadata":
             resolved_matches = [
-                matches[0].model_copy(update={"snippet": snippets.get(document.document_id, "")})
+                matches[0].model_copy(
+                    update={"snippet": _metadata_snippet(connection, document.document_id, terms)}
+                )
             ]
         results.append(
             document.model_copy(

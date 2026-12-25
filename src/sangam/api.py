@@ -18,7 +18,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
-from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
@@ -56,6 +55,7 @@ from sangam.errors import (
     ValidationError,
 )
 from sangam.http_body import read_bounded_body
+from sangam.http_delivery import CompressionMiddleware, ImmutableAssets
 from sangam.mcp_server import McpEndpointPath, SangamMcp
 from sangam.pdf_runtime import PdfExtractionScheduler
 from sangam.schemas import (
@@ -1065,12 +1065,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/documents", response_model=list[DocumentSummary])
     def list_documents(
         include_deleted: bool = Query(default=False),
+        deleted_only: bool = Query(default=False),
         limit: int = Query(default=100, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
         principal: Principal = principal_dependency,
     ) -> list[DocumentSummary]:
         return workspace.list_documents(
-            principal, include_deleted=include_deleted, limit=limit, offset=offset
+            principal,
+            include_deleted=include_deleted,
+            deleted_only=deleted_only,
+            limit=limit,
+            offset=offset,
         )
 
     @app.get("/api/v1/changes", response_model=list[DocumentChange])
@@ -2123,15 +2128,16 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
     if frontend_dist.is_dir() and (frontend_dist / "index.html").is_file():
         assets = frontend_dist / "assets"
         if assets.is_dir():
-            app.mount("/assets", StaticFiles(directory=assets), name="assets")
+            app.mount("/assets", ImmutableAssets(directory=assets), name="assets")
 
         @app.get("/{spa_path:path}", include_in_schema=False)
         def spa(spa_path: str) -> FileResponse:
             candidate = (frontend_dist / spa_path).resolve(strict=False)
             if candidate.is_file() and candidate.is_relative_to(frontend_dist.resolve()):
                 return FileResponse(candidate)
-            return FileResponse(frontend_dist / "index.html")
+            return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-cache"})
 
+    app.add_middleware(CompressionMiddleware)
     if hasattr(services, "chat"):
         services.chat.attach_actions(WorkspaceActions(app))
     return app

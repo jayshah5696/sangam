@@ -35,7 +35,7 @@ def test_restart_repairs_committed_content_after_interrupted_indexing(settings, 
             headers=headers("repair-create"),
         ).json()
         with monkeypatch.context() as patch:
-            patch.setattr(SearchIndex, "sync", lambda *args: None)
+            patch.setattr(SearchIndex, "replace", staticmethod(lambda *args: None))
             response = client.patch(
                 f"/api/v1/documents/{created['document_id']}",
                 json={
@@ -195,3 +195,24 @@ def test_rolled_back_change_does_not_require_repair(client):
         raise RuntimeError("rollback")
     assert index.repair_pending() == 0
     assert client.get("/api/v1/search", params={"q": "rolledback"}).json() == []
+
+
+def test_reindex_replaces_every_row_once(client):
+    kept = client.post(
+        "/api/v1/documents",
+        json={"title": "Kept", "content": "firstwording"},
+        headers=headers("reindex-kept"),
+    ).json()
+    client.patch(
+        f"/api/v1/documents/{kept['document_id']}",
+        json={"expected_revision_id": kept["current_revision_id"], "content": "secondwording"},
+        headers=headers("reindex-update"),
+    )
+    service = client.app.state.services.documents
+    assert service.rebuild_search_index() == 1
+    assert client.get("/api/v1/search", params={"q": "firstwording"}).json() == []
+    [found] = client.get("/api/v1/search", params={"q": "secondwording"}).json()
+    assert found["document_id"] == kept["document_id"]
+    with service.database.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM document_search").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM search_rows").fetchone()[0] == 1

@@ -355,9 +355,7 @@ export function FileExplorerPanel() {
           title: `${folder.document_count} documents`,
         }
       if (normalizedPath === adapterRef.current.draftsRootPath) {
-        const count = [...adapterRef.current.documentByTreePath.values()].filter(
-          (document) => !document.path,
-        ).length
+        const count = adapterRef.current.draftCount
         return { text: ` ${count}`, title: `${count} drafts` }
       }
       return null

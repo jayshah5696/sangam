@@ -76,6 +76,7 @@ def test_initialize_is_idempotent(tmp_path: Path) -> None:
         "048",
         "049",
         "050",
+        "051",
     ]
     assert {
         "document_comments_document_idx",
@@ -567,3 +568,56 @@ def test_migration_024_project_tables_and_indexes(tmp_path: Path) -> None:
         ).fetchall()
         detail_doc = " ".join(row["detail"] for row in plan_doc)
         assert "project_documents_doc_idx" in detail_doc
+
+
+def test_migration_051_keeps_the_existing_index_searchable(tmp_path: Path, monkeypatch) -> None:
+    database = Database(tmp_path / "pre-051.sqlite3")
+    migrations = database._migration_inventory()
+    with monkeypatch.context() as legacy:
+        legacy.setattr(
+            Database,
+            "_migration_inventory",
+            staticmethod(lambda: [item for item in migrations if item.version < "051"]),
+        )
+        database.initialize()
+    with database.transaction() as connection:
+        for name in ("alpha", "beta"):
+            connection.execute(
+                "INSERT INTO document_search(document_id, title, content) VALUES (?, ?, ?)",
+                (f"doc-{name}", name, f"{name} wording"),
+            )
+        connection.execute("DELETE FROM document_search WHERE document_id = 'doc-alpha'")
+
+    database.initialize()
+
+    query = (
+        "SELECT s.document_id FROM document_search JOIN search_rows s "
+        "ON s.search_id = document_search.rowid WHERE document_search MATCH ?"
+    )
+    with database.transaction() as connection:
+        assert [row[0] for row in connection.execute(query, ("wording",))] == ["doc-beta"]
+        connection.execute("DELETE FROM document_search WHERE rowid = 2")
+        assert connection.execute(query, ("wording",)).fetchall() == []
+
+
+def test_session_shares_one_connection_and_reports_only_real_changes(tmp_path: Path) -> None:
+    database = Database(tmp_path / "session.sqlite3")
+    database.initialize()
+    commits: list[str] = []
+    database.subscribe(lambda: commits.append("commit"))
+    with database.session():
+        with database.connection() as outer, database.transaction() as inner:
+            assert inner is outer
+            inner.execute("CREATE TABLE notes(value TEXT)")
+            inner.execute("INSERT INTO notes VALUES ('kept')")
+        assert commits == ["commit"]
+        with database.transaction() as connection:
+            connection.execute("SELECT * FROM notes").fetchall()
+        assert commits == ["commit"]
+        with pytest.raises(ValueError), database.transaction() as connection:
+            connection.execute("INSERT INTO notes VALUES ('lost')")
+            raise ValueError
+        with database.connection() as connection:
+            assert [row[0] for row in connection.execute("SELECT value FROM notes")] == ["kept"]
+    with pytest.raises(sqlite3.ProgrammingError):
+        outer.execute("SELECT 1")

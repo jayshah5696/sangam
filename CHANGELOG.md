@@ -12,6 +12,22 @@ All notable changes to Sangam are documented in this file. Releases follow
 - Add CSV documents with a table view, Excel import through **Capture**, and Excel export.
 - Add `GET /api/v1/changes`, which lists saved changes across the workspace.
 - Change reasoning effort, the step limit, and web research in **Settings** without a restart.
+- Add a `deleted_only` filter to `GET /api/v1/documents`.
+
+### Changed
+
+- Require SQLite 3.43 or newer. The Docker image already includes it. The upgrade rebuilds the search index once.
+- Save without a refetch of every document list, so autosave costs the same at any workspace size.
+- Keep typing responsive in long documents. The preview, outline and citation checks update when typing pauses.
+- Compress API and asset responses, and let browsers keep built assets instead of checking them on each load.
+- Keep saves fast during a backup. Writes now pause only while Sangam takes a snapshot.
+- Speed up search, folder lists, backlinks, activity summaries and PDF page loads.
+- Release the memory of PDF pages that are far from view.
+
+### Fixed
+
+- List every document in workspaces with more than 10,000 documents.
+- Show the matching passage when a search and the text differ only by accents.
 
 ### Security
 

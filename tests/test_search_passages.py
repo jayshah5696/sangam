@@ -140,3 +140,13 @@ def test_snippet_stays_inside_the_matching_paragraph(client: TestClient) -> None
     )
     [result] = search(client, "memory")
     assert result["search_matches"][0]["snippet"] == "Peak [[memory]] reached 6.2 GB."
+
+
+def test_accent_insensitive_match_locates_the_passage(client: TestClient) -> None:
+    create(client, "accent", title="Travel", content="# Paris\n\nWe met at the Café Zürich.\n")
+    for query in ("cafe zurich", "café"):
+        [result] = search(client, query)
+        match = result["search_matches"][0]
+        assert match["source"] == "content"
+        assert "[[Café]]" in match["snippet"]
+        assert match["heading"] == "Paris"

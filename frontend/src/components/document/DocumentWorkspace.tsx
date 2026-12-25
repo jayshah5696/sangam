@@ -60,6 +60,7 @@ import { PublicationStatusBadge } from './PublicationStatusBadge'
 import { ConflictRecoveryNotice } from './ConflictRecoveryNotice'
 import { DraftRecoveryNotice, offlineRecoveryMessage } from './DraftRecoveryNotice'
 import { queryKeys } from '../../queryKeys'
+import { useSettledContent } from '../../useSettledContent'
 
 const MarkdownPreview = lazy(() =>
   import('../MarkdownPreview').then((module) => ({ default: module.MarkdownPreview })),
@@ -105,7 +106,23 @@ export function DocumentWorkspace({
   const saveState = session.saveState
   const mode = session.mode
   const selection = session.selection
-  const documentsQuery = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
+  const settledContent = useSettledContent(content)
+  const documentsQuery = useQuery({
+    queryKey: queryKeys.documents.all,
+    queryFn: api.listDocuments,
+    staleTime: 60_000,
+  })
+  const linkOptions = useMemo(
+    () =>
+      documentsQuery.data
+        ?.filter((candidate) => candidate.document_id !== documentId)
+        .map((candidate) => (
+          <option key={candidate.document_id} value={candidate.document_id}>
+            {candidate.path ?? candidate.title}
+          </option>
+        )),
+    [documentsQuery.data, documentId],
+  )
   const htmlJavascript = useQuery({
     queryKey: queryKeys.htmlJavascriptSettings.root,
     queryFn: api.getHtmlJavascriptSettings,
@@ -267,7 +284,7 @@ export function DocumentWorkspace({
 
   const staleDraftCitations = useMemo(() => {
     if (document.content_type === 'application/pdf') return []
-    const allCitations = extractDraftCitations(content, documentId)
+    const allCitations = extractDraftCitations(settledContent, documentId)
     const docs = documentsQuery.data ?? []
 
     const staleList: Array<{
@@ -323,7 +340,7 @@ export function DocumentWorkspace({
     }
 
     return staleList
-  }, [content, document.content_type, documentId, documentsQuery.data, evidence])
+  }, [settledContent, document.content_type, documentId, documentsQuery.data, evidence])
 
   const handleUpdateDraftCitationRevision = async (newRevisionId: string, newContent: string) => {
     if (!recheckComparisonItem) return
@@ -636,12 +653,12 @@ export function DocumentWorkspace({
         )}
         {mode !== 'edit' && document.content_type === 'text/markdown' && (
           <Suspense fallback={<div className="markdown-preview muted">Preparing preview…</div>}>
-            <MarkdownPreview content={content} readable resolveAsset={resolveAsset} />
+            <MarkdownPreview content={settledContent} readable resolveAsset={resolveAsset} />
           </Suspense>
         )}
         {mode !== 'edit' && document.content_type === 'text/csv' && (
           <Suspense fallback={<div className="csv-preview muted">Preparing table…</div>}>
-            <CsvPreview content={content} />
+            <CsvPreview content={settledContent} />
           </Suspense>
         )}
         {mode !== 'edit' && document.content_type === 'text/html' && (
@@ -649,11 +666,13 @@ export function DocumentWorkspace({
             {htmlJavascript.data?.enabled && saveState === 'saved' ? (
               <TrustedHtmlPreview document={document} revisionId={document.current_revision_id} />
             ) : (
-              <HtmlPreview content={content} />
+              <HtmlPreview content={settledContent} />
             )}
           </Suspense>
         )}
-        {mode !== 'edit' && document.content_type === 'text/html' && <SelectableHtmlText content={content} />}
+        {mode !== 'edit' && document.content_type === 'text/html' && (
+          <SelectableHtmlText content={settledContent} />
+        )}
       </div>
       {document.content_type !== 'application/pdf' && mode !== 'preview' && (
         <div className="editor-tools">
@@ -665,13 +684,7 @@ export function DocumentWorkspace({
               onChange={(event) => setLinkTarget(event.target.value)}
             >
               <option value="">Choose a document…</option>
-              {documentsQuery.data
-                ?.filter((candidate) => candidate.document_id !== documentId)
-                .map((candidate) => (
-                  <option key={candidate.document_id} value={candidate.document_id}>
-                    {candidate.path ?? candidate.title}
-                  </option>
-                ))}
+              {linkOptions}
             </select>
           </label>
           <button type="button" disabled={!linkTarget} onClick={insertLink}>

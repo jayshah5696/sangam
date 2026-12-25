@@ -127,9 +127,19 @@ class BackupManager:
         try:
             database_path = staging / "database.sqlite3"
             workspace_path = staging / "workspace.tar.gz"
-            with self.mutations.backup():
-                self._snapshot_database(database_path)
-                self._archive_workspace(workspace_path)
+            captured_root = staging / "captured"
+            captured_root.mkdir()
+            source = self.database.connect()
+            try:
+                with self.mutations.backup():
+                    source.execute("BEGIN")
+                    source.execute("SELECT count(*) FROM schema_migrations").fetchone()
+                    self._capture_workspace(captured_root)
+                self._snapshot_database(source, database_path)
+            finally:
+                source.close()
+            self._archive_workspace(captured_root, workspace_path)
+            shutil.rmtree(captured_root)
 
             with sqlite3.connect(database_path) as snapshot:
                 document_count = snapshot.execute(
@@ -162,35 +172,47 @@ class BackupManager:
             shutil.rmtree(destination, ignore_errors=True)
             raise
 
-    def _snapshot_database(self, destination: Path) -> None:
-        source = self.database.connect()
+    @staticmethod
+    def _snapshot_database(source: sqlite3.Connection, destination: Path) -> None:
+        """Copy the generation that ``source`` pinned with an open read transaction."""
         target = sqlite3.connect(destination)
         try:
             source.backup(target)
         finally:
             target.close()
-            source.close()
 
-    def _archive_workspace(self, destination: Path) -> None:
-        root = self.workspace_root.resolve()
+    def _capture_workspace(self, captured_root: Path) -> None:
+        """Mirror the workspace with hard links, so writers never wait for compression.
 
-        def _add_path(archive: tarfile.TarFile, path: Path, arcname: str) -> None:
-            if path.name.startswith(".sangam-readiness-"):
-                return
-            if path.is_symlink():
-                return
-            resolved = path.resolve(strict=False)
-            if not resolved.is_relative_to(root):
-                return
-            archive.add(str(path), arcname=arcname, recursive=False)
-            if path.is_dir():
-                children = sorted(path.iterdir(), key=lambda item: item.name)
-                for child in children:
-                    _add_path(archive, child, f"{arcname}/{child.name}")
+        Sangam replaces workspace files and never edits them in place, so a hard
+        link keeps the captured bytes. Files are copied when linking is not possible.
+        """
 
-        with tarfile.open(destination, "w:gz", format=tarfile.PAX_FORMAT) as archive:
-            for child in sorted(self.workspace_root.iterdir(), key=lambda item: item.name):
-                _add_path(archive, child, child.name)
+        def capture(source: Path, target: Path) -> None:
+            for path in source.iterdir():
+                if path.name.startswith(".sangam-readiness-") or path.is_symlink():
+                    continue
+                captured = target / path.name
+                if path.is_dir():
+                    captured.mkdir()
+                    capture(path, captured)
+                    modified = path.stat().st_mtime_ns
+                    os.utime(captured, ns=(modified, modified))
+                    continue
+                try:
+                    os.link(path, captured)
+                except OSError:
+                    shutil.copy2(path, captured)
+
+        capture(self.workspace_root, captured_root)
+
+    @staticmethod
+    def _archive_workspace(captured_root: Path, destination: Path) -> None:
+        with tarfile.open(
+            destination, "w:gz", format=tarfile.PAX_FORMAT, compresslevel=6, dereference=True
+        ) as archive:
+            for child in sorted(captured_root.iterdir(), key=lambda item: item.name):
+                archive.add(child, arcname=child.name)
 
     def get(self, backup_id: str) -> BackupSet:
         backup_dir = self._backup_dir(backup_id)

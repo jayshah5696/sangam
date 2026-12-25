@@ -81,6 +81,7 @@ export const queryKeys = {
     all: ['documents', 'all'] as const,
     tree: ['documents', 'tree'] as const,
     welcome: ['documents', 'welcome'] as const,
+    searchPanelRoot: ['documents', 'search-panel'] as const,
     searchPanel: (filters: SearchFilters) => ['documents', 'search-panel', filters] as const,
     comments: (documentId: string) => ['documents', documentId, 'comments'] as const,
   },

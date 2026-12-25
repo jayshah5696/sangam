@@ -20,6 +20,7 @@ The Sangam web client pairs a multi-pane document workbench (CodeMirror 6 editor
 
 2. **Query cache, document mutations, and session durability (`DocumentWorkspace.tsx`, `InboxSection.tsx`, `documentSessions.tsx`, `useSourceSelection.ts`, `CaptureDialog.tsx`, `FileExplorer.tsx`)**
    - Complete document index queries use `['documents', 'all']`, kept separate from paged explorer and search query keys because their response shapes differ.
+   - `adoptDocumentInCache` moves a saved document inside the cached lists instead of refetching them, and keeps each list's `dataUpdatedAt`. A save therefore costs the same at any workspace size, and changes by other clients still arrive on the normal stale-time schedule. A list that is fetching, or that does not hold the document, is invalidated instead. A path or trash change invalidates all lists and folders.
    - Uploaded and captured images are stored in shared `/attachments/` and inserted as root-relative Markdown links so moving documents or folders never breaks image references.
    - Combined title and path updates execute sequentially, each building on the revision returned by the previous step, to avoid self-conflicting optimistic concurrency checks.
    - Asking chat about a text selection flushes unsaved draft content first so chat reads the exact selected passage.
@@ -30,6 +31,8 @@ The Sangam web client pairs a multi-pane document workbench (CodeMirror 6 editor
 3. **Editor, preview, PDF, and focus coordination (`MarkdownEditor.tsx`, `MarkdownPreview.tsx`, `PdfViewer.tsx`, `ActionMenu.tsx`, `TextSelectionToolbar.tsx`, `CommandPalette.tsx`, `markdownFormatting.ts`)**
    - `MarkdownPreview` memoizes `{ __html: safeHtml }` by content identity because replacing the prop object on unchanged HTML rewrites the DOM and destroys active native text selections; rendered block tokens carry source line numbers so search results and outline clicks scroll to the exact passage.
    - `MarkdownEditor` reserves `Mod-k` for the global command palette (`/` jumps straight to workspace search), runs queued cursor transactions after the mount's controlled-value effect, and trims leading/trailing whitespace before inserting CommonMark emphasis markers (`**word**`).
+   - `useSettledContent` lets previews, outline headings, and citation checks follow a long draft after typing pauses. Short drafts pass through at once. Never feed settled content to a save path.
+   - `PdfViewer` releases the canvas of a page that is far from the viewport and draws it again on return, so memory does not grow with the pages visited.
    - `PdfViewer` keys worker loading on `document_id` alone, restores saved scroll position after placeholders commit and when a hidden tab becomes visible (ignoring hidden-tab scroll events), and invalidates selection geometry only on actual scroll movement.
    - `ActionMenu` waits one animation frame after positioned layout commits before focusing so a hidden initial frame does not reject focus.
    - `TextSelectionToolbar` clears native selection ranges on Escape (since not all browsers collapse selection on Escape) so workspace pointer/key listeners do not reopen the toolbar, and prevents toolbar button mousedown from stealing editor selection focus.

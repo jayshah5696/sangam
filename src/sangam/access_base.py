@@ -250,6 +250,7 @@ class AccessBoundary:
 
             try:
                 with (
+                    self.documents.database.session(),
                     self.documents.database.commit_hook(audit_commit_hook),
                     self.documents.database.post_commit_hook(audit_post_commit_hook),
                 ):

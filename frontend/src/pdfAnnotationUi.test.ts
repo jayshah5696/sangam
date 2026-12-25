@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { floatingPosition, markdownSelectionCitation } from './pdfAnnotationUi'
+import { pageAtOffset } from './pdfGeometry'
 
 describe('floatingPosition', () => {
   it('centers above the selection and clamps to the viewport', () => {
@@ -38,5 +39,15 @@ describe('markdownSelectionCitation', () => {
     expect(markdownSelectionCitation('Paper', 'doc-1', 3, 'first\nsecond')).toBe(
       '> first\n> second\n\n[Paper, p. 3](sangam://document/doc-1?page=3)',
     )
+  })
+})
+
+describe('pageAtOffset', () => {
+  it('finds the last page that starts at or above the offset', () => {
+    const pages = [10, 110, 210, 310].map((offsetTop) => ({ offsetTop }))
+    expect([0, 10, 109, 110, 250, 9_000].map((offset) => pageAtOffset(pages, offset))).toEqual([
+      1, 1, 1, 2, 3, 4,
+    ])
+    expect(pageAtOffset([], 50)).toBe(0)
   })
 })

@@ -211,7 +211,7 @@ def test_schema_043_upgrade_preserves_proposals_and_reserved_apply_recovery(sett
         legacy.setattr(
             Database,
             "_migration_inventory",
-            staticmethod(lambda: [m for m in inventory if m.version < "044"]),
+            staticmethod(lambda: [m for m in inventory if m.version < "044" or m.version == "051"]),
         )
         with TestClient(create_app(settings)) as client:
             document = seed(client)
