@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type SetStateAction } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, type Document } from '../api'
 import {
@@ -9,6 +9,7 @@ import {
 import { useDocumentSession, useDocumentSessions, type PdfViewState } from '../documentSessions'
 import { useTheme } from '../theme'
 import { PdfViewer } from './PdfViewer'
+import type { AnnotationDraft } from './pdfResearchTypes'
 import { queryKeys } from '../queryKeys'
 
 const defaultPdfState: PdfViewState = {
@@ -54,6 +55,22 @@ export function PdfResearchWorkspace({ document }: { document: Document }) {
     [document.document_id, setPageNumber],
   )
 
+  const selectAnnotation = useCallback(
+    (id: string) => {
+      sessions.updateSession(document.document_id, { pdfSelectedAnnotationId: id })
+      updatePreferences({ rightVisible: true, rightTab: 'research' })
+    },
+    [document.document_id, sessions, updatePreferences],
+  )
+  const setDraft = useCallback(
+    (updater: SetStateAction<AnnotationDraft | null>) => {
+      const currentDraft = sessions.getSession(document.document_id).pdfDraft ?? null
+      const nextDraft = updater instanceof Function ? updater(currentDraft) : updater
+      sessions.updateSession(document.document_id, { pdfDraft: nextDraft })
+    },
+    [document.document_id, sessions],
+  )
+
   useEffect(() => {
     if (initialTarget) {
       sessions.updateSession(document.document_id, {
@@ -94,16 +111,9 @@ export function PdfResearchWorkspace({ document }: { document: Document }) {
           setPageNumber={setPageNumber}
           updatePdfState={updatePdfState}
           annotations={annotations}
-          onSelectAnnotation={(id) => {
-            sessions.updateSession(document.document_id, { pdfSelectedAnnotationId: id })
-            updatePreferences({ rightVisible: true, rightTab: 'research' })
-          }}
+          onSelectAnnotation={selectAnnotation}
           onOpenResearch={() => updatePreferences({ rightVisible: true, rightTab: 'research' })}
-          setDraft={(updater) => {
-            const currentDraft = sessions.getSession(document.document_id).pdfDraft ?? null
-            const nextDraft = updater instanceof Function ? updater(currentDraft) : updater
-            sessions.updateSession(document.document_id, { pdfDraft: nextDraft })
-          }}
+          setDraft={setDraft}
         />
       )}
     </div>

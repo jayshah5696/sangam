@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import concurrent.futures
+import heapq
 import json
 import sqlite3
 import threading
 import time
 import uuid
+from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from operator import itemgetter
 
 from sangam.db import Database, utc_now
 from sangam.errors import (
@@ -1337,77 +1340,72 @@ class ActivityService:
             else "%Y-%m-%dT00:00:00Z"
         )
         with self.database.connection() as connection:
-            counts_row = connection.execute(
+            operation_count = connection.execute(
                 f"""
-                SELECT COUNT(*) AS total, COUNT(DISTINCT e.operation_id) AS operations,
-                    COUNT(DISTINCT e.actor_id) AS active_actors,
-                    COALESCE(SUM(e.outcome = 'accepted'), 0) AS accepted,
-                    COALESCE(SUM(e.outcome = 'denied'), 0) AS denied,
-                    COALESCE(SUM(e.outcome = 'conflict'), 0) AS conflict,
-                    COALESCE(SUM(e.outcome = 'failed'), 0) AS failed
+                SELECT COUNT(DISTINCT e.operation_id)
                 FROM operation_events e JOIN actors a ON a.actor_id = e.actor_id
                 {where}
                 """,
                 parameters,
-            ).fetchone()
-            bucket_rows = connection.execute(
+            ).fetchone()[0]
+            period_rows = connection.execute(
                 f"""
-                SELECT strftime(?, e.created_at) AS bucket,
+                SELECT strftime(?, e.created_at) AS bucket, e.actor_id,
+                    a.display_name AS actor_display_name,
                     SUM(e.outcome = 'accepted') AS accepted,
                     SUM(e.outcome = 'denied') AS denied,
                     SUM(e.outcome = 'conflict') AS conflict,
-                    SUM(e.outcome = 'failed') AS failed
-                FROM operation_events e JOIN actors a ON a.actor_id = e.actor_id
-                {where} GROUP BY bucket ORDER BY bucket LIMIT 120
-                """,
-                [bucket_format, *parameters],
-            ).fetchall()
-            actor_rows = connection.execute(
-                f"""
-                SELECT e.actor_id, a.display_name AS actor_display_name,
+                    SUM(e.outcome = 'failed') AS failed,
                     SUM(e.outcome = 'accepted'
                         AND e.resource_type = 'document'
                         AND e.action IN ({change_actions})) AS accepted_changes,
                     SUM(e.outcome = 'accepted'
                         AND e.resource_type = 'document'
                         AND e.action LIKE 'read%') AS reads,
-                    SUM(e.outcome = 'denied') AS denied,
-                    SUM(e.outcome = 'conflict') AS conflict,
-                    SUM(e.outcome = 'failed') AS failed,
                     MAX(e.created_at) AS last_activity_at
                 FROM operation_events e JOIN actors a ON a.actor_id = e.actor_id
-                {where} GROUP BY e.actor_id, a.display_name
-                ORDER BY accepted_changes + reads + denied + conflict + failed DESC,
-                    last_activity_at DESC
-                LIMIT ?
+                {where} GROUP BY bucket, +e.actor_id ORDER BY bucket
                 """,
-                [*parameters, list_limit + 1],
+                [bucket_format, *parameters],
             ).fetchall()
-
-            def document_rows(metric: str) -> list[sqlite3.Row]:
-                metric_condition = {
-                    "changed": f"e.outcome = 'accepted' AND e.action IN ({change_actions})",
-                    "read": "e.outcome = 'accepted' AND e.action LIKE 'read%'",
-                    "problem": "e.outcome IN ('denied', 'conflict', 'failed')",
-                }[metric]
-                rows: list[sqlite3.Row] = connection.execute(
-                    f"""
-                    SELECT e.resource_id AS document_id, d.title, d.path AS current_path,
-                        MAX(e.path) AS historical_path, COUNT(*) AS count
-                    FROM operation_events e JOIN actors a ON a.actor_id = e.actor_id
-                    LEFT JOIN documents d ON d.document_id = e.resource_id
-                    {where}{" AND" if where else "WHERE"} e.resource_type = 'document'
-                        AND e.resource_id IS NOT NULL AND {metric_condition}
-                    GROUP BY e.resource_id, d.title, d.path
-                    ORDER BY count DESC, MAX(e.created_at) DESC LIMIT ?
-                    """,
-                    [*parameters, list_limit + 1],
+            document_metrics = {
+                "changed": f"e.outcome = 'accepted' AND e.action IN ({change_actions})",
+                "read": "e.outcome = 'accepted' AND e.action LIKE 'read%'",
+                "problem": "e.outcome IN ('denied', 'conflict', 'failed')",
+            }
+            document_columns = ", ".join(
+                f"SUM({condition}) AS {metric}_count, "
+                f"MAX(CASE WHEN {condition} THEN e.path END) AS {metric}_path, "
+                f"MAX(CASE WHEN {condition} THEN e.created_at ELSE '' END) AS {metric}_at"
+                for metric, condition in document_metrics.items()
+            )
+            document_rows = connection.execute(
+                f"""
+                SELECT e.resource_id AS document_id, {document_columns}
+                FROM operation_events e JOIN actors a ON a.actor_id = e.actor_id
+                {where}{" AND" if where else "WHERE"} +e.resource_type = 'document'
+                    AND +e.resource_id IS NOT NULL
+                GROUP BY +e.resource_id
+                """,
+                parameters,
+            ).fetchall()
+            ranked_documents: dict[str, list[sqlite3.Row]] = {}
+            ranked_ids: set[str] = set()
+            for metric in document_metrics:
+                top = heapq.nlargest(
+                    list_limit + 1, document_rows, key=itemgetter(f"{metric}_count", f"{metric}_at")
+                )
+                ranked_documents[metric] = [row for row in top if row[f"{metric}_count"]]
+                ranked_ids |= {row["document_id"] for row in ranked_documents[metric]}
+            placeholders = ",".join("?" for _ in ranked_ids)
+            document_names = {
+                row["document_id"]: row
+                for row in connection.execute(
+                    "SELECT document_id, title, path FROM documents "
+                    f"WHERE document_id IN ({placeholders})",
+                    tuple(ranked_ids),
                 ).fetchall()
-                return rows
-
-            changed_rows = document_rows("changed")
-            read_rows = document_rows("read")
-            problem_document_rows = document_rows("problem")
+            }
             publication_rows = connection.execute(
                 f"""
                 SELECT e.resource_id AS publication_id, p.document_id, d.title AS document_title,
@@ -1516,8 +1514,57 @@ class ActivityService:
                 """
             ).fetchone()
 
-        def documents(rows: list[sqlite3.Row]) -> list[ActivityDocumentSummary]:
-            return [ActivityDocumentSummary.model_validate(dict(row)) for row in rows[:list_limit]]
+        def documents(metric: str) -> list[ActivityDocumentSummary]:
+            summaries: list[ActivityDocumentSummary] = []
+            for row in ranked_documents[metric][:list_limit]:
+                name = document_names.get(row["document_id"])
+                summaries.append(
+                    ActivityDocumentSummary(
+                        document_id=row["document_id"],
+                        title=name["title"] if name else None,
+                        current_path=name["path"] if name else None,
+                        historical_path=row[f"{metric}_path"],
+                        count=row[f"{metric}_count"],
+                    )
+                )
+            return summaries
+
+        outcomes = ("accepted", "denied", "conflict", "failed")
+        totals: Counter[str] = Counter()
+        buckets: dict[str, Counter[str]] = {}
+        actors: dict[str, ActivityActorSummary] = {}
+        for row in period_rows:
+            bucket = buckets.setdefault(row["bucket"], Counter())
+            for outcome_name in outcomes:
+                totals[outcome_name] += row[outcome_name]
+                bucket[outcome_name] += row[outcome_name]
+            actor = actors.setdefault(
+                row["actor_id"],
+                ActivityActorSummary(
+                    actor_id=row["actor_id"],
+                    actor_display_name=row["actor_display_name"],
+                    accepted_changes=0,
+                    reads=0,
+                    denied=0,
+                    conflict=0,
+                    failed=0,
+                    last_activity_at=row["last_activity_at"],
+                ),
+            )
+            actor.accepted_changes += row["accepted_changes"]
+            actor.reads += row["reads"]
+            actor.denied += row["denied"]
+            actor.conflict += row["conflict"]
+            actor.failed += row["failed"]
+            actor.last_activity_at = max(actor.last_activity_at, row["last_activity_at"])
+        ranked_actors = sorted(
+            actors.values(),
+            key=lambda actor: (
+                actor.accepted_changes + actor.reads + actor.denied + actor.conflict + actor.failed,
+                actor.last_activity_at,
+            ),
+            reverse=True,
+        )
 
         health = AgentAccessHealth(
             active_tokens=health_row["active_tokens"] or 0,
@@ -1535,27 +1582,31 @@ class ActivityService:
             acknowledged_problem_rows[0]["state_count"] if acknowledged_problem_rows else 0
         )
         return ActivitySummary(
-            counts=ActivityOutcomeCounts(**dict(counts_row)),
+            counts=ActivityOutcomeCounts(
+                total=totals.total(),
+                operations=operation_count,
+                active_actors=len(actors),
+                accepted=totals["accepted"],
+                denied=totals["denied"],
+                conflict=totals["conflict"],
+                failed=totals["failed"],
+            ),
             buckets=[
                 ActivityBucket(
-                    start=row["bucket"],
-                    accepted=row["accepted"] or 0,
-                    denied=row["denied"] or 0,
-                    conflict=row["conflict"] or 0,
-                    failed=row["failed"] or 0,
+                    start=start,
+                    accepted=bucket["accepted"],
+                    denied=bucket["denied"],
+                    conflict=bucket["conflict"],
+                    failed=bucket["failed"],
                 )
-                for row in bucket_rows
+                for start, bucket in list(buckets.items())[:120]
             ],
-            actors=[
-                ActivityActorSummary.model_validate(dict(row)) for row in actor_rows[:list_limit]
-            ],
-            actors_truncated=len(actor_rows) > list_limit,
-            changed_documents=documents(changed_rows),
-            read_documents=documents(read_rows),
-            problem_documents=documents(problem_document_rows),
-            documents_truncated=any(
-                len(rows) > list_limit for rows in (changed_rows, read_rows, problem_document_rows)
-            ),
+            actors=ranked_actors[:list_limit],
+            actors_truncated=len(ranked_actors) > list_limit,
+            changed_documents=documents("changed"),
+            read_documents=documents("read"),
+            problem_documents=documents("problem"),
+            documents_truncated=any(len(rows) > list_limit for rows in ranked_documents.values()),
             publications=[
                 ActivityPublicationSummary.model_validate(dict(row))
                 for row in publication_rows[:list_limit]

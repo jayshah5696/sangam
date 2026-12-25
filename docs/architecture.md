@@ -61,11 +61,11 @@ authorization helpers, and the admission retry signal.
    `If-None-Match` preconditions are supplied, and records the diff.
 3. **Commit pipeline (`DocumentService._commit`).** Inside the committing
    transaction, the pipeline checks the actor, replays any reused idempotency
-   key, rechecks the expected revision, writes the revision, binds the key, and
-   records the ledger target. Because PDF bytes live only on disk, a PDF move,
+   key, rechecks the expected revision, writes the revision, updates the search
+   index, binds the key, and records the ledger target. Because PDF bytes live only on disk, a PDF move,
    trash, or restore applies the file step first and undoes it if the database
    commit fails. After the commit succeeds, the pipeline materializes text
-   files, removes stale files, and updates search indexes. A failed text
+   files and removes stale files. A failed text
    materialization can leave a committed revision with a pending file write.
    An identical retry or reconciliation can finish that write.
 4. **Idempotency (`IdempotencyStore`).** One store owns both idempotency tables.
@@ -169,7 +169,8 @@ JPEG, GIF, and WebP are accepted. SVG uploads are rejected.
 
 Backups are paired artifacts written to `SANGAM_BACKUP_ROOT`. Each backup
 contains a SQLite snapshot, a workspace archive from the same generation, and
-a manifest. Sangam verifies sets when created and rotates them by count.
+a manifest. Writes pause only while Sangam pins a database snapshot and hard
+links the workspace files. The copy and the archive run after writes resume. Sangam verifies sets when created and rotates them by count.
 [Backups and recovery](operations/backups.md) describes freshness checks and
 how to verify artifacts on demand.
 
@@ -183,10 +184,13 @@ annotation, a title, a path, or metadata. Results show highlighted snippets
 with locations such as a heading and line or a PDF page when available. Selecting a result opens
 the editor at that line or the PDF at that page.
 
+The document index stores only search terms, not a second copy of each document.
+This needs SQLite 3.43 or newer. Sangam checks the version at startup.
+
 SQLite triggers record changed document IDs in `search_dirty_documents` inside
-the same transaction as searchable content changes. Index synchronization reads
-canonical state and removes the dirty marker in one transaction. Startup repairs
-only pending markers. The migration that introduces these markers seeds
+the same transaction as searchable content changes. A document commit indexes
+the new head and removes the marker in that same transaction. Startup repairs
+only the markers that other writes left behind. The migration that introduces these markers seeds
 existing documents for one initial rebuild. Explicit reindexing
 remains available in Settings for maintenance. Any code change that alters
 indexed fields must update the trigger coverage as well.

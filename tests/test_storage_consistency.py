@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 import tarfile
@@ -53,20 +54,20 @@ def _wait_for_pipeline_attempt(service: DocumentService, document_id: str, users
 
 def _start_paused_backup(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     manager = client.app.state.services.backups.manager
-    original_archive = manager._archive_workspace
-    snapshot_complete = threading.Event()
-    release_archive = threading.Event()
+    original_capture = manager._capture_workspace
+    capture_started = threading.Event()
+    release_capture = threading.Event()
 
-    def paused_archive(destination: Path) -> None:
-        snapshot_complete.set()
-        assert release_archive.wait(timeout=5)
-        original_archive(destination)
+    def paused_capture(captured_root: Path):
+        capture_started.set()
+        assert release_capture.wait(timeout=5)
+        return original_capture(captured_root)
 
-    monkeypatch.setattr(manager, "_archive_workspace", paused_archive)
+    monkeypatch.setattr(manager, "_capture_workspace", paused_capture)
     executor = ThreadPoolExecutor(max_workers=2)
     backup_future = executor.submit(manager.create)
-    assert snapshot_complete.wait(timeout=5)
-    return manager, executor, backup_future, release_archive
+    assert capture_started.wait(timeout=5)
+    return manager, executor, backup_future, release_capture
 
 
 @pytest.mark.parametrize("source_type", ["text", "pdf"])
@@ -956,3 +957,72 @@ def test_concurrent_race_conditional_updates_with_if_match(client: TestClient) -
 
     final_doc = client.get(f"/api/v1/documents/{doc_id}", headers=headers("get-final-race")).json()
     assert final_doc["content"] in ("Content from Agent 1", "Content from Agent 2")
+
+
+@pytest.mark.parametrize("links_work", [True, False])
+def test_saves_continue_while_a_backup_compresses_its_generation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, links_work: bool
+) -> None:
+    created = _create_text(client, path="during/backup.md")
+    manager = client.app.state.services.backups.manager
+    if not links_work:
+
+        def refuse_link(*_args, **_kwargs):
+            raise OSError("cross-device link")
+
+        monkeypatch.setattr("sangam.backup.os.link", refuse_link)
+    original_snapshot = manager._snapshot_database
+
+    def save_first(source: sqlite3.Connection, destination: Path) -> None:
+        response = client.patch(
+            f"/api/v1/documents/{created['document_id']}",
+            json={"expected_revision_id": created["current_revision_id"], "content": "later"},
+            headers=headers("save-during-backup"),
+        )
+        assert response.status_code == 200, response.text
+        original_snapshot(source, destination)
+
+    monkeypatch.setattr(manager, "_snapshot_database", save_first)
+    backup = manager.create()
+
+    root = manager.backup_root / backup.backup_id
+    assert not (root / "captured").exists()
+    with tarfile.open(root / "workspace.tar.gz") as archive:
+        assert archive.extractfile("during/backup.md").read() == b"base"
+    with sqlite3.connect(root / "database.sqlite3") as snapshot:
+        assert snapshot.execute("SELECT count(*) FROM revisions").fetchone()[0] == 1
+    assert client.get(f"/api/v1/documents/{created['document_id']}").json()["content"] == "later"
+
+
+def test_backup_keeps_workspace_files_that_share_one_inode(client: TestClient) -> None:
+    _create_text(client, path="shared/first.md")
+    manager = client.app.state.services.backups.manager
+    first = manager.workspace_root / "shared" / "first.md"
+    os.link(first, first.with_name("second.md"))
+
+    backup = manager.create()
+
+    with tarfile.open(manager.backup_root / backup.backup_id / "workspace.tar.gz") as archive:
+        assert archive.extractfile("shared/first.md").read() == b"base"
+        assert archive.extractfile("shared/second.md").read() == b"base"
+        assert all(not member.islnk() for member in archive.getmembers())
+
+
+def test_deleted_only_lists_just_the_trash(client: TestClient) -> None:
+    kept = _create_text(client, path="kept.md")
+    removed = _create_text(client, path="removed.md")
+    response = client.request(
+        "DELETE",
+        f"/api/v1/documents/{removed['document_id']}",
+        json={"expected_revision_id": removed["current_revision_id"]},
+        headers=headers("trash-one"),
+    )
+    assert response.status_code == 200, response.text
+
+    def listed(**params: bool) -> set[str]:
+        documents = client.get("/api/v1/documents", params=params).json()
+        return {document["document_id"] for document in documents}
+
+    assert listed() == {kept["document_id"]}
+    assert listed(deleted_only=True) == {removed["document_id"]}
+    assert listed(include_deleted=True) == {kept["document_id"], removed["document_id"]}

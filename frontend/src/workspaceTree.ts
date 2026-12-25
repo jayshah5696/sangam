@@ -7,6 +7,7 @@ export type WorkspaceTreeAdapter = {
   folderByTreePath: Map<string, WorkspaceFolder>
   treePathByDocumentId: Map<string, string>
   draftsRootPath: string | null
+  draftCount: number
 }
 
 /**
@@ -60,6 +61,7 @@ export function buildWorkspaceTreeAdapter(
     folderByTreePath,
     treePathByDocumentId,
     draftsRootPath,
+    draftCount: drafts.length,
   }
 }
 

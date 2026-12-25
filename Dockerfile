@@ -19,6 +19,7 @@ LABEL org.opencontainers.image.title="Sangam" \
       org.opencontainers.image.version="$VERSION"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
+    UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     SANGAM_DATABASE_PATH=/data/database/sangam.sqlite3 \
     SANGAM_WORKSPACE_ROOT=/data/workspace \
@@ -28,7 +29,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE NOTICE.md ./
 COPY src/ ./src/
-RUN uv sync --frozen --no-dev && rm -f /bin/uv /bin/uvx
+RUN uv sync --frozen --no-dev && .venv/bin/python -m compileall -q src && rm -f /bin/uv /bin/uvx
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
 RUN groupadd --gid 10001 sangam \
@@ -38,7 +39,7 @@ RUN groupadd --gid 10001 sangam \
 USER 10001:10001
 EXPOSE 8000
 
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
+HEALTHCHECK --interval=30s --start-interval=2s --timeout=3s --start-period=5s --retries=5 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/readiness', timeout=2)"]
 
 CMD ["/app/.venv/bin/uvicorn", "sangam.main:app", "--host", "0.0.0.0", "--port", "8000"]

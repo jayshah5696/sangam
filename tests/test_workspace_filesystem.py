@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from sangam import workspace as workspace_module
 from sangam.errors import ConflictError, InvalidPathError, ValidationError
 from sangam.security import normalize_scope_prefix
 from sangam.workspace import DiskWorkspaceFilesystem
@@ -399,3 +400,29 @@ def test_directory_fsync_oserror_resilience_during_concurrent_writes(
 
     temp_files = [f for f in workspace.root.rglob("*") if ".sangam-" in f.name]
     assert temp_files == []
+
+
+def test_binary_hash_reuses_settled_files_and_notices_same_size_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    disk = DiskWorkspaceFilesystem(tmp_path / "workspace")
+    disk.write_atomic_bytes("paper.pdf", b"original")
+    hashed: list[Path] = []
+    original = workspace_module._hash_file
+    monkeypatch.setattr(
+        workspace_module, "_hash_file", lambda path: hashed.append(path) or original(path)
+    )
+    expected = hashlib.sha256(b"original").hexdigest()
+
+    assert [disk.binary_hash("paper.pdf") for _ in range(2)] == [expected] * 2
+    assert len(hashed) == 2
+
+    monkeypatch.setattr(workspace_module, "_HASH_REUSE_MIN_AGE_NS", 0)
+    assert [disk.binary_hash("paper.pdf") for _ in range(3)] == [expected] * 3
+    assert len(hashed) == 3
+
+    path = tmp_path / "workspace" / "paper.pdf"
+    before = path.stat()
+    path.write_bytes(b"tampered")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert disk.binary_hash("paper.pdf") == hashlib.sha256(b"tampered").hexdigest()

@@ -28,10 +28,15 @@ Sangam coordinates a single SQLite database, a materialized workspace file tree,
    - Agent document reads enqueue an audit record on another SQLite connection. Complete audited reads before taking a SQLite writer lock (such as pinning a profile, registering a skill, or exporting a skill bundle).
    - Skill manifest builds use `BEGIN IMMEDIATE` transactions so source revisions and the published manifest come from one consistent snapshot.
 
-4. **Storage ownership locks (`storage_ownership.py`)**
+4. **Backup snapshot and shared connections (`backup.py`, `db.py`)**
+   - The backup barrier covers only two steps: opening a read transaction that pins the database, and hard linking the workspace files. The database copy and the archive run after writes resume. Never move slow work back inside the barrier.
+   - Hard links are safe because every workspace write replaces a file by rename and never edits it in place. A new writer must keep that rule, or the archive can hold bytes from a later generation. A file system without hard links falls back to a copy inside the barrier.
+   - `Database.session()` gives one thread one connection for one audited operation. Each `transaction()` inside it still commits on its own. A session must not cross threads.
+
+5. **Storage ownership locks (`storage_ownership.py`)**
    - Combine path locks (which cover first boot before files exist) with an inode lock on the opened SQLite file descriptor so hard-link aliases under different workspace roots cannot bypass single-owner enforcement.
 
-5. **Ordered shutdown draining (`api.py`, `chat.py`, `chat_runtime.py`, `chat_store.py`, `pdf_runtime.py`, `mcp_server.py`)**
+6. **Ordered shutdown draining (`api.py`, `chat.py`, `chat_runtime.py`, `chat_store.py`, `pdf_runtime.py`, `mcp_server.py`)**
    - A cancelled `asyncio` await cannot cancel a committing SQLite or parser thread. Request slots and transactions remain owned by the worker until the thread completes.
    - Shutdown drains owned in-flight writes (assignments, backups, PDF scheduler, chat admission/store, MCP pending commits, and activity worker) within their bounded deadlines instead of cancelling committed work.
    - `api.py` defers individual shutdown errors until every writer has stopped, retains storage ownership lock on any unsafe shutdown, and then raises the first captured failure.

@@ -488,7 +488,9 @@ def test_schema_044_upgrade_preserves_old_acceptance_hash_and_write_evidence(set
         legacy.setattr(
             Database,
             "_migration_inventory",
-            staticmethod(lambda: [m for m in inventory if m.version < "045" or m.version == "050"]),
+            staticmethod(
+                lambda: [m for m in inventory if m.version < "045" or m.version in {"050", "051"}]
+            ),
         )
         with TestClient(create_app(settings)) as client:
             source = seed(client)

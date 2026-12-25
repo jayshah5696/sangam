@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TypedDict
 
 _MIGRATION_NAME = re.compile(r"^(?P<version>[0-9]{3})_[a-z0-9_]+\.sql$")
+MINIMUM_SQLITE_VERSION = (3, 43, 0)
 logger = logging.getLogger(__name__)
 
 
@@ -110,10 +111,32 @@ class Database:
             yield active
             return
 
+        shared = getattr(self._local, "session_connection", None)
+        if shared is not None:
+            yield shared
+            return
+
         connection = self.connect()
         try:
             yield connection
         finally:
+            connection.close()
+
+    @contextmanager
+    def session(self) -> Iterator[None]:
+        """Share one connection among this thread's reads and transactions in the block."""
+        if (
+            getattr(self._local, "session_connection", None) is not None
+            or getattr(self._local, "active_connection", None) is not None
+        ):
+            yield
+            return
+        connection = self.connect()
+        self._local.session_connection = connection
+        try:
+            yield
+        finally:
+            self._local.session_connection = None
             connection.close()
 
     def set_audit_target(
@@ -187,7 +210,9 @@ class Database:
                 self._local.transaction_depth = depth
             return
 
-        connection = self.connect()
+        shared = getattr(self._local, "session_connection", None)
+        connection = self.connect() if shared is None else shared
+        changes_before = connection.total_changes
         self._local.active_connection = connection
         self._local.transaction_depth = 1
         self._local.rollback_required = False
@@ -201,7 +226,7 @@ class Database:
             for hook in hooks:
                 hook(connection)
             connection.commit()
-            if connection.total_changes:
+            if connection.total_changes != changes_before:
                 self._committed_change()
             post_hooks = list(getattr(self._local, "post_commit_hooks", []))
             for post_hook in post_hooks:
@@ -214,9 +239,15 @@ class Database:
             self._local.transaction_depth = 0
             self._local.rollback_required = False
             self._local.audit_target = None
-            connection.close()
+            if shared is None:
+                connection.close()
 
     def initialize(self) -> None:
+        if sqlite3.sqlite_version_info < MINIMUM_SQLITE_VERSION:
+            required = ".".join(map(str, MINIMUM_SQLITE_VERSION))
+            raise RuntimeError(
+                f"Sangam needs SQLite {required} or newer; this Python has {sqlite3.sqlite_version}"
+            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         migrations = self._migration_inventory()
         with self.connection() as connection:

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowRight, GitFork, Maximize2, NotebookTabs } from 'lucide-react'
@@ -8,6 +8,7 @@ import { useDocumentSession, useDocumentSessions } from '../../documentSessions'
 import { extractMarkdownHeadings } from '../../markdownHeadings'
 import { useTheme, type InspectorTab } from '../../theme'
 import { useMediaQuery } from '../../useMediaQuery'
+import { useSettledContent } from '../../useSettledContent'
 import { RevisionMergeView } from '../RevisionMergeView'
 import { PdfResearchRail } from '../PdfResearchRail'
 import { CsvPreview } from '../CsvPreview'
@@ -164,7 +165,9 @@ export function DocumentInspector({
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: queryKeys.publications.forDocument(documentId) }),
   })
-  const headings = extractMarkdownHeadings(content)
+  const settledContent = useSettledContent(content)
+  const outlineContent = tab === 'outline' && !pdf ? settledContent : ''
+  const headings = useMemo(() => extractMarkdownHeadings(outlineContent), [outlineContent])
   const comparisonEnabled = tab === 'history' && Boolean(compareFrom) && compareFrom !== compareTo
   const fromQuery = useQuery({
     queryKey: queryKeys.document.revision(documentId, compareFrom),

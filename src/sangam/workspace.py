@@ -5,7 +5,10 @@ import io
 import mimetypes
 import os
 import tempfile
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Protocol
 
@@ -37,6 +40,20 @@ _RESERVED_NAMES: set[str] = {
 }
 
 DOCUMENT_SUFFIXES = {".md", ".html", ".htm", ".csv", ".pdf"}
+
+
+_HASH_REUSE_MIN_AGE_NS = 2_000_000_000
+
+
+def _hash_file(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+@lru_cache(maxsize=1024)
+def _hash_unchanged_file(path: Path, identity: tuple[int, ...]) -> str:
+    """Cache one hash per file identity; any write or replacement changes the identity."""
+    return _hash_file(path)
 
 
 def text_content_type(path: str) -> str:
@@ -387,7 +404,7 @@ class DiskWorkspaceFilesystem:
         return self._trash_path(document_id).is_file()
 
     def scan_documents(self) -> dict[str, str]:
-        files: dict[str, str] = {}
+        files: dict[str, Path] = {}
         root = self.root.resolve()
         for file_path in root.rglob("*"):
             if file_path.is_symlink() or not file_path.is_file():
@@ -404,8 +421,9 @@ class DiskWorkspaceFilesystem:
             if any(part.startswith(".") or ".sangam-" in part for part in relative_parts):
                 continue
             relative = file_path.relative_to(root).as_posix()
-            files[relative] = hashlib.sha256(file_path.read_bytes()).hexdigest()
-        return files
+            files[relative] = file_path
+        with ThreadPoolExecutor() as executor:
+            return dict(zip(files, executor.map(_hash_file, files.values()), strict=True))
 
     def scan_markdown(self) -> dict[str, str]:
         """Compatibility alias for older clients; Phase 4 scans every text document."""
@@ -424,11 +442,20 @@ class DiskWorkspaceFilesystem:
         return self._document_path(path).stat().st_size
 
     def binary_hash(self, path: str) -> str:
-        digest = hashlib.sha256()
-        with self._document_path(path).open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
+        """Hash a file, reusing the last result while its inode and times are unchanged."""
+        document = self._document_path(path)
+        status = document.stat()
+        newest_change_ns = max(status.st_mtime_ns, status.st_ctime_ns)
+        if time.time_ns() - newest_change_ns < _HASH_REUSE_MIN_AGE_NS:
+            return _hash_file(document)
+        identity = (
+            status.st_dev,
+            status.st_ino,
+            status.st_size,
+            status.st_mtime_ns,
+            status.st_ctime_ns,
+        )
+        return _hash_unchanged_file(document, identity)
 
     def iter_binary(
         self, path: str, *, start: int = 0, end: int | None = None, chunk_size: int = 1024 * 1024

@@ -22055,6 +22055,16 @@
           },
           {
             "in": "query",
+            "name": "deleted_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Deleted Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -41002,7 +41012,7 @@
     }
   },
   "x-sangam-baseline-review": {
-    "date": "2026-12-22",
-    "reason": "Add the workspace agent: change feed, spreadsheet import and export, chat agent settings, CSV documents"
+    "date": "2026-12-25",
+    "reason": "Add deleted_only to GET /api/v1/documents so the Trash view no longer downloads every document"
   }
 }

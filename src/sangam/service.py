@@ -7,7 +7,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import PurePosixPath
@@ -156,7 +156,7 @@ def append_fingerprint(
     )
 
 
-def default_duplicate_path(document: Document) -> str | None:
+def default_duplicate_path(document: DocumentSummary) -> str | None:
     """Name a PDF copy beside its source; text copies default to pathless drafts."""
     if document.content_type != "application/pdf" or not document.path:
         return None
@@ -222,20 +222,8 @@ class DocumentService:
         self,
         *,
         include_content: bool = True,
-        include_search: bool = False,
-        include_snippet: bool = True,
     ) -> str:
         content_projection = ", r.content" if include_content else ""
-        search_projection = (
-            ", snippet(document_search, -1, '[[', ']]', ' … ', 24) AS search_snippet"
-            if include_search and include_snippet
-            else ", NULL AS search_snippet"
-        )
-        search_join = (
-            "JOIN document_search ON document_search.document_id = d.document_id"
-            if include_search
-            else ""
-        )
         return f"""
             SELECT d.*{content_projection}, r.actor_id AS updated_by,
                 r.summary AS revision_summary, a.display_name AS updated_by_name,
@@ -254,12 +242,11 @@ class DocumentService:
                         WHERE dt.document_id = d.document_id
                         ORDER BY t.name COLLATE NOCASE
                     ) AS ordered_tags
-                ), '[]') AS tags_json{search_projection}
+                ), '[]') AS tags_json
             FROM documents d
             JOIN revisions r ON r.revision_id = d.current_revision_id
             JOIN actors a ON a.actor_id = r.actor_id
             LEFT JOIN pdf_documents pdf ON pdf.document_id = d.document_id
-            {search_join}
         """
 
     def _document_summary_from_row(self, row: sqlite3.Row) -> DocumentSummary:
@@ -285,7 +272,6 @@ class DocumentService:
             trust_level=row["trust_level"],
             trust_version=row["trust_version"],
             tags=[Tag.model_validate(tag) for tag in json.loads(row["tags_json"])],
-            search_snippet=row["search_snippet"],
             pdf_page_count=row["page_count"],
             pdf_extraction_status=row["extraction_status"],
             pdf_extraction_error=row["extraction_error"],
@@ -432,44 +418,31 @@ class DocumentService:
                 )
         return self.get_document(document_id)
 
-    def list_documents(self, *, include_deleted: bool = False) -> list[Document]:
+    def list_documents(self, *, include_deleted: bool = False) -> list[DocumentSummary]:
+        """List every document without its content, which can be large for a whole workspace."""
         with self.database.connection() as connection:
             rows = connection.execute(
-                self._document_query()
+                self._document_query(include_content=False)
                 + ("" if include_deleted else " WHERE d.deleted = 0")
                 + " ORDER BY d.updated_at DESC, d.document_id"
             ).fetchall()
-        return [self._document_from_row(row) for row in rows]
-
-    def iter_documents(
-        self, *, include_deleted: bool = False, batch_size: int = 500
-    ) -> Iterator[Document]:
-        offset = 0
-        while True:
-            with self.database.connection() as connection:
-                rows = connection.execute(
-                    self._document_query()
-                    + ("" if include_deleted else " WHERE d.deleted = 0")
-                    + " ORDER BY d.updated_at DESC, d.document_id LIMIT ? OFFSET ?",
-                    (batch_size, offset),
-                ).fetchall()
-            if not rows:
-                break
-            for row in rows:
-                yield self._document_from_row(row)
-            offset += len(rows)
+        return [self._document_summary_from_row(row) for row in rows]
 
     def list_document_summaries(
         self,
         *,
         include_deleted: bool = False,
+        deleted_only: bool = False,
         path_prefixes: tuple[str, ...] | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[DocumentSummary]:
         if path_prefixes == ():
             return []
-        conditions = [] if include_deleted else ["d.deleted = 0"]
+        if deleted_only:
+            conditions = ["d.deleted = 1"]
+        else:
+            conditions = [] if include_deleted else ["d.deleted = 0"]
         parameters: list[object] = []
         add_document_path_filter(conditions, parameters, path_prefixes)
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -519,11 +492,15 @@ class DocumentService:
             return []
         self.get_document(document_id, include_deleted=True)
         conditions = [
+            "d.document_id IN (SELECT s.document_id FROM document_search "
+            "JOIN search_rows s ON s.search_id = document_search.rowid "
+            "WHERE document_search MATCH ?)",
             "d.deleted = 0",
             "d.document_id != ?",
             "(r.content LIKE ? OR r.content LIKE ?)",
         ]
         parameters: list[object] = [
+            f'content : "{document_id}"',
             document_id,
             f"%sangam://document/{document_id}%",
             f"%/documents/{document_id}%",
@@ -786,8 +763,8 @@ class DocumentService:
         commit (PDF bytes live only on disk); it is undone if the commit fails.
         ``write`` runs in the committing transaction after the actor and replay
         checks and must re-check its own preconditions there. The pipeline binds
-        the idempotency key, names the ledger target, then materializes text,
-        removes stale files, and re-indexes search after the commit.
+        the idempotency key, re-indexes search, and names the ledger target in that
+        transaction, then materializes text and removes stale files after it.
         """
         file_step: FileStep | None = None
         if prepare is not None:
@@ -833,6 +810,7 @@ class DocumentService:
                 path_row = connection.execute(
                     "SELECT path FROM documents WHERE document_id = ?", (document_id,)
                 ).fetchone()
+                self.search_index.replace(connection, document_id)
                 self.database.set_audit_target(
                     resource_id=document_id,
                     revision_id=revision_id,
@@ -855,7 +833,6 @@ class DocumentService:
         result = self.get_document(document_id, include_deleted=True)
         if result.deleted and result.path and result.content_type != "application/pdf":
             self.workspace.delete_document(result.path)
-        self.search_index.sync(result)
         return result
 
     @_serialize_document
@@ -1893,7 +1870,12 @@ class DocumentService:
         expression = self.search_index.compile_expression(query, match_any=match_any)
         conditions = ["d.deleted = 1" if trashed else "d.deleted = 0"]
         parameters: list[object] = []
+        search_join = ""
         if expression:
+            search_join = (
+                "JOIN search_rows s ON s.document_id = d.document_id "
+                "JOIN document_search ON document_search.rowid = s.search_id"
+            )
             conditions.append("document_search MATCH ?")
             parameters.append(expression)
         if tag_id:
@@ -1929,30 +1911,27 @@ class DocumentService:
             raise ValidationError(f"Unsupported search sort: {sort}")
         parameters.extend((limit, offset))
         with self.database.connection() as connection:
-            rows = connection.execute(
-                self._document_query(
-                    include_content=False,
-                    include_search=expression is not None,
-                    include_snippet=False,
-                )
-                + f" WHERE {' AND '.join(conditions)}"
-                + f" ORDER BY {ordering} LIMIT ? OFFSET ?",
-                parameters,
-            ).fetchall()
-            documents = [self._document_summary_from_row(row) for row in rows]
+            document_ids = [
+                row["document_id"]
+                for row in connection.execute(
+                    f"SELECT d.document_id FROM documents d {search_join} "
+                    f"WHERE {' AND '.join(conditions)} ORDER BY {ordering} LIMIT ? OFFSET ?",
+                    parameters,
+                ).fetchall()
+            ]
+            placeholders = ",".join("?" for _ in document_ids)
+            found = {
+                row["document_id"]: self._document_summary_from_row(row)
+                for row in connection.execute(
+                    self._document_query(include_content=False)
+                    + f" WHERE d.document_id IN ({placeholders})",
+                    document_ids,
+                ).fetchall()
+            }
+            documents = [found[document_id] for document_id in document_ids]
             if expression is None:
                 return documents
-            return attach_search_matches(connection, documents, query, expression)
+            return attach_search_matches(connection, documents, query)
 
     def rebuild_search_index(self) -> int:
-        count = 0
-
-        def count_and_yield() -> Iterator[Document]:
-            nonlocal count
-            for doc in self.iter_documents(include_deleted=True):
-                if not doc.deleted:
-                    count += 1
-                yield doc
-
-        self.search_index.rebuild(count_and_yield())
-        return count
+        return self.search_index.rebuild()

@@ -551,6 +551,7 @@ async function request(path: string, init?: RequestInit): Promise<JsonPayload> {
 export const DOCUMENT_PAGE_SIZE = 200
 const PAGE_SIZE = DOCUMENT_PAGE_SIZE
 const MAX_PAGES = 50
+const MAX_DOCUMENT_PAGES = 500
 
 export type DocumentPage = {
   items: DocumentSummary[]
@@ -965,8 +966,11 @@ export const api = {
     })
   },
   async listDocuments(): Promise<DocumentSummary[]> {
-    return collectPages(async (offset, limit) =>
-      z.array(documentSummarySchema).parse(await request(`/documents?limit=${limit}&offset=${offset}`)),
+    return collectPages(
+      async (offset, limit) =>
+        z.array(documentSummarySchema).parse(await request(`/documents?limit=${limit}&offset=${offset}`)),
+      PAGE_SIZE,
+      MAX_DOCUMENT_PAGES,
     )
   },
   async listDocumentsPage(offset = 0, limit = PAGE_SIZE): Promise<DocumentPage> {
@@ -976,12 +980,11 @@ export const api = {
     return { items: page, hasMore: page.length === limit }
   },
   async listDeletedDocuments(): Promise<DocumentSummary[]> {
-    const documents = await collectPages(async (offset, limit) =>
+    return collectPages(async (offset, limit) =>
       z
         .array(documentSummarySchema)
-        .parse(await request(`/documents?include_deleted=true&limit=${limit}&offset=${offset}`)),
+        .parse(await request(`/documents?deleted_only=true&limit=${limit}&offset=${offset}`)),
     )
-    return documents.filter((document) => document.deleted)
   },
   async searchDocuments(
     query = '',

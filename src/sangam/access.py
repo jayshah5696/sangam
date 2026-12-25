@@ -469,12 +469,14 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         principal: Principal,
         *,
         include_deleted: bool = False,
+        deleted_only: bool = False,
         limit: int = 100,
         offset: int = 0,
     ) -> list[DocumentSummary]:
         def operation() -> list[DocumentSummary]:
             return self.documents.list_document_summaries(
                 include_deleted=include_deleted,
+                deleted_only=deleted_only,
                 path_prefixes=self.policy.allowed_prefixes(principal, Capability.READ),
                 limit=limit,
                 offset=offset,

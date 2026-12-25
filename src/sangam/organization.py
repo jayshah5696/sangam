@@ -6,6 +6,7 @@ import os
 import sqlite3
 import tempfile
 import uuid
+from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
 from sangam.actors import ActorService
@@ -156,7 +157,26 @@ class WorkspaceOrganizationService:
                 query += " LIMIT ? OFFSET ?"
                 parameters = (limit, offset)
             rows = connection.execute(query, parameters).fetchall()
-            return [self._folder_from_row(connection, row) for row in rows]
+            tags: defaultdict[str, list[Tag]] = defaultdict(list)
+            for tag_row in connection.execute(
+                """
+                SELECT ft.folder_id, t.* FROM tags t
+                JOIN folder_tags ft ON ft.tag_id = t.tag_id
+                ORDER BY t.name COLLATE NOCASE
+                """
+            ).fetchall():
+                tags[tag_row["folder_id"]].append(Tag.model_validate(dict(tag_row)))
+            document_counts: Counter[str] = Counter()
+            for document_row in connection.execute(
+                "SELECT path FROM documents WHERE deleted = 0 AND path IS NOT NULL"
+            ).fetchall():
+                ancestor = document_row["path"].rpartition("/")[0]
+                while ancestor:
+                    document_counts[ancestor] += 1
+                    ancestor = ancestor.rpartition("/")[0]
+        return [
+            self._folder(row, tags[row["folder_id"]], document_counts[row["path"]]) for row in rows
+        ]
 
     def create_folder(
         self,
@@ -609,14 +629,19 @@ class WorkspaceOrganizationService:
             """,
             (start, end),
         ).fetchone()[0]
+        tags = [Tag.model_validate(dict(tag_row)) for tag_row in tag_rows]
+        return WorkspaceOrganizationService._folder(row, tags, count)
+
+    @staticmethod
+    def _folder(row: sqlite3.Row, tags: list[Tag], document_count: int) -> Folder:
         return Folder(
             folder_id=row["folder_id"],
             path=row["path"],
             name=row["name"],
             category=row["category"],
             metadata_version=row["metadata_version"],
-            tags=[Tag.model_validate(dict(tag_row)) for tag_row in tag_rows],
-            document_count=count,
+            tags=tags,
+            document_count=document_count,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

@@ -2,7 +2,7 @@
 
 ## Local development
 
-Use Python 3.13 or newer, [uv](https://docs.astral.sh/uv/), and `just`.
+Use Python 3.13 or newer with SQLite 3.43 or newer, [uv](https://docs.astral.sh/uv/), and `just`.
 Use Node 26 to match CI and the `pnpm` version pinned in
 `frontend/package.json`. Container checks also need Docker.
 

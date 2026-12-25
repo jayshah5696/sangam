@@ -386,10 +386,12 @@ def test_folder_rename_end_to_end(client: TestClient, settings) -> None:
     ] == [doc_id]
     database = client.app.state.services.documents.database
     with database.connection() as connection:
-        indexed_path = connection.execute(
-            "SELECT path FROM document_search WHERE document_id = ?", (doc_id,)
-        ).fetchone()[0]
-    assert indexed_path == "reports/archive-2027/summary.md"
+        old_path_match = connection.execute(
+            "SELECT 1 FROM document_search JOIN search_rows ON search_id = document_search.rowid "
+            "WHERE document_search MATCH 'path : \"archive 2026\"' AND document_id = ?",
+            (doc_id,),
+        ).fetchone()
+    assert old_path_match is None
 
 
 def _create_movable_folder(client: TestClient, *, path: str = "source") -> tuple[dict, dict]:
@@ -489,7 +491,7 @@ def test_folder_move_excludes_backup_generation(
     original_rename = organization.workspace.rename_folder
     rename_started = threading.Event()
     release_rename = threading.Event()
-    archive_started = threading.Event()
+    capture_started = threading.Event()
 
     def paused_rename(source: str, destination: str) -> None:
         original_rename(source, destination)
@@ -497,14 +499,14 @@ def test_folder_move_excludes_backup_generation(
             rename_started.set()
             assert release_rename.wait(timeout=5)
 
-    original_archive = manager._archive_workspace
+    original_capture = manager._capture_workspace
 
-    def observed_archive(destination: Path) -> None:
-        archive_started.set()
-        original_archive(destination)
+    def observed_capture(captured_root: Path):
+        capture_started.set()
+        return original_capture(captured_root)
 
     monkeypatch.setattr(organization.workspace, "rename_folder", paused_rename)
-    monkeypatch.setattr(manager, "_archive_workspace", observed_archive)
+    monkeypatch.setattr(manager, "_capture_workspace", observed_capture)
     with ThreadPoolExecutor(max_workers=2) as executor:
         move_future = executor.submit(
             organization.rename_folder,
@@ -515,7 +517,7 @@ def test_folder_move_excludes_backup_generation(
         )
         assert rename_started.wait(timeout=5)
         backup_future = executor.submit(manager.create)
-        assert not archive_started.wait(timeout=0.2)
+        assert not capture_started.wait(timeout=0.2)
         release_rename.set()
         assert move_future.result(timeout=5).path == "moved"
         backup = backup_future.result(timeout=5)

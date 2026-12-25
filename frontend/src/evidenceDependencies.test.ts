@@ -32,6 +32,17 @@ Next section continues here.
     expect(citations[0]!.selectedText).toBe('Recent trials showed that output improved by 14% across cycles.')
   })
 
+  it('reads the nearest claim for each citation, including one at the start', () => {
+    const link = '[Paper](sangam://document/doc-1?revision=r1)'
+    const [first, inline, last] = extractDraftCitations(
+      `${link}\nOutput rose ${link}\n\nEarlier line\nNearest line\n  \n${link}`,
+    )
+    expect(first!.claim).toBe('Paper')
+    expect(inline!.claim).toBe('Output rose')
+    expect(last!.claim).toBe('Nearest line')
+    expect(last!.selectedText).toBeUndefined()
+  })
+
   it('formats short revision strings cleanly', () => {
     expect(shortRevision(undefined)).toBe('unknown')
     expect(shortRevision('rev-abcdef1234567890')).toBe('rev-abcd')

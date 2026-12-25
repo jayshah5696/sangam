@@ -10,7 +10,7 @@ from typing import Literal, Protocol
 
 from sangam.db import Database, utc_now
 from sangam.errors import NotFoundError, ValidationError
-from sangam.schemas import Document, ReconciliationConflict, ReconciliationReport
+from sangam.schemas import Document, DocumentSummary, ReconciliationConflict, ReconciliationReport
 from sangam.workspace import WorkspaceFilesystem, text_content_type
 
 
@@ -122,7 +122,7 @@ class ReconciliationPlanner:
 class ReconciliationDocumentPort(Protocol):
     """Document lifecycle operations reconciliation is allowed to invoke."""
 
-    def list_documents(self, *, include_deleted: bool = False) -> list[Document]: ...
+    def list_documents(self, *, include_deleted: bool = False) -> list[DocumentSummary]: ...
 
     def get_document(self, document_id: str, *, include_deleted: bool = False) -> Document: ...
 
@@ -189,8 +189,8 @@ class ReconciliationService:
         return [ReconciliationConflict.model_validate(dict(row)) for row in rows]
 
     def scan(self) -> ReconciliationReport:
-        repaired = self._recover_pending_materializations()
-        documents = [document for document in self.documents.list_documents() if document.path]
+        documents = self.documents.list_documents()
+        repaired = self._recover_pending_materializations(documents)
         snapshots = [
             MaterializedDocumentSnapshot(
                 document_id=document.document_id,
@@ -307,9 +307,9 @@ class ReconciliationService:
             self._resolve_conflict_in_connection(connection, conflict_id)
         return ReconciliationReport(repaired_document_ids=[], conflicts=self.list_conflicts())
 
-    def _recover_pending_materializations(self) -> list[str]:
+    def _recover_pending_materializations(self, documents: list[DocumentSummary]) -> list[str]:
         repaired: list[str] = []
-        for document in self.documents.list_documents():
+        for document in documents:
             if document.path and document.materialization_state == "pending":
                 if document.content_type == "application/pdf":
                     continue

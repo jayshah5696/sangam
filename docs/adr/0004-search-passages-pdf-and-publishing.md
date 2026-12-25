@@ -12,6 +12,9 @@ Sangam indexes Markdown, HTML, PDF pages, and annotations in SQLite FTS5, stores
 
 1. **Post-`LIMIT` passage location (`service.py`, `search_passages.py`, `chat_tools.py`, `schemas.py`)**
    - Running SQLite FTS `snippet()` inside the query executes on every matching document before `LIMIT`. Instead, FTS ranks and pages matching documents, and Sangam locates up to `MAX_MATCHES = 3` passages afterward for only the returned page (`search_matches` is populated on search results and `null` elsewhere).
+   - `document_search` is a contentless FTS5 table, so `snippet()` and column reads return nothing. `search_rows` maps each `document_id` to its FTS rowid. Metadata excerpts come from canonical rows through `metadata_fields`, and SQLite 3.43 or newer is required for `contentless_delete`.
+   - Passage scanning folds accents the same way the FTS tokenizer does, while it keeps the original offsets, so every document that ranks can also show its passage.
+   - `_commit` indexes the new head inside the committing transaction. A failed index update therefore fails the write instead of leaving a stale index.
    - Passage scanning caps hits at `MAX_HITS_PER_SOURCE = 200` so repetitive documents stop early while still finding the densest window.
    - PDF page queries prefilter using SQLite `instr(lower(text), prefix) > 0`; because SQLite `lower()` folds ASCII only, the SQL filter is purely a prefilter and the Python regex makes the exact match decision.
    - Snippets stay within paragraph boundaries (headings are reported separately in `heading`), escape literal `[[` and `]]` to `[ [` and `] ]` so clients do not misinterpret them as highlight markers, and use a stable sort to preserve source priority (`text`, then `pages`, then `annotations`) within equal scores.
