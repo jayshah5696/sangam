@@ -12,6 +12,7 @@ from sangam.errors import (
 )
 from sangam.schemas import (
     CreateDocumentCommentRequest,
+    Document,
     DocumentComment,
     ResolveDocumentCommentRequest,
 )
@@ -76,21 +77,19 @@ class CommentAccess(AccessBoundary):
         if self.comments is None:
             raise ServiceUnavailableError("Document comments are not configured")
         comments = self.comments
-        current = self.documents.get_document(document_id)
         details: dict[str, object] = {
             "action_type": "comment",
-            "target_file": current.path,
             "revision_id": request.revision_id,
             "exact": request.exact,
             "start": request.start,
             "end": request.end,
         }
-        return self._document_operation(
+        return self._change_document(
             principal,
+            document_id=document_id,
             capability=Capability.UPDATE,
             action=writes("comment", "document"),
-            current=current,
-            operation=lambda: comments.create_comment(
+            operation=lambda _current: comments.create_comment(
                 document_id=document_id,
                 request=request,
                 actor_id=principal.actor_id,
@@ -109,16 +108,14 @@ class CommentAccess(AccessBoundary):
         if self.comments is None:
             raise ServiceUnavailableError("Document comments are not configured")
         comments = self.comments
-        current = self.documents.get_document(document_id)
         details: dict[str, object] = {
             "action_type": "resolve_comment",
-            "target_file": current.path,
             "comment_id": comment_id,
             "resolved": request.resolved,
             "expected_version": request.expected_version,
         }
 
-        def operation() -> DocumentComment:
+        def operation(_current: Document) -> DocumentComment:
             comment = comments.get_comment(comment_id)
             if comment.document_id != document_id:
                 raise NotFoundError(f"Comment not found: {comment_id}")
@@ -129,11 +126,11 @@ class CommentAccess(AccessBoundary):
                 actor_id=principal.actor_id,
             )
 
-        return self._document_operation(
+        return self._change_document(
             principal,
+            document_id=document_id,
             capability=Capability.UPDATE,
             action=writes("resolve_comment", "document"),
-            current=current,
             operation=operation,
             details=details,
         )

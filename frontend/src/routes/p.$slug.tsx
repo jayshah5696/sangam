@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { BookmarkCheck } from 'lucide-react'
 import { z } from 'zod'
 import { api } from '../api'
@@ -22,16 +22,36 @@ function withoutRepeatedTitle(content: string, title: string) {
   return heading?.[1] === title ? content.slice(heading[0].length) : content
 }
 
+/**
+ * The access token from the link's `#token=...`. It stays valid while the reader follows
+ * anchors inside the publication, and another publication never inherits it.
+ */
+function usePublicationToken(slug: string) {
+  const hash = useLocation({ select: (location) => location.hash })
+  const linked = new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? undefined
+  const [held, setHeld] = useState({ slug, token: linked })
+  const token = linked ?? (held.slug === slug ? held.token : undefined)
+  if (held.slug !== slug || held.token !== token) setHeld({ slug, token })
+  return token
+}
+
 function PublicationPage() {
   const { slug } = Route.useParams()
   const { revision } = Route.useSearch()
-  const [token] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('token') ?? undefined)
-  const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false)
+  const token = usePublicationToken(slug)
+  const pageKey = `${slug}:${revision ?? 'latest'}`
+  const [evidenceOpenFor, setEvidenceOpenFor] = useState<string | null>(null)
+  const evidenceDrawerOpen = evidenceOpenFor === pageKey
+  const closeEvidenceDrawer = () => setEvidenceOpenFor(null)
+  const clearHighlight = useRef<(() => void) | null>(null)
+  useEffect(() => () => clearHighlight.current?.(), [pageKey])
 
   const publication = useQuery({
     queryKey: queryKeys.publications.content(slug, revision, token),
     queryFn: () => api.getPublicationContent(slug, revision, token),
     retry: false,
+    refetchOnWindowFocus: (query) => !query.state.data?.interactive_preview,
+    refetchOnReconnect: (query) => !query.state.data?.interactive_preview,
   })
   const content = publication.data
   const resolveAsset = useCallback(
@@ -51,8 +71,15 @@ function PublicationPage() {
     for (const el of elements) {
       if (el.textContent && el.textContent.toLowerCase().includes(target)) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        clearHighlight.current?.()
         el.classList.add('evidence-highlight-pulse')
-        setTimeout(() => el.classList.remove('evidence-highlight-pulse'), 3000)
+        const clear = () => {
+          window.clearTimeout(timer)
+          el.classList.remove('evidence-highlight-pulse')
+          clearHighlight.current = null
+        }
+        const timer = window.setTimeout(clear, 3000)
+        clearHighlight.current = clear
         return
       }
     }
@@ -87,7 +114,7 @@ function PublicationPage() {
           <button
             type="button"
             className={`evidence-drawer-toggle ${evidenceDrawerOpen ? 'active' : ''}`}
-            onClick={() => setEvidenceDrawerOpen((prev) => !prev)}
+            onClick={() => setEvidenceOpenFor(evidenceDrawerOpen ? null : pageKey)}
             aria-expanded={evidenceDrawerOpen}
             aria-controls="publication-evidence-drawer"
             aria-label={`Evidence drawer (${evidenceCount})`}
@@ -126,16 +153,12 @@ function PublicationPage() {
         {hasEvidence && (
           <>
             {evidenceDrawerOpen && (
-              <div
-                className="publication-drawer-backdrop"
-                onClick={() => setEvidenceDrawerOpen(false)}
-                aria-hidden="true"
-              />
+              <div className="publication-drawer-backdrop" onClick={closeEvidenceDrawer} aria-hidden="true" />
             )}
             <PublicationEvidenceDrawer
               evidence={content.evidence}
               isOpen={evidenceDrawerOpen}
-              onClose={() => setEvidenceDrawerOpen(false)}
+              onClose={closeEvidenceDrawer}
               onHighlightPassage={handleHighlightPassage}
             />
           </>

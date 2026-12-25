@@ -49,7 +49,7 @@ from sangam.chat_evidence import ChatEvidenceRepository, usable_zone
 from sangam.chat_models import CatalogModel, ChatModelCatalog
 from sangam.chat_profiles import ChatProfileService
 from sangam.chat_proposals import ChatProposalRepository, ChatProposalService
-from sangam.chat_runtime import BoundedChatAdmission
+from sangam.chat_runtime import BoundedChatAdmission, settle
 from sangam.chat_skills import ChatSkillService, SkillSummary
 from sangam.chat_store import SQLiteChatKitStore
 from sangam.chat_tools import ChatToolset
@@ -554,10 +554,11 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             )
         )
         try:
-            run_id = await asyncio.shield(begin_task)
+            run_id = await settle(begin_task)
         except asyncio.CancelledError:
-            run_id = await begin_task
-            await self.admission.run_sync(self.evidence.complete_run, run_id, status="cancelled")
+            await self.admission.run_sync(
+                self.evidence.complete_run, begin_task.result(), status="cancelled"
+            )
             raise
         request_context = replace(request_context, run_id=run_id)
         agent_context = AgentContext(
@@ -649,13 +650,15 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                     stream_failed = True
                 yield event
         except (asyncio.CancelledError, GeneratorExit):
-            if result is not None:
-                result.cancel()
-                async for _event in result.stream_events():
-                    pass
-            await asyncio.shield(
-                self.admission.run_sync(self.evidence.complete_run, run_id, status="cancelled")
-            )
+            try:
+                if result is not None:
+                    result.cancel()
+                    async for _event in result.stream_events():
+                        pass
+            finally:
+                await self.admission.run_sync(
+                    self.evidence.complete_run, run_id, status="cancelled"
+                )
             raise
         except Exception as error:
             await self.admission.run_sync(
@@ -688,17 +691,19 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
                 error_class="stream_error" if stream_failed else None,
             )
 
-    def cancel_run(self, principal: Principal, *, thread_id: str) -> str | None:
-        """Stop the thread's newest run and cancel its effects, in one transaction."""
+    def cancel_run(
+        self, principal: Principal, *, thread_id: str, run_id: str | None = None
+    ) -> str | None:
+        """Stop one run, or the thread's newest, and cancel what it left for review."""
         with self.evidence.database.transaction() as connection:
             cancellable = self.effects.cancellable_run_ids(connection, thread_id)
-            run_id = self.evidence.request_cancel(
-                principal, thread_id=thread_id, cancellable_run_ids=cancellable
+            cancelled = self.evidence.request_cancel(
+                principal, thread_id=thread_id, cancellable_run_ids=cancellable, run_id=run_id
             )
-            if run_id is not None:
-                self.effects.cancel_pending(run_id)
-                self.proposals.cancel_pending(run_id)
-            return run_id
+            if cancelled is not None:
+                self.effects.cancel_pending(cancelled)
+                self.proposals.cancel_pending(cancelled)
+            return cancelled
 
     async def _compact_task(
         self, thread_id: str, context: ChatRequestContext, model_id: str, connection_id: str

@@ -9,6 +9,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from functools import wraps
 from pathlib import PurePosixPath
 from typing import Concatenate, Protocol
@@ -125,6 +126,53 @@ def _require_revision(current: Document, expected_revision_id: str) -> None:
                 "current_revision_id": current.current_revision_id,
             },
         )
+
+
+class DocumentState(StrEnum):
+    """Where one document is in its lifecycle, derived from its path and trash flag."""
+
+    DRAFT = "draft"
+    LIVE = "live"
+    TRASHED = "trashed"
+
+
+_OPERATION_SOURCES: dict[str, frozenset[DocumentState]] = {
+    "update": frozenset({DocumentState.DRAFT, DocumentState.LIVE}),
+    "reconcile": frozenset({DocumentState.LIVE}),
+    "materialize": frozenset({DocumentState.DRAFT}),
+    "move": frozenset({DocumentState.LIVE}),
+    "delete": frozenset({DocumentState.DRAFT, DocumentState.LIVE}),
+    "restore": frozenset(DocumentState),
+}
+
+
+def document_state(document: DocumentSummary) -> DocumentState:
+    """Name the lifecycle state a stored document is in."""
+    if document.deleted:
+        return DocumentState.TRASHED
+    return DocumentState.DRAFT if document.path is None else DocumentState.LIVE
+
+
+def require_transition(
+    current: Document, operation: str, *, destination: str | None = None
+) -> None:
+    """Refuse an operation that the document's lifecycle state does not allow.
+
+    Call this after the idempotency replay check, on a row read under the document
+    lock. A replayed request legitimately finds the state its first attempt produced.
+    """
+    state = document_state(current)
+    if state not in _OPERATION_SOURCES[operation]:
+        if state is DocumentState.TRASHED:
+            raise NotFoundError(f"Document is deleted: {current.document_id}")
+        if operation == "materialize":
+            raise ConflictError(
+                "Document is already materialized",
+                details={"document_id": current.document_id, "current_path": current.path},
+            )
+        raise ValidationError(f"Unmaterialized documents must be materialized before a {operation}")
+    if operation == "move" and destination == current.path:
+        raise ValidationError("A document cannot be moved to its current path")
 
 
 def append_fingerprint(
@@ -350,7 +398,10 @@ class DocumentService:
                 "trust_level": trust_level,
             }
         )
-        with self.database.transaction() as connection:
+        with (
+            self.mutations.document(document_id),
+            self.database.transaction() as connection,
+        ):
             duplicate = self.idempotency.mutation_record(
                 connection,
                 actor_id=actor_id,
@@ -362,7 +413,7 @@ class DocumentService:
                 row = connection.execute(
                     """
                     SELECT content_type, trust_level, trust_version
-                    FROM documents WHERE document_id = ?
+                    FROM documents WHERE document_id = ? AND deleted = 0
                     """,
                     (document_id,),
                 ).fetchone()
@@ -416,7 +467,7 @@ class DocumentService:
                     revision_id=current.current_revision_id,
                     path=current.path,
                 )
-        return self.get_document(document_id)
+            return self.get_document_in_connection(connection, document_id)
 
     def list_documents(self, *, include_deleted: bool = False) -> list[DocumentSummary]:
         """List every document without its content, which can be large for a whole workspace."""
@@ -595,6 +646,68 @@ class DocumentService:
         ):
             self._finish_materialization(document)
 
+    @staticmethod
+    def path_obstruction(
+        connection: sqlite3.Connection, path: str, *, document_id: str | None = None
+    ) -> str | None:
+        """Say what already occupies a path, or return None when a document may take it.
+
+        Paths are unique across live and trashed documents, so a trashed document
+        still holds its path until it is restored and moved.
+        """
+        holder = connection.execute(
+            "SELECT deleted FROM documents WHERE path = ? AND document_id IS NOT ?",
+            (path, document_id),
+        ).fetchone()
+        if holder is not None:
+            if holder["deleted"]:
+                return f"A document in Trash still holds that path: {path}"
+            return f"A document already uses that path: {path}"
+        if connection.execute("SELECT 1 FROM folders WHERE path = ?", (path,)).fetchone():
+            return f"Destination path conflicts with a folder: {path}"
+        return None
+
+    def _claim_path(self, connection: sqlite3.Connection, path: str, *, document_id: str) -> None:
+        """Reserve a text document's path in its committing transaction."""
+        if obstruction := self.path_obstruction(connection, path, document_id=document_id):
+            raise ValidationError(obstruction)
+        self.organization.ensure_document_folder_hierarchy(connection, path)
+
+    @staticmethod
+    def _close_conflicts(
+        connection: sqlite3.Connection, document_id: str, *, path: str | None = None
+    ) -> None:
+        """Resolve reconciliation conflicts that a committed document change made obsolete.
+
+        ``path`` also closes an unknown-file conflict there, because the document now
+        owns that file.
+        """
+        connection.execute(
+            """
+            UPDATE reconciliation_conflicts SET status = 'resolved', resolved_at = ?
+            WHERE status = 'open'
+                AND (document_id = ? OR (conflict_type = 'unknown_file' AND path = ?))
+            """,
+            (utc_now(), document_id, path),
+        )
+
+    @staticmethod
+    def _revoke_reader_tokens(connection: sqlite3.Connection, document_id: str) -> None:
+        """Revoke unlisted links when their document is trashed.
+
+        The publication itself stays so a restore brings a public page back, but an
+        old unlisted link must be issued again before it can open a restored document.
+        """
+        connection.execute(
+            """
+            UPDATE publication_tokens SET revoked_at = ?
+            WHERE revoked_at IS NULL AND publication_id IN (
+                SELECT publication_id FROM publications WHERE document_id = ?
+            )
+            """,
+            (utc_now(), document_id),
+        )
+
     def create_document(
         self,
         *,
@@ -691,6 +804,8 @@ class DocumentService:
             revision_id = str(uuid.uuid4())
             content_hash = _content_hash(content)
             size_bytes = len(content.encode("utf-8"))
+            if normalized_path:
+                self._claim_path(connection, normalized_path, document_id=document_id)
             connection.execute(
                 """
                 INSERT INTO documents(
@@ -712,8 +827,6 @@ class DocumentService:
                     now,
                 ),
             )
-            if normalized_path:
-                self.organization.ensure_document_folder_hierarchy(connection, normalized_path)
             connection.execute(
                 """
                 INSERT INTO revisions(
@@ -824,7 +937,7 @@ class DocumentService:
                     raise RuntimeError(
                         f"{operation.capitalize()} failed and filesystem rollback failed"
                     ) from rollback_error
-            if isinstance(error, sqlite3.IntegrityError):
+            if isinstance(error, sqlite3.IntegrityError) and "documents.path" in str(error):
                 raise ValidationError("A document already uses that path") from error
             raise
         self._finish_if_current(document_id, revision_id)
@@ -862,9 +975,8 @@ class DocumentService:
 
             def write(connection: sqlite3.Connection) -> Written:
                 current = self.get_document_in_connection(connection, document_id)
+                require_transition(current, operation, destination=path)
                 _require_revision(current, expected_revision_id)
-                if current.deleted and operation != "restore":
-                    raise NotFoundError(f"Document is deleted: {document_id}")
                 next_content = current.content if content is None else content
                 self._validate_content_size(next_content)
                 next_title = current.title if title is None else title.strip()
@@ -875,6 +987,10 @@ class DocumentService:
                 else:
                     state = "pending"
                     file_hash = current.file_hash if current.path == next_path else None
+                if next_path and (current.path != next_path or current.deleted):
+                    self._claim_path(connection, next_path, document_id=document_id)
+                elif next_path:
+                    self.organization.ensure_document_folder_hierarchy(connection, next_path)
                 revision_id = self._insert_revision(
                     connection,
                     current,
@@ -883,8 +999,6 @@ class DocumentService:
                     operation=operation,
                     summary=summary,
                 )
-                if next_path:
-                    self.organization.ensure_document_folder_hierarchy(connection, next_path)
                 connection.execute(
                     """
                     UPDATE documents
@@ -906,6 +1020,10 @@ class DocumentService:
                         document_id,
                     ),
                 )
+                if next_deleted or operation == "reconcile" or next_path != current.path:
+                    self._close_conflicts(connection, document_id)
+                if next_deleted:
+                    self._revoke_reader_tokens(connection, document_id)
                 moved_from = current.path if current.path and current.path != next_path else None
                 return Written(revision_id, (moved_from,) if moved_from else ())
 
@@ -1111,10 +1229,8 @@ class DocumentService:
         destination_path = self._normalize_path(path or default_duplicate_path(source) or "")
         self._validate_path_type(destination_path, "application/pdf")
         with self.database.connection() as connection:
-            if connection.execute(
-                "SELECT 1 FROM documents WHERE path = ? AND deleted = 0", (destination_path,)
-            ).fetchone():
-                raise ValidationError("A document already uses that path")
+            if obstruction := self.path_obstruction(connection, destination_path):
+                raise ValidationError(obstruction)
         if self.workspace.is_document_file(destination_path):
             raise ValidationError("A document already uses that path")
         new_title = title.strip() if title and title.strip() else f"{source.title} copy"
@@ -1140,9 +1256,9 @@ class DocumentService:
         idempotency_key: str,
     ) -> Document:
         normalized_path = self._normalize_path(path)
-        current = self.get_document(document_id)
-        if current.content_type == "application/pdf":
-            raise ValidationError("PDFs are materialized when they are imported")
+        current = self._require_text_document(
+            document_id, "PDFs are materialized when they are imported"
+        )
         self._validate_path_type(normalized_path, current.content_type)
         return self._append_revision(
             document_id=document_id,
@@ -1167,10 +1283,8 @@ class DocumentService:
         idempotency_key: str,
     ) -> Document:
         normalized_path = self._normalize_path(path)
-        current = self.get_document(document_id)
+        current = self.get_document(document_id, include_deleted=True)
         self._validate_path_type(normalized_path, current.content_type)
-        if not current.path:
-            raise ValidationError("Unmaterialized documents must be materialized before moving")
         if current.content_type == "application/pdf":
             return self._move_pdf_document(
                 document_id=document_id,
@@ -1204,26 +1318,29 @@ class DocumentService:
         idempotency_key: str,
     ) -> Document:
         current = self.get_document(document_id, include_deleted=True)
+        verified = False
 
         def prepare(connection: sqlite3.Connection, current: Document) -> FileStep:
+            nonlocal verified
+            require_transition(current, "move", destination=path)
             _require_revision(current, expected_revision_id)
-            if current.deleted:
-                raise NotFoundError(f"Document is deleted: {document_id}")
-            if current.path == path:
-                raise ValidationError("A document cannot be moved to its current path")
             if not current.path:
                 raise ValidationError("Unmaterialized documents must be materialized before moving")
-            existing = connection.execute(
-                "SELECT document_id FROM documents WHERE path = ? AND deleted = 0", (path,)
-            ).fetchone()
-            if existing and existing["document_id"] != document_id:
-                raise ConflictError(f"A document already uses that path: {path}")
-            if connection.execute("SELECT 1 FROM folders WHERE path = ?", (path,)).fetchone():
-                raise ConflictError(f"Destination path conflicts with a folder: {path}")
+            if obstruction := self.path_obstruction(connection, path, document_id=document_id):
+                raise ConflictError(obstruction)
             old_path = current.path
             source_exists = self.workspace.is_document_file(old_path)
-            if source_exists and self.workspace.is_document_file(path):
+            destination_exists = self.workspace.is_document_file(path)
+            if source_exists and destination_exists:
                 raise ConflictError(f"A workspace file already exists at that path: {path}")
+            if source_exists or destination_exists:
+                present_path = old_path if source_exists else path
+                verified = self.workspace.binary_hash(present_path) == current.content_hash
+            if destination_exists and not verified:
+                raise ConflictError(
+                    f"The workspace file at that path is not this PDF: {path}",
+                    details={"expected_hash": current.content_hash},
+                )
 
             def apply() -> None:
                 if source_exists:
@@ -1241,6 +1358,16 @@ class DocumentService:
 
         def write(connection: sqlite3.Connection) -> Written:
             self.organization.ensure_document_folder_hierarchy(connection, path)
+            if verified:
+                self._close_conflicts(connection, document_id, path=path)
+            else:
+                connection.execute(
+                    """
+                    UPDATE reconciliation_conflicts SET path = ?
+                    WHERE status = 'open' AND document_id = ?
+                    """,
+                    (path, document_id),
+                )
             return self._commit_pdf_head(
                 connection,
                 document_id=document_id,
@@ -1248,8 +1375,12 @@ class DocumentService:
                 operation="move",
                 summary=summary or f"Moved to {path}",
                 actor_id=actor_id,
-                assignments="path = ?, materialization_state = 'clean', file_hash = content_hash",
-                parameters=(path,),
+                assignments="path = ?, materialization_state = ?, file_hash = ?",
+                parameters=(
+                    path,
+                    "clean" if verified else "conflict",
+                    current.content_hash if verified else None,
+                ),
             )
 
         with self.mutations.paths(current.path, path), self.mutations.document(document_id):
@@ -1280,7 +1411,7 @@ class DocumentService:
         actor_id: str,
         idempotency_key: str,
     ) -> Document:
-        current = self.get_document(document_id)
+        current = self.get_document(document_id, include_deleted=True)
         if current.content_type == "application/pdf":
             return self._delete_pdf_document(
                 document_id=document_id,
@@ -1316,9 +1447,8 @@ class DocumentService:
 
         def prepare(connection: sqlite3.Connection, current: Document) -> FileStep:
             del connection
+            require_transition(current, "delete")
             _require_revision(current, expected_revision_id)
-            if current.deleted:
-                raise NotFoundError(f"Document is deleted: {document_id}")
             if not current.path:
                 raise ValidationError("Unmaterialized documents cannot be moved to trash")
             path = current.path
@@ -1345,6 +1475,7 @@ class DocumentService:
             return FileStep(apply=apply, undo=undo)
 
         def write(connection: sqlite3.Connection) -> Written:
+            self._close_conflicts(connection, document_id)
             return self._commit_pdf_head(
                 connection,
                 document_id=document_id,
@@ -1604,15 +1735,8 @@ class DocumentService:
             if not current.path:
                 raise ValidationError("Cannot restore a document without a path")
             path = current.path
-            existing = connection.execute(
-                "SELECT document_id FROM documents WHERE path = ? AND deleted = 0", (path,)
-            ).fetchone()
-            if existing and existing["document_id"] != document_id:
-                raise ConflictError(f"Cannot restore document: path is occupied: {path}")
-            if connection.execute("SELECT 1 FROM folders WHERE path = ?", (path,)).fetchone():
-                raise ConflictError(
-                    f"Cannot restore document: path conflicts with a folder: {path}"
-                )
+            if obstruction := self.path_obstruction(connection, path, document_id=document_id):
+                raise ConflictError(f"Cannot restore document: {obstruction}")
             if self.workspace.is_document_file(path):
                 raise ConflictError(f"Cannot restore document: path is occupied: {path}")
             if not self.workspace.has_trashed_document(document_id):
@@ -1718,6 +1842,7 @@ class DocumentService:
                     (file_hash, document.document_id, document.current_revision_id),
                 )
                 if updated.rowcount == 1:
+                    self._close_conflicts(connection, document.document_id, path=document.path)
                     self.database.set_audit_target(
                         resource_id=document.document_id,
                         revision_id=document.current_revision_id,

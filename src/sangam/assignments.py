@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from threading import RLock
@@ -32,6 +33,30 @@ from sangam.schemas import AddProjectDocument, ChatProposal
 from sangam.security import Principal
 
 logger = logging.getLogger(__name__)
+
+AssignmentStatus = Literal[
+    "queued", "running", "paused", "stopped", "completed", "failed", "exhausted"
+]
+ControlAction = Literal["steer", "pause", "resume", "stop"]
+
+CONTROL_TRANSITIONS: dict[ControlAction, dict[AssignmentStatus, AssignmentStatus]] = {
+    "pause": {"queued": "paused", "running": "paused"},
+    "resume": {"paused": "queued", "failed": "queued"},
+    "stop": {"queued": "stopped", "running": "stopped", "paused": "stopped", "failed": "stopped"},
+    "steer": {
+        "queued": "queued",
+        "running": "running",
+        "paused": "paused",
+        "completed": "queued",
+        "failed": "queued",
+    },
+}
+CONTROL_REFUSALS: dict[ControlAction, str] = {
+    "pause": "Only queued or running assignments can pause",
+    "resume": "Only paused or failed assignments can resume",
+    "stop": "A completed assignment cannot be stopped",
+    "steer": "This assignment cannot be steered",
+}
 
 
 class StrictModel(BaseModel):
@@ -77,13 +102,21 @@ class Source(StrictModel):
     truncated: bool = False
 
 
+class AssignmentUsage(StrictModel):
+    """Usage totals that a child assignment has already added to its parent."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    consumed_budget_cents: int = 0
+
+
 class Assignment(StrictModel):
     assignment_id: str
     project_id: str | None
     actor_id: str
     token_id: str | None = None
     thread_id: str
-    status: Literal["queued", "running", "paused", "stopped", "completed", "failed", "exhausted"]
+    status: AssignmentStatus
     instructions: str
     document_ids: list[str]
     max_steps: int
@@ -111,13 +144,22 @@ class Assignment(StrictModel):
     parent_assignment_id: str | None = None
     max_budget_cents: int | None = None
     consumed_budget_cents: int = 0
+    usage_reported_to_parent: AssignmentUsage | None = None
     error: str | None = None
     created_at: str
     updated_at: str
 
+    def usage(self) -> AssignmentUsage:
+        """Copy the current totals."""
+        return AssignmentUsage(
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens,
+            consumed_budget_cents=self.consumed_budget_cents,
+        )
+
 
 class AssignmentControl(StrictModel):
-    action: Literal["steer", "pause", "resume", "stop"]
+    action: ControlAction
     content: str = Field(default="", max_length=4000)
 
 
@@ -190,18 +232,44 @@ class AssignmentService:
                 ),
             )
 
+    def _update(
+        self, assignment_id: str, change: Callable[[Assignment], None]
+    ) -> Assignment | None:
+        """Apply one change to the latest stored row, so no concurrent write is lost.
+
+        Returns the saved row, or None when the assignment was deleted. A change that
+        raises saves nothing.
+        """
+        with self._control_lock, self.database.transaction() as conn:
+            row = conn.execute(
+                "SELECT data_json FROM assignments WHERE assignment_id=?", (assignment_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            current = Assignment.model_validate_json(row["data_json"])
+            change(current)
+            self._save(current)
+            return current
+
     def _progress(self, assignment: Assignment) -> bool:
-        """Save an execution checkpoint without replacing acknowledged control state."""
-        with self.database.transaction():
-            principal = Principal.trusted_human(
-                actor_id=assignment.actor_id,
-                display_name="Owner",
-                operation_id=assignment.assignment_id,
-            )
-            current = self.get(principal, assignment.assignment_id)
-            assignment.status = current.status
-            self._save(assignment)
-            return current.status == "running"
+        """Record the worker's attempt on a running assignment, and say whether it may go on.
+
+        Only the fields that the worker alone writes are copied. Controls, children and
+        token totals keep their stored values.
+        """
+
+        def record(current: Assignment) -> None:
+            if current.status != "running":
+                return
+            current.steps = assignment.steps
+            current.sources = assignment.sources
+            current.consumed_input = assignment.consumed_input
+            current.target_revision_id = assignment.target_revision_id
+            current.attempt_started_at = assignment.attempt_started_at
+            current.run_id = assignment.run_id
+
+        current = self._update(assignment.assignment_id, record)
+        return current is not None and current.status == "running"
 
     def get(self, principal: Principal, assignment_id: str) -> Assignment:
         AuthorizationPolicy.require_administrator(principal)
@@ -274,7 +342,7 @@ class AssignmentService:
                 "reviewed_content": reviewed_content,
             }
         )
-        with self.database.transaction() as conn:
+        with self._control_lock, self.database.transaction() as conn:
             previous = conn.execute(
                 "SELECT request_digest, data_json FROM assignments "
                 "WHERE actor_id=? AND request_key=?",
@@ -404,8 +472,22 @@ class AssignmentService:
         )
 
     def control(
-        self, principal: Principal, assignment_id: str, action: str, content: str, key: str
+        self,
+        principal: Principal,
+        assignment_id: str,
+        action: ControlAction,
+        content: str,
+        key: str,
     ) -> Assignment:
+        """Apply one owner control. CONTROL_TRANSITIONS decides which are allowed.
+
+        Pause and stop reach unfinished children. Resume does not: a child may have been
+        paused for its own reasons, so the owner resumes each one. Work resumed or
+        steered after a failure starts a new attempt inside the remaining budget.
+
+        A child that completed before reported usage was stored has already added all of
+        its totals to its parent, so restarting it records them first.
+        """
         with self._control_lock, self.database.transaction() as conn:
             assignment = self.get(principal, assignment_id)
             previous = conn.execute(
@@ -421,40 +503,30 @@ class AssignmentService:
                 raise ConflictError("Stopped or exhausted assignments cannot resume")
             if action == "steer" and not content.strip():
                 raise ValidationError("Steering requires instructions")
-            if action == "resume" and assignment.status not in {"paused", "failed"}:
-                raise ConflictError("Only paused or failed assignments can resume")
-            if action in {"pause", "resume", "stop"}:
-                if action == "pause":
-                    if assignment.status not in {"queued", "running"}:
-                        raise ConflictError("Only queued or running assignments can pause")
-                    assignment.status = "paused"
-                    assignment.working_on = "Paused by user"
-                elif action == "resume":
-                    assignment.status = "queued"
-                    assignment.working_on = "Queued to resume"
-                    if assignment.refresh_proposal_id:
-                        assignment.result = None
-                else:
-                    assignment.status = "stopped"
-                    assignment.working_on = "Stopped"
-                    assignment.error = None
-                for child_id in assignment.child_assignments:
-                    try:
-                        child = self.get(principal, child_id)
-                        if child.status in {"queued", "running"}:
-                            child.status = "paused" if action == "pause" else "stopped"
-                            child.working_on = (
-                                "Paused by parent" if action == "pause" else "Stopped by parent"
-                            )
-                            self._save(child)
-                    except NotFoundError:
-                        pass
-            elif action == "steer":
-                if assignment.status in {"completed", "failed"}:
-                    assignment.status = "queued"
+            previous_status = assignment.status
+            target = CONTROL_TRANSITIONS[action].get(previous_status)
+            if target is None:
+                raise ConflictError(CONTROL_REFUSALS[action])
+            assignment.status = target
+            if previous_status == "completed" and assignment.usage_reported_to_parent is None:
+                assignment.usage_reported_to_parent = assignment.usage()
+            if previous_status in {"completed", "failed"}:
+                assignment.error = None
+                if target == "queued":
                     assignment.result = None
+            if action == "pause":
+                assignment.working_on = "Paused by user"
+            elif action == "resume":
+                assignment.working_on = "Queued to resume"
+                if assignment.refresh_proposal_id:
+                    assignment.result = None
+            elif action == "stop":
+                assignment.working_on = "Stopped"
+            else:
                 assignment.needs_judgment = None
                 assignment.working_on = f"Steered: {content[:100]}"
+            if action in {"pause", "stop"}:
+                self._propagate(principal, assignment, action)
             conn.execute(
                 "INSERT INTO assignment_inputs(assignment_id,request_key,kind,content,created_at) "
                 "VALUES (?,?,?,?,?)",
@@ -465,8 +537,22 @@ class AssignmentService:
                 self.projects._audit(principal, "assignment:" + action, assignment.project_id)
             return assignment
 
+    def _propagate(self, principal: Principal, parent: Assignment, action: ControlAction) -> None:
+        """Pause or stop every unfinished descendant that the control applies to."""
+        for child_id in parent.child_assignments:
+            try:
+                child = self.get(principal, child_id)
+            except NotFoundError:
+                continue
+            target = CONTROL_TRANSITIONS[action].get(child.status)
+            if target is not None and child.status != "failed":
+                child.status = target
+                child.working_on = "Paused by parent" if action == "pause" else "Stopped by parent"
+                self._save(child)
+            self._propagate(principal, child, action)
+
     def recover(self) -> None:
-        with self.database.transaction() as conn:
+        with self._control_lock, self.database.transaction() as conn:
             rows = conn.execute(
                 "SELECT data_json FROM assignments WHERE status IN ('running','queued') "
                 "OR json_extract(data_json, '$.attempt_started_at') IS NOT NULL"
@@ -474,13 +560,9 @@ class AssignmentService:
             for row in rows:
                 assignment = Assignment.model_validate_json(row["data_json"])
                 if assignment.run_id and assignment.attempt_started_at:
-                    run = conn.execute(
-                        "SELECT status FROM chat_runs WHERE run_id=?", (assignment.run_id,)
-                    ).fetchone()
-                    if run and run["status"] == "running":
-                        self.chat.evidence.complete_run(
-                            assignment.run_id, status="failed", error_class="server_interrupted"
-                        )
+                    self.chat.evidence.complete_run(
+                        assignment.run_id, status="failed", error_class="server_interrupted"
+                    )
                 if assignment.attempt_started_at:
                     assignment.elapsed_seconds += max(
                         0,
@@ -497,7 +579,7 @@ class AssignmentService:
                 self._save(assignment)
 
     def claim(self) -> Assignment | None:
-        with self.database.transaction() as conn:
+        with self._control_lock, self.database.transaction() as conn:
             row = conn.execute(
                 "SELECT data_json FROM assignments WHERE status='queued' "
                 "ORDER BY created_at LIMIT 1"
@@ -556,7 +638,7 @@ class AssignmentService:
                 (assignment.assignment_id,),
             ).fetchall()
         text = assignment.instructions + "\n" + "\n".join(row["content"] for row in inputs)
-        return sources, text, inputs[-1][["input_id"]] if inputs else 0
+        return sources, text, inputs[-1]["input_id"] if inputs else 0
 
     def validate_result(
         self, principal: Principal, assignment: Assignment, result: ReviewResult
@@ -781,6 +863,11 @@ class AssignmentService:
             raise
 
     def commit_result(self, assignment_id: str) -> None:
+        """Publish a running assignment's stored result. Controls wait until it settles.
+
+        A child can complete again after steering, so each completion adds only the usage
+        that its parent has not received.
+        """
         with self._control_lock:
             with self.database.connection() as conn:
                 row = conn.execute(
@@ -879,20 +966,38 @@ class AssignmentService:
             assignment.status = "completed"
             assignment.working_on = None
             assignment.error = None
-            if assignment.parent_assignment_id:
-                try:
-                    parent = self.get(principal, assignment.parent_assignment_id)
-                    parent.consumed_budget_cents += assignment.consumed_budget_cents
-                    parent.input_tokens += assignment.input_tokens
-                    parent.output_tokens += assignment.output_tokens
-                    self._save(parent)
-                except NotFoundError:
-                    pass
-            self._save(assignment)
+
+            usage = assignment.usage()
+            reported = assignment.usage_reported_to_parent or AssignmentUsage()
+
+            def roll_up(parent: Assignment) -> None:
+                parent.input_tokens += usage.input_tokens - reported.input_tokens
+                parent.output_tokens += usage.output_tokens - reported.output_tokens
+                parent.consumed_budget_cents += (
+                    usage.consumed_budget_cents - reported.consumed_budget_cents
+                )
+
+            with self.database.transaction():
+                if assignment.parent_assignment_id:
+                    self._update(assignment.parent_assignment_id, roll_up)
+                    assignment.usage_reported_to_parent = usage
+                self._save(assignment)
 
     async def execute(self, assignment: Assignment) -> None:
+        """Run one attempt of a claimed assignment.
+
+        The claimed copy only feeds the model. Every write goes through ``_update``, so a
+        control, child or token total saved during inference survives.
+        """
         started = time.monotonic()
-        starting_elapsed = assignment.elapsed_seconds
+        attempt_recorded = False
+
+        def record_attempt(current: Assignment) -> None:
+            nonlocal attempt_recorded
+            current.elapsed_seconds += time.monotonic() - started
+            current.attempt_started_at = None
+            attempt_recorded = True
+
         try:
             if assignment.result is not None:
                 await self.chat.admission.run_sync(self.commit_result, assignment.assignment_id)
@@ -901,8 +1006,12 @@ class AssignmentService:
                 assignment.steps >= assignment.max_steps
                 or assignment.elapsed_seconds >= assignment.max_seconds
             ):
-                assignment.status = "exhausted"
-                await self.chat.admission.run_sync(self._save, assignment)
+
+                def exhaust(current: Assignment) -> None:
+                    if current.status == "running":
+                        current.status = "exhausted"
+
+                await self.chat.admission.run_sync(self._update, assignment.assignment_id, exhaust)
                 return
             principal = self._principal(assignment)
             sources, instructions, consumed = await self.chat.admission.run_sync(
@@ -927,56 +1036,34 @@ class AssignmentService:
                 result, input_tokens, output_tokens = await self.generate(
                     assignment, sources, instructions
                 )
-            assignment.elapsed_seconds += time.monotonic() - started
-            assignment.attempt_started_at = None
-            assignment.input_tokens += input_tokens
-            assignment.output_tokens += output_tokens
-            assignment.result = result
 
-            def checkpoint() -> None:
-                with self.database.transaction():
-                    try:
-                        current = self.get(principal, assignment.assignment_id)
-                    except NotFoundError:
-                        return
-                    assignment.status = current.status
-                    self.validate_result(principal, assignment, result)
-                    self._save(assignment)
+            def record_usage(current: Assignment) -> None:
+                record_attempt(current)
+                current.input_tokens += input_tokens
+                current.output_tokens += output_tokens
 
-            await self.chat.admission.run_sync(checkpoint)
+            def checkpoint(current: Assignment) -> None:
+                resumed = current.status == "queued" and not current.refresh_proposal_id
+                if current.status == "running" or resumed:
+                    self.validate_result(principal, current, result)
+                    current.result = result
+
+            await self.chat.admission.run_sync(self._update, assignment.assignment_id, record_usage)
+            await self.chat.admission.run_sync(self._update, assignment.assignment_id, checkpoint)
             await self.chat.admission.run_sync(self.commit_result, assignment.assignment_id)
         except Exception as error:  # noqa: BLE001
 
-            def failed(failure: Exception = error) -> None:
-                principal = Principal.trusted_human(
-                    actor_id=assignment.actor_id,
-                    display_name="Owner",
-                    operation_id=assignment.assignment_id,
+            def failed(current: Assignment, failure: Exception = error) -> None:
+                if not attempt_recorded:
+                    record_attempt(current)
+                if current.status != "running":
+                    return
+                current.status = "exhausted" if isinstance(failure, TimeoutError) else "failed"
+                current.error = (
+                    failure.message if isinstance(failure, SangamError) else type(failure).__name__
                 )
-                with self.database.transaction():
-                    try:
-                        current = self.get(principal, assignment.assignment_id)
-                    except NotFoundError:
-                        return
-                    if current.status == "running":
-                        current.status = (
-                            "exhausted" if isinstance(failure, TimeoutError) else "failed"
-                        )
-                    current.error = (
-                        failure.message
-                        if isinstance(failure, SangamError)
-                        else type(failure).__name__
-                    )
-                    current.steps = max(current.steps, assignment.steps)
-                    current.elapsed_seconds = max(
-                        current.elapsed_seconds, starting_elapsed + time.monotonic() - started
-                    )
-                    current.attempt_started_at = None
-                    current.input_tokens = max(current.input_tokens, assignment.input_tokens)
-                    current.output_tokens = max(current.output_tokens, assignment.output_tokens)
-                    self._save(current)
 
-            await self.chat.admission.run_sync(failed)
+            await self.chat.admission.run_sync(self._update, assignment.assignment_id, failed)
 
     async def start(self) -> None:
         await self.chat.admission.run_sync(self.recover)

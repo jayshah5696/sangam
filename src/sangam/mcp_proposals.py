@@ -10,6 +10,7 @@ from sangam.access import writes
 from sangam.application import ApplicationServices
 from sangam.capabilities import Capability
 from sangam.errors import (
+    AuthenticationError,
     AuthorizationError,
     ConflictError,
     IdempotencyError,
@@ -156,6 +157,7 @@ class ProposalOperations:
             key,
             document_id,
             release_on=(
+                AuthenticationError,
                 AuthorizationError,
                 ConflictError,
                 IdempotencyError,
@@ -175,6 +177,7 @@ class ProposalOperations:
                 with self.state.database.transaction() as connection:
                     record_commit(connection)
             except (
+                AuthenticationError,
                 AuthorizationError,
                 ConflictError,
                 IdempotencyError,
@@ -211,7 +214,7 @@ class ProposalOperations:
                     elif (
                         not isinstance(operation, ApplyProposal)
                         or not reservation
-                        or reservation["apply_idempotency_key"] is None
+                        or reservation["apply_idempotency_key"] != key
                     ):
                         outcome = "rejected"
                 except SangamError:

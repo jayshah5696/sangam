@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import logging
+from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any, TypeVar
 
@@ -10,7 +11,28 @@ from starlette.requests import Request
 from sangam.chat_store import BoundedThreadRunner
 from sangam.errors import ServiceUnavailableError, ValidationError
 
+logger = logging.getLogger(__name__)
 T = TypeVar("T")
+
+
+async def settle[R](work: Awaitable[R]) -> R:
+    """Wait for work that must finish, then deliver any cancellation received meanwhile.
+
+    Repeated cancellations never abandon the work. Its own failure is dropped when the
+    caller was cancelled, because the cancellation is what propagates.
+    """
+    task = asyncio.ensure_future(work)
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as error:
+            cancelled = error
+    if cancelled is not None:
+        if not task.cancelled():
+            task.exception()
+        raise cancelled
+    return task.result()
 
 
 class ChatAdmissionLease:
@@ -24,7 +46,7 @@ class ChatAdmissionLease:
         if self._released:
             return
         self._released = True
-        await self._admission._release()
+        await asyncio.shield(self._admission._release())
 
 
 class BoundedChatAdmission:
@@ -84,21 +106,24 @@ class BoundedChatAdmission:
             self._condition.notify_all()
 
     async def run_sync(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-        call = partial(func, *args, **kwargs)
-        task = asyncio.create_task(self._workers.run(call))
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            try:
-                await task
-            finally:
-                raise
+        return await settle(self._workers.run(partial(func, *args, **kwargs)))
 
     async def close(self, timeout: float = 35.0) -> None:  # noqa: ASYNC109
+        """Refuse new requests, let admitted ones finish, then stop the workers.
+
+        A request that outlasts the deadline is refused at its next database step.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
         async with self._condition:
             self._closing = True
             self._condition.notify_all()
-        await self._workers.close(timeout=timeout)
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await self._condition.wait_for(lambda: self._active == 0)
+            except TimeoutError:
+                logger.warning("Chat shutdown left %d requests unfinished", self._active)
+        await self._workers.close(timeout=max(1.0, deadline - loop.time()))
 
     @staticmethod
     def _overloaded(message: str) -> ServiceUnavailableError:

@@ -199,6 +199,8 @@ export function DurableEffectStatus({
 }
 
 export interface ChatEffectTrayProps {
+  /** Opening the history belongs to one thread, so another thread starts with it closed. */
+  threadId?: string | null
   attentionEffects: ChatEffect[]
   summary?: ChatEffectsSummary
   resumingEffectId: string | null
@@ -216,6 +218,7 @@ export interface ChatEffectTrayProps {
 }
 
 export function ChatEffectTray({
+  threadId = null,
   attentionEffects,
   summary,
   resumingEffectId,
@@ -234,9 +237,17 @@ export function ChatEffectTray({
   const [isOpen, setIsOpen] = useState(false)
   const disclosureRef = useRef<HTMLButtonElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const focusTimerRef = useRef<number | undefined>(undefined)
   const announcedFailureIdsRef = useRef<Set<string>>(new Set())
   const [announcement, setAnnouncement] = useState<string>('')
   const headingId = useId()
+
+  /** Move focus after the dismissed row leaves the tray. */
+  const focusSoon = useCallback((focus: () => void) => {
+    window.clearTimeout(focusTimerRef.current)
+    focusTimerRef.current = window.setTimeout(focus, 50)
+  }, [])
+  useEffect(() => () => window.clearTimeout(focusTimerRef.current), [])
 
   useEffect(() => {
     const unannounced = attentionEffects.filter(
@@ -313,7 +324,7 @@ export function ChatEffectTray({
       const currentIndex = sortedAttention.findIndex((e) => e.effect_id === effect.effect_id)
       const nextEffect = sortedAttention[currentIndex + 1] ?? sortedAttention[currentIndex - 1]
       onDismiss(effect)
-      setTimeout(() => {
+      focusSoon(() => {
         if (nextEffect) {
           const nextElement = containerRef.current?.querySelector<HTMLButtonElement>(
             `[data-effect-id="${nextEffect.effect_id}"] button`,
@@ -324,19 +335,17 @@ export function ChatEffectTray({
           }
         }
         disclosureRef.current?.focus()
-      }, 50)
+      })
     },
-    [sortedAttention, onDismiss],
+    [focusSoon, sortedAttention, onDismiss],
   )
 
   const handleClearResolved = useCallback(() => {
     if (onClearResolved) {
       onClearResolved()
-      setTimeout(() => {
-        disclosureRef.current?.focus()
-      }, 50)
+      focusSoon(() => disclosureRef.current?.focus())
     }
-  }, [onClearResolved])
+  }, [focusSoon, onClearResolved])
 
   if (totalAttention === 0 && totalHistory === 0) {
     return null
@@ -402,6 +411,7 @@ export function ChatEffectTray({
       )}
       {totalHistory > 0 && (
         <details
+          key={threadId ?? 'new-thread'}
           className="chat-effect-stack chat-effect-history-section"
           onToggle={(e) => {
             // SAFETY: target is the HTMLDetailsElement onToggle event

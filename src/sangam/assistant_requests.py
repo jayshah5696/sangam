@@ -3,9 +3,11 @@
 import asyncio
 import json
 import logging
+import sqlite3
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -25,7 +27,7 @@ from sangam.access import reads, writes
 from sangam.capabilities import Capability
 from sangam.chat import SangamChatServer
 from sangam.chat_context import ChatRequestContext
-from sangam.chat_runtime import ChatAdmissionLease
+from sangam.chat_runtime import ChatAdmissionLease, settle
 from sangam.config import Settings
 from sangam.db import utc_now
 from sangam.errors import ConflictError, NotFoundError, ValidationError
@@ -45,6 +47,7 @@ logger = logging.getLogger(__name__)
 _EVENT: TypeAdapter[ThreadStreamEvent] = TypeAdapter(ThreadStreamEvent)
 _JSON = TypeAdapter(dict[str, JsonValue])
 _SOURCES = TypeAdapter(list[AssistantSource])
+_SHUTTING_DOWN = "Assistant requests are shutting down. Retry the same key later."
 
 
 def submission_fingerprint(query: SubmitAssistant) -> str:
@@ -130,8 +133,23 @@ class AssistantRequests:
         self.chat, self.identity, self.settings = chat, identity, settings
         self.database = chat.evidence.database
         self.tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self.launched: set[asyncio.Task[None]] = set()
         self.accepting: set[asyncio.Task[AssistantResult]] = set()
+        self.threads: set[asyncio.Task[Any]] = set()
         self.closing = False
+
+    async def storage[**P, R](
+        self, operation: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs
+    ) -> R:
+        """Run storage work on a thread that stays tracked when its caller is cancelled."""
+        task = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+        self.threads.add(task)
+        task.add_done_callback(self.threads.discard)
+        return await asyncio.shield(task)
+
+    def unfinished(self) -> set[asyncio.Task[Any]]:
+        """Storage threads, and acceptances that can still start one, for shutdown to await."""
+        return self.threads | self.accepting
 
     def authority(self, principal: Principal, *, inference: bool = False) -> Principal:
         current = self.identity.reauthorize(principal)
@@ -230,6 +248,41 @@ class AssistantRequests:
             resource_id=query.request_key,
         )
 
+    @staticmethod
+    def run_for(connection: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+        """The run that answered this request's own message."""
+        run = connection.execute(
+            "SELECT run_id FROM chat_runs WHERE thread_id=? AND user_item_id=? "
+            "ORDER BY started_at DESC LIMIT 1",
+            (row["conversation_id"], row["user_item_id"]),
+        ).fetchone()
+        return run["run_id"] if run else None
+
+    @staticmethod
+    def unattached_run(connection: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+        """The likely run of a request that ended before its message was recorded.
+
+        It is the actor's first run in the conversation during the request that no other
+        request owns. Use it to report, never to cancel.
+        """
+        if row["user_item_id"] is not None:
+            return None
+        run = connection.execute(
+            "SELECT run_id FROM chat_runs r WHERE r.thread_id=? AND r.actor_id=? "
+            "AND r.started_at >= ? AND (? IS NULL OR r.started_at <= ?) "
+            "AND NOT EXISTS (SELECT 1 FROM assistant_requests other "
+            "WHERE other.conversation_id=r.thread_id AND other.user_item_id=r.user_item_id) "
+            "ORDER BY r.started_at LIMIT 1",
+            (
+                row["conversation_id"],
+                row["actor_id"],
+                row["created_at"],
+                row["finished_at"],
+                row["finished_at"],
+            ),
+        ).fetchone()
+        return run["run_id"] if run else None
+
     def _get(self, principal: Principal, query: GetAssistant) -> AssistantResult:
         self.authorize(principal, query.request_key)
         with self.database.connection() as connection:
@@ -237,12 +290,10 @@ class AssistantRequests:
                 "SELECT * FROM assistant_requests WHERE actor_id=? AND request_key=?",
                 (principal.actor_id, query.request_key),
             ).fetchone()
-            run = connection.execute(
-                "SELECT run_id FROM chat_runs WHERE thread_id=? AND user_item_id=? "
-                "ORDER BY started_at DESC LIMIT 1",
-                (row["conversation_id"], row["user_item_id"]),
-            ).fetchone()
-            run_id = run["run_id"] if run else None
+            run_id = self.run_for(connection, row) or self.unattached_run(connection, row)
+        if run_id is not None:
+            self.chat.effects.expire_overdue("run_id", run_id)
+        with self.database.connection() as connection:
             proposals = connection.execute(
                 "SELECT proposal_id,document_id,status,applied_revision_id,summary "
                 "FROM chat_proposals WHERE run_id=? LIMIT 21",
@@ -392,7 +443,7 @@ class AssistantRequests:
         *,
         workspace_id: str | None = None,
     ) -> AssistantResult:
-        principal = await asyncio.to_thread(self.authority, principal, inference=True)
+        principal = await self.storage(self.authority, principal, inference=True)
         fingerprint = submission_fingerprint(query)
 
         def previous() -> bool:
@@ -408,26 +459,31 @@ class AssistantRequests:
                 raise ConflictError("Assistant request belongs to a different App workspace.")
             return row is not None
 
-        if await asyncio.to_thread(previous):
-            await asyncio.to_thread(self.bind, principal, execution_key, query.request_key)
+        if await self.storage(previous):
+            await self.storage(self.bind, principal, execution_key, query.request_key)
             return await self.wait(
                 principal,
                 WaitAssistant(request_key=query.request_key, wait_seconds=query.wait_seconds),
             )
         if self.closing:
-            raise ValidationError("Assistant requests are shutting down. Retry the same key later.")
-        await asyncio.to_thread(self.preflight, principal, query)
+            raise ValidationError(_SHUTTING_DOWN)
+        await self.storage(self.preflight, principal, query)
         lease = await self.chat.admission.acquire()
         if self.closing:
             await lease.release()
-            raise ValidationError("Assistant requests are shutting down. Retry the same key later.")
+            raise ValidationError(_SHUTTING_DOWN)
         conversation_id = query.conversation_id or f"thr_{uuid4().hex}"
 
-        def reserve() -> bool:
+        reserved = started = False
+
+        def reserve() -> None:
+            nonlocal reserved
             with self.database.transaction() as connection:
                 if previous():
                     self.bind(principal, execution_key, query.request_key)
-                    return False
+                    return
+                if self.closing:
+                    raise ValidationError(_SHUTTING_DOWN)
                 if (
                     workspace_id is not None
                     and connection.execute(
@@ -470,27 +526,39 @@ class AssistantRequests:
                     ),
                 )
                 self.bind(principal, execution_key, query.request_key)
-                return True
+                reserved = True
 
         try:
-            created = await asyncio.to_thread(
-                self.chat.workspace.audited,
-                principal,
-                writes("submit", "assistant_request"),
-                reserve,
-                resource_id=query.request_key,
-            )
-            if created:
-                task = asyncio.create_task(self.run(principal, query, conversation_id, lease))
-                self.tasks[principal.actor_id, query.request_key] = task
-                task.add_done_callback(
-                    lambda _task: self.tasks.pop((principal.actor_id, query.request_key), None)
+            await settle(
+                self.storage(
+                    self.chat.workspace.audited,
+                    principal,
+                    writes("submit", "assistant_request"),
+                    reserve,
+                    resource_id=query.request_key,
                 )
-            else:
-                await lease.release()
+            )
+            if reserved:
+                if self.closing:
+                    raise ValidationError(_SHUTTING_DOWN)
+                self.launch(principal, query, conversation_id, lease)
+                started = True
         except BaseException:
-            await lease.release()
+            if reserved:
+                await settle(
+                    self.storage(
+                        self.finish,
+                        principal,
+                        query.request_key,
+                        "interrupted",
+                        "",
+                        "The request stopped before inference started.",
+                    )
+                )
             raise
+        finally:
+            if not started:
+                await lease.release()
         return await self.wait(
             principal, WaitAssistant(request_key=query.request_key, wait_seconds=query.wait_seconds)
         )
@@ -498,12 +566,37 @@ class AssistantRequests:
     def finish(
         self, principal: Principal, key: str, status: str, answer: str, error: str | None
     ) -> None:
+        """Settle a running request once. A request that already settled keeps its outcome."""
         with self.database.transaction() as connection:
             connection.execute(
                 "UPDATE assistant_requests SET status=?,answer=?,error=?,finished_at=? "
-                "WHERE actor_id=? AND request_key=?",
+                "WHERE actor_id=? AND request_key=? AND status='running'",
                 (status, answer, error, utc_now(), principal.actor_id, key),
             )
+
+    def is_running(self, principal: Principal, key: str) -> bool:
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT status FROM assistant_requests WHERE actor_id=? AND request_key=?",
+                (principal.actor_id, key),
+            ).fetchone()
+        return row is not None and row["status"] == "running"
+
+    def launch(
+        self,
+        principal: Principal,
+        query: SubmitAssistant,
+        conversation_id: str,
+        lease: ChatAdmissionLease,
+    ) -> None:
+        """Start a reserved request. The run settles the row and releases the lease.
+
+        A task cancelled before its first step never enters ``run``, so ``run`` registers
+        itself and nothing can cancel it earlier.
+        """
+        task = asyncio.create_task(self.run(principal, query, conversation_id, lease))
+        self.launched.add(task)
+        task.add_done_callback(self.launched.discard)
 
     async def run(
         self,
@@ -512,15 +605,20 @@ class AssistantRequests:
         conversation_id: str,
         lease: ChatAdmissionLease,
     ) -> None:
+        identity = (principal.actor_id, query.request_key)
+        task = asyncio.current_task()
+        assert task is not None
+        self.tasks[identity] = task
+        task.add_done_callback(lambda _task: self.tasks.pop(identity, None))
         answer: list[str] = []
         status, error = "completed", None
         try:
-            principal = await asyncio.to_thread(self.authority, principal, inference=True)
-            await asyncio.to_thread(self.preflight, principal, query)
+            if not await self.storage(self.is_running, principal, query.request_key):
+                return
+            principal = await self.storage(self.authority, principal, inference=True)
+            await self.storage(self.preflight, principal, query)
             if query.conversation_id:
-                await asyncio.to_thread(
-                    self.authorize_conversation, principal, query.conversation_id
-                )
+                await self.storage(self.authorize_conversation, principal, query.conversation_id)
             context = ChatRequestContext(
                 principal=principal,
                 document_id=query.document_id,
@@ -528,7 +626,7 @@ class AssistantRequests:
                 workspace_context=query.document_id is None,
             )
             if query.selection_text or query.pdf_page_number is not None:
-                snapshot = await asyncio.to_thread(
+                snapshot = await self.storage(
                     self.chat.evidence.create_turn_context,
                     principal,
                     entry_point="document",
@@ -556,7 +654,7 @@ class AssistantRequests:
                         )
                     elif isinstance(event, ThreadItemDoneEvent):
                         if isinstance(event.item, UserMessageItem):
-                            await asyncio.to_thread(
+                            await self.storage(
                                 self.attach_item, principal, query.request_key, event.item.id
                             )
                         elif isinstance(event.item, AssistantMessageItem):
@@ -564,7 +662,7 @@ class AssistantRequests:
                         elif isinstance(event.item, WidgetItem) and event.item.copy_text:
                             answer.append(event.item.copy_text)
         except asyncio.CancelledError:
-            status = "interrupted" if self.closing else "cancelled"
+            status, error = "interrupted" if self.closing else "cancelled", None
         except Exception as failure:  # noqa: BLE001 - Persist every provider/stream failure as a terminal job.
             status, error = (
                 "failed",
@@ -575,8 +673,10 @@ class AssistantRequests:
             )
         finally:
             try:
-                await self.chat.admission.run_sync(
-                    self.finish, principal, query.request_key, status, "\n".join(answer), error
+                await settle(
+                    self.storage(
+                        self.finish, principal, query.request_key, status, "\n".join(answer), error
+                    )
                 )
             finally:
                 await lease.release()
@@ -589,15 +689,42 @@ class AssistantRequests:
             )
 
     async def wait(self, principal: Principal, query: WaitAssistant) -> AssistantResult:
-        await asyncio.to_thread(self.authorize, principal, query.request_key)
+        await self.storage(self.authorize, principal, query.request_key)
         task = self.tasks.get((principal.actor_id, query.request_key))
         if task and query.wait_seconds:
             await asyncio.wait({task}, timeout=query.wait_seconds)
-        return await asyncio.to_thread(self.get, principal, query)
+        return await self.storage(self.get, principal, query)
+
+    async def cancel(self, principal: Principal, request_key: str) -> None:
+        """Stop a request, settle its row, and cancel what its run left for review.
+
+        A running row can have no task: acceptance may not have launched it yet, or its
+        task ended without settling it. Settling the row first and then looking for a
+        task again covers both, because a run checks its row after it registers.
+        """
+        identity = (principal.actor_id, request_key)
+        task = self.tasks.get(identity)
+        if task is None:
+            await self.storage(self.finish, principal, request_key, "cancelled", "", None)
+            task = self.tasks.get(identity)
+        if task is not None:
+            task.cancel()
+            await asyncio.wait({task})
+        await self.storage(self.cancel_artifacts, principal, request_key)
+
+    def cancel_artifacts(self, principal: Principal, request_key: str) -> None:
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM assistant_requests WHERE actor_id=? AND request_key=?",
+                (principal.actor_id, request_key),
+            ).fetchone()
+            run_id = self.run_for(connection, row) if row else None
+        if run_id is not None:
+            self.chat.cancel_run(principal, thread_id=row["conversation_id"], run_id=run_id)
 
     async def conversation(self, principal: Principal, query: ReadConversation) -> ConversationPage:
-        principal = await asyncio.to_thread(self.authority, principal)
-        await asyncio.to_thread(self.authorize_conversation, principal, query.conversation_id)
+        principal = await self.storage(self.authority, principal)
+        await self.storage(self.authorize_conversation, principal, query.conversation_id)
         context = ChatRequestContext(principal=principal)
         if query.item_id:
             items = [await self.chat.store.load_item(query.conversation_id, query.item_id, context)]
@@ -623,8 +750,8 @@ class AssistantRequests:
                 )
             elif query.item_id:
                 raise NotFoundError("This conversation item is not a readable message.")
-        principal = await asyncio.to_thread(self.authority, principal)
-        await asyncio.to_thread(self.authorize_conversation, principal, query.conversation_id)
+        principal = await self.storage(self.authority, principal)
+        await self.storage(self.authorize_conversation, principal, query.conversation_id)
         return ConversationPage(
             conversation_id=query.conversation_id, items=messages, next_cursor=cursor
         )
@@ -635,28 +762,27 @@ class AssistantRequests:
         if isinstance(query, SubmitAssistant):
             result: BaseModel = await self.submit(principal, query, execution_key)
         elif isinstance(query, ReadConversation):
-            await asyncio.to_thread(
+            await self.storage(
                 self.bind, principal, execution_key, query.conversation_id, "conversation"
             )
             result = await self.conversation(principal, query)
         else:
-            await asyncio.to_thread(self.authorize, principal, query.request_key)
-            await asyncio.to_thread(self.bind, principal, execution_key, query.request_key)
+            await self.storage(self.authorize, principal, query.request_key)
+            await self.storage(self.bind, principal, execution_key, query.request_key)
             if isinstance(query, CancelAssistant):
-                task = self.tasks.get((principal.actor_id, query.request_key))
-                if task:
-                    task.cancel()
-                    await asyncio.shield(task)
-                result = await asyncio.to_thread(
+                await self.cancel(principal, query.request_key)
+                result = await self.storage(
                     self.get, principal, GetAssistant(request_key=query.request_key)
                 )
             elif isinstance(query, WaitAssistant):
                 result = await self.wait(principal, query)
             else:
-                result = await asyncio.to_thread(self.get, principal, query)
+                result = await self.storage(self.get, principal, query)
         return _JSON.validate_python(result.model_dump(mode="json"))
 
     def start(self) -> None:
+        """Settle requests and runs that an earlier server process left running."""
+        self.chat.evidence.recover_interrupted_runs()
         before = (
             datetime.now(UTC) - timedelta(days=self.settings.mcp_result_retention_days)
         ).isoformat()

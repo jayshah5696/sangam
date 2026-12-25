@@ -25,16 +25,23 @@ Sangam indexes Markdown, HTML, PDF pages, and annotations in SQLite FTS5, stores
    - Background extraction atomically claims a pending PDF row in SQLite before spawning the parser subprocess so concurrent workers never double-parse the same document.
    - Parser subprocess stderr/stdout diagnostics are redirected to a temporary file (`parser.log`) rather than an in-memory pipe so noisy corrupt PDFs cannot exhaust memory.
    - Every parser failure (including plugin errors) is persisted in SQLite so the UI can surface status and offer retry.
+   - Only a `failed` extraction can be retried. The retry moves the row to `pending` and deletes earlier pages and their search text in one transaction. Page reads return rows only while the status is `ready`, so stale pages are never served.
    - PDFium is not thread-safe (`pdf_page_image.py`, `pdf_page_renderer.py`). The server process never imports it. Each page image render runs in its own child process, which serializes PDFium use without a lock and lets a deadline kill a stuck render. Keep `pypdfium2` imports inside the child module.
 
 3. **Revision-pinned publications, conditional headers, and metadata idempotency (`publication.py`, `conditions.py`, `service.py`, `schemas.py`, `activity.py`, `security.py`, `projects.py`)**
    - Publications pin an immutable `revision_id` that readers see until deliberately updated, while also returning `document_revision_id` (current head) so clients can detect draft drift. Creating a publication defaults `revision_id` to the current head; patching omits `revision_id` to keep the published revision unchanged.
+   - Publication changes read the publication, document, and revision inside the transaction that writes them. Document state, active state, version, app manifest, and read access to linked page assets (`require_read`) are all checked there, so the commit cannot publish a state that no check saw.
+   - Trashing a document hides its publication and revokes its unlisted tokens in the same transaction. Restoring the document makes a public page available again, but an unlisted page needs a newly issued link.
    - Publication idempotency fingerprints include `revision_id` only when explicitly supplied so retries from clients that did not specify a revision continue to match.
    - Metadata-only document updates bind their idempotency key to the unchanged head revision (`revision_id` is `None` for non-document resource mutations in `idempotency.py`).
    - HTTP `If-Match` / `If-None-Match` parsing follows RFC list syntax: empty list members between commas are skipped, while a wholly empty header value is rejected.
    - Cross-surface changes (such as chat effects) record `via` (for example `"chat-effect:<id>"`) and `approved_by` on `Principal` and in `operation_events.detail_json`, allowing activity queries to filter by surface prefix (`LIKE '{via}-%'`).
    - Project creation clears any prior audit target set by an auto-created brief document in the same transaction so the outer project operation records the project ID as its target.
    - Choosing a project draft updates active tab selection while preserving saved sources and split groups.
+
+4. **Verify before publish for backups (`backup.py`)**
+   - A backup set is built and verified in a staging directory, then published by one rename. Only verified sets are listed, count as fresh for the daily schedule, or count toward retention.
+   - One lock covers create, verify, restore, delete, and retention, so no call can delete a set that another call is reading. Retention never prunes the set that was just created.
 
 ## Consequences
 

@@ -3,9 +3,11 @@
 import json
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from typing import Protocol
 from uuid import uuid4
 
 from pydantic import JsonValue, TypeAdapter
@@ -15,7 +17,7 @@ from sangam.capabilities import Capability
 from sangam.config import Settings
 from sangam.db import utc_now
 from sangam.errors import AuthorizationError, ConflictError, NotFoundError, ValidationError
-from sangam.idempotency import IdempotencyStore, reserved_write
+from sangam.idempotency import IdempotencyStore, KeyRecord, reserved_write
 from sangam.mcp_models import (
     TEXT_DOCUMENT_TYPES,
     WORKSPACE_DOCUMENT_TYPES,
@@ -37,6 +39,25 @@ from sangam.mcp_models import (
 )
 from sangam.schemas import Document, UpdateDocument
 from sangam.security import Principal
+from sangam.service import append_fingerprint
+
+WRITE_OPERATIONS = {
+    "document": frozenset({"create", "update"}),
+    "publication": frozenset({"publish", "publication_update", "unpublish"}),
+    "annotation": frozenset({"annotation_create"}),
+    "proposal": frozenset({"proposal_create", "proposal_dismiss"}),
+}
+RESOURCE_DOCUMENT_QUERIES = {
+    "publication": "SELECT document_id FROM publications WHERE publication_id = ?",
+    "annotation": "SELECT document_id FROM annotations WHERE annotation_id = ?",
+    "proposal": "SELECT document_id FROM chat_proposals WHERE proposal_id = ?",
+}
+
+
+class Blocking(Protocol):
+    """Run storage work on a thread whose owner waits for it before closing storage."""
+
+    async def __call__[T](self, operation: Callable[[], T], /) -> T: ...
 
 
 class McpState:
@@ -166,12 +187,24 @@ class McpState:
                 else view.tabs[0].workspace_id
             )
             with self.database.transaction() as connection:
+                self._clear_self_comparison(connection, layout_id, selected)
                 connection.execute(
                     "UPDATE mcp_layouts SET active_workspace_id = ?, updated_at = ?, "
                     "version = version + ? WHERE layout_id = ?",
                     (selected, utc_now(), int(selected != row["active_workspace_id"]), layout_id),
                 )
             return self.read(principal, selected)
+
+    @staticmethod
+    def _clear_self_comparison(
+        connection: sqlite3.Connection, layout_id: str, selected: str
+    ) -> None:
+        """A document that becomes active can no longer be its own comparison."""
+        connection.execute(
+            "UPDATE mcp_layout_views SET comparison_workspace_id = NULL "
+            "WHERE layout_id = ? AND comparison_workspace_id = ?",
+            (layout_id, selected),
+        )
 
     def _layout_view(
         self, principal: Principal, row: sqlite3.Row, workspace_id: str
@@ -267,6 +300,7 @@ class McpState:
                 selected, added = self._append_documents(
                     connection, principal, layout_id, documents
                 )
+                self._clear_self_comparison(connection, layout_id, selected)
                 connection.execute(
                     "UPDATE mcp_layouts SET active_workspace_id = ?, updated_at = ?, "
                     "version = version + ? WHERE layout_id = ?",
@@ -349,6 +383,7 @@ class McpState:
                         "DELETE FROM mcp_workspaces WHERE workspace_id = ?",
                         (action.target_workspace_id,),
                     )
+                self._clear_self_comparison(connection, layout["layout_id"], selected)
                 connection.execute(
                     "UPDATE mcp_layouts SET active_workspace_id = ?, version = version + 1, "
                     "updated_at = ? WHERE layout_id = ?",
@@ -560,34 +595,45 @@ class McpState:
                     raise ValidationError("There is no checkpointed draft to save.")
 
                 def record_save(connection: sqlite3.Connection) -> None:
-                    committed = IdempotencyStore.lookup(
-                        connection, actor_id=principal.actor_id, key=action.operation_key
+                    nonlocal saved_revision_id
+                    committed = self.committed_update(
+                        connection,
+                        principal,
+                        document_id=document.document_id,
+                        expected_revision_id=row["base_revision_id"],
+                        content=row["draft"],
+                        operation_key=action.operation_key,
                     )
-                    if committed is not None and committed.revision_id is not None:
-                        connection.execute(
-                            "INSERT OR IGNORE INTO mcp_workspace_saves VALUES (?, ?, ?, ?, ?)",
-                            (
-                                principal.actor_id,
-                                action.operation_key,
-                                action.workspace_id,
-                                action.expected_version,
-                                committed.revision_id,
-                            ),
-                        )
-                        connection.execute(
-                            "UPDATE mcp_workspaces SET draft = NULL, base_revision_id = ?, "
-                            "version = version + 1, updated_at = ? "
-                            "WHERE workspace_id = ? AND version = ?",
-                            (
-                                committed.revision_id,
-                                utc_now(),
-                                action.workspace_id,
-                                action.expected_version,
-                            ),
-                        )
+                    if committed is None:
+                        return
+                    saved_revision_id = committed.revision_id
+                    recorded = connection.execute(
+                        "INSERT OR IGNORE INTO mcp_workspace_saves VALUES (?, ?, ?, ?, ?)",
+                        (
+                            principal.actor_id,
+                            action.operation_key,
+                            action.workspace_id,
+                            action.expected_version,
+                            committed.revision_id,
+                        ),
+                    )
+                    if recorded.rowcount == 0:
+                        return
+                    cleared = connection.execute(
+                        "UPDATE mcp_workspaces SET draft = NULL, base_revision_id = ?, "
+                        "version = version + 1, updated_at = ? "
+                        "WHERE workspace_id = ? AND version = ?",
+                        (
+                            committed.revision_id,
+                            utc_now(),
+                            action.workspace_id,
+                            action.expected_version,
+                        ),
+                    )
+                    self._require_version(cleared)
 
                 with self.database.commit_hook(record_save):
-                    saved = self.services.workspace_access.write_document(
+                    self.services.workspace_access.write_document(
                         principal,
                         document_id=document.document_id,
                         action="update",
@@ -596,7 +642,10 @@ class McpState:
                         ),
                         idempotency_key=action.operation_key,
                     )
-                    saved_revision_id = saved.current_revision_id
+                with self.database.transaction() as connection:
+                    record_save(connection)
+                if saved_revision_id is None:
+                    raise RuntimeError("Save has no matching canonical commit reference")
             else:
                 content = action.content if isinstance(action, CheckpointDraft) else None
                 if content is not None and len(content.encode()) > self.settings.max_document_bytes:
@@ -624,12 +673,13 @@ class McpState:
                     )
                     if isinstance(action, DiscardDraft):
                         base = document.current_revision_id
-                    connection.execute(
+                    changed = connection.execute(
                         "UPDATE mcp_workspaces SET draft = ?, base_revision_id = ?, "
                         "version = version + 1, updated_at = ? "
                         "WHERE workspace_id = ? AND version = ?",
                         (content, base, utc_now(), action.workspace_id, action.expected_version),
                     )
+                    self._require_version(changed)
             layout = self._layout_row(principal, action.workspace_id)
             with self.database.transaction() as connection:
                 connection.execute(
@@ -640,6 +690,44 @@ class McpState:
             if saved_revision_id is not None:
                 result["saved_revision_id"] = saved_revision_id
             return result
+
+    @staticmethod
+    def _require_version(updated: sqlite3.Cursor) -> None:
+        if updated.rowcount != 1:
+            raise ConflictError("Draft changed in another view. Refresh before changing it.")
+
+    @staticmethod
+    def committed_update(
+        connection: sqlite3.Connection,
+        principal: Principal,
+        *,
+        document_id: str,
+        expected_revision_id: str,
+        content: str,
+        operation_key: str,
+    ) -> KeyRecord | None:
+        """Return the record that proves this key committed exactly this document update."""
+        committed = IdempotencyStore.lookup(
+            connection, actor_id=principal.actor_id, key=operation_key
+        )
+        if (
+            committed is None
+            or committed.operation != "update"
+            or committed.resource_id != document_id
+            or committed.request_hash
+            != append_fingerprint(
+                document_id=document_id,
+                expected_revision_id=expected_revision_id,
+                content=content,
+                title=None,
+                path=None,
+                operation="update",
+                summary=None,
+                deleted=None,
+            )
+        ):
+            return None
+        return committed
 
     def begin(self, principal: Principal, key: str, fingerprint: str, *, capacity: bool) -> bool:
         with self.database.transaction() as connection:
@@ -765,11 +853,16 @@ class McpState:
         *,
         resource_type: str = "document",
     ) -> None:
+        """Open one tracked write; a program that retries a rejected key opens it again."""
         with self.database.transaction() as connection:
             connection.execute(
-                "INSERT OR IGNORE INTO mcp_execution_writes "
+                "INSERT INTO mcp_execution_writes "
                 "(actor_id, execution_key, operation_key, document_id, resource_type, resource_id) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(actor_id, execution_key, operation_key) DO UPDATE SET "
+                "outcome = 'unknown', document_id = excluded.document_id, "
+                "resource_type = excluded.resource_type, resource_id = excluded.resource_id "
+                "WHERE outcome = 'rejected'",
                 (
                     principal.actor_id,
                     key,
@@ -793,9 +886,38 @@ class McpState:
         with self.database.transaction() as connection:
             connection.execute(
                 "UPDATE mcp_execution_writes SET outcome = 'committed' "
-                "WHERE actor_id = ? AND execution_key = ? AND operation_key = ?",
+                "WHERE actor_id = ? AND execution_key = ? AND operation_key = ? "
+                "AND outcome != 'rejected'",
                 (principal.actor_id, key, operation_key),
             )
+
+    @staticmethod
+    def _write_evidence(
+        connection: sqlite3.Connection, actor_id: str, row: sqlite3.Row
+    ) -> KeyRecord | None:
+        """Match one tracked write to its canonical commit.
+
+        A write whose resource is not recorded yet is matched by the kind of
+        operation and the document it targets.
+        """
+        if row["outcome"] == "rejected":
+            return None
+        committed = IdempotencyStore.lookup(connection, actor_id=actor_id, key=row["operation_key"])
+        if committed is None:
+            return None
+        if row["resource_id"] is not None:
+            return committed if committed.resource_id == row["resource_id"] else None
+        resource_type = row["resource_type"]
+        if committed.operation not in WRITE_OPERATIONS.get(resource_type, frozenset()):
+            return None
+        if resource_type == "document":
+            matches = row["document_id"] in {None, committed.resource_id}
+        else:
+            owner = connection.execute(
+                RESOURCE_DOCUMENT_QUERIES[resource_type], (committed.resource_id,)
+            ).fetchone()
+            matches = owner is not None and owner["document_id"] == row["document_id"]
+        return committed if matches else None
 
     def writes(self, principal: Principal, key: str, *, authorize: bool = True) -> list[JsonValue]:
         if authorize:
@@ -809,24 +931,19 @@ class McpState:
             ).fetchall()
             result: list[JsonValue] = []
             for row in rows:
-                committed = IdempotencyStore.lookup(
-                    connection, actor_id=principal.actor_id, key=row["operation_key"]
-                )
-                if (
-                    row["outcome"] == "rejected"
-                    or committed is not None
-                    and committed.resource_id != row["resource_id"]
-                ):
-                    committed = None
+                committed = self._write_evidence(connection, principal.actor_id, row)
+                resource_id = committed.resource_id if committed else row["resource_id"]
                 result.append(
                     {
                         "operation_key": row["operation_key"],
-                        "document_id": row["document_id"],
+                        "document_id": resource_id
+                        if row["resource_type"] == "document"
+                        else row["document_id"],
                         "outcome": "committed"
                         if committed and committed.completed
                         else row["outcome"],
                         "revision_id": committed.revision_id if committed else None,
-                        "resource_id": row["resource_id"],
+                        "resource_id": resource_id,
                         "resource_type": row["resource_type"],
                     }
                 )
@@ -835,13 +952,16 @@ class McpState:
     def finish(
         self, principal: Principal, key: str, result: dict[str, JsonValue], *, failed: bool
     ) -> None:
-        status = "failed" if failed else "completed"
-        if result.get("status") == "interrupted":
-            status = "interrupted"
+        """Settle a running execution once; the first terminal state is final."""
+        status = "completed"
+        if failed:
+            status = "interrupted" if result.get("status") == "interrupted" else "failed"
+        if result.get("status", status) != status:
+            raise ValidationError(f"Execution result does not describe a {status} execution.")
         with self.database.transaction() as connection:
             connection.execute(
                 "UPDATE mcp_executions SET status = ?, result_json = ?, finished_at = ? "
-                "WHERE actor_id = ? AND execution_key = ?",
+                "WHERE actor_id = ? AND execution_key = ? AND status = 'running'",
                 (
                     status,
                     json.dumps(result, allow_nan=False),

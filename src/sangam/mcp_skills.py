@@ -1,12 +1,12 @@
 """Immutable skill manifests over registered documents and canonical revisions."""
 
-import asyncio
 import base64
 import hashlib
 import json
 import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -32,7 +32,7 @@ from sangam.chat_skills import parse_skill_content
 from sangam.db import utc_now
 from sangam.errors import AuthorizationError, NotFoundError, SangamError, ValidationError
 from sangam.mcp_models import GetSkill, ListSkills, ReadSkill, SkillOperation
-from sangam.mcp_state import McpState
+from sangam.mcp_state import Blocking, McpState
 from sangam.schemas import Document
 from sangam.security import Principal
 
@@ -537,8 +537,13 @@ class SkillsExtension(Extension):
 
     identifier = "io.modelcontextprotocol/skills"
 
-    def __init__(self, exports: SkillExports, authenticate: Callable[[str], Principal]) -> None:
-        self.exports, self.authenticate = exports, authenticate
+    def __init__(
+        self,
+        exports: SkillExports,
+        authenticate: Callable[[str], Principal],
+        blocking: Blocking,
+    ) -> None:
+        self.exports, self.authenticate, self.blocking = exports, authenticate, blocking
 
     def methods(self) -> Sequence[MethodBinding]:
         versions = frozenset({"2026-07-28"})
@@ -559,8 +564,8 @@ class SkillsExtension(Extension):
     ) -> HandlerResult:
         try:
             offset = int(params.cursor) if params.cursor is not None else 0
-            result = await asyncio.to_thread(
-                self.exports.catalog, self.principal(ctx), ListSkills(offset=offset)
+            result = await self.blocking(
+                partial(self.exports.catalog, self.principal(ctx), ListSkills(offset=offset))
             )
             return NativeListResult(
                 skills=result.items,
@@ -576,8 +581,8 @@ class SkillsExtension(Extension):
         self, ctx: ServerRequestContext[Any, Any], params: NativeGetParams
     ) -> HandlerResult:
         try:
-            entry, _, file = await asyncio.to_thread(
-                self.exports.resolve, self.principal(ctx), params.uri
+            entry, _, file = await self.blocking(
+                partial(self.exports.resolve, self.principal(ctx), params.uri)
             )
             if file.path != "SKILL.md":
                 raise NotFoundError("A skill URI must identify SKILL.md.")
@@ -599,7 +604,9 @@ class SkillsExtension(Extension):
         try:
             params = NativeGetParams.model_validate(ctx.params)
             principal = self.principal(ctx)
-            file, data = await asyncio.to_thread(self.exports.file_bytes, principal, params.uri)
+            file, data = await self.blocking(
+                partial(self.exports.file_bytes, principal, params.uri)
+            )
             content: TextResourceContents | BlobResourceContents
             if file.mime_type.startswith("text/"):
                 content = TextResourceContents(

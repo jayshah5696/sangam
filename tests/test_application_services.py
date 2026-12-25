@@ -35,18 +35,20 @@ def test_reconciliation_retry_after_resolution_interruption_is_idempotent(
         (settings.workspace_root / "old.md").rename(settings.workspace_root / "new.md")
     conflict = client.post("/api/v1/reconciliation/scan").json()["conflicts"][0]
 
-    reconciliation = client.app.state.services.reconciliation
-    original_resolve = reconciliation._resolve_conflict
+    documents = client.app.state.services.documents
+    committing_call = "reconcile_content" if resolution == "accept-disk" else "move_document"
+    original_commit = getattr(documents, committing_call)
     attempts = 0
 
-    def fail_once(conflict_id: str) -> None:
+    def fail_once(**arguments: object) -> object:
         nonlocal attempts
         attempts += 1
+        committed = original_commit(**arguments)
         if attempts == 1:
-            raise RuntimeError("simulated interruption before conflict resolution")
-        original_resolve(conflict_id)
+            raise RuntimeError("simulated interruption after the resolution committed")
+        return committed
 
-    monkeypatch.setattr(reconciliation, "_resolve_conflict", fail_once)
+    monkeypatch.setattr(documents, committing_call, fail_once)
     endpoint = f"/api/v1/reconciliation/{conflict['conflict_id']}/{resolution}"
     with pytest.raises(RuntimeError, match="simulated interruption"):
         client.post(endpoint)

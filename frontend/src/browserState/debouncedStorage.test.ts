@@ -30,4 +30,25 @@ describe('DebouncedStorageWriter', () => {
     writer.dispose()
     expect(storage.setItem).toHaveBeenCalledOnce()
   })
+
+  it('reports a refused write and tries it again on the next flush', async () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const quota = new DOMException('full', 'QuotaExceededError')
+    const storage = {
+      setItem: vi.fn().mockImplementationOnce(() => {
+        throw quota
+      }),
+    }
+    const writer = new DebouncedStorageWriter(storage, 'layout', 100)
+    writer.schedule({ ratio: 40 })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('layout'), quota)
+
+    writer.flush()
+    writer.flush()
+    expect(storage.setItem).toHaveBeenCalledTimes(2)
+    expect(storage.setItem).toHaveBeenLastCalledWith('layout', JSON.stringify({ ratio: 40 }))
+    warn.mockRestore()
+  })
 })

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
+from collections.abc import Callable
 from functools import partial
 
 from sangam.errors import (
@@ -19,6 +21,7 @@ from sangam.karakeep_repository import (
 )
 from sangam.organization import WorkspaceOrganizationService
 from sangam.schemas import (
+    Document,
     KarakeepBookmarkPage,
     KarakeepConnection,
     KarakeepImport,
@@ -100,8 +103,11 @@ class KarakeepService:
 
     def import_bookmark(self, bookmark_id: str) -> KarakeepImportDetail:
         existing = self.repository.find_by_bookmark(bookmark_id)
-        if existing and existing.document_id and existing.status in {"current", "review_required"}:
-            return self.repository.get_import(existing.import_id)
+        if existing and existing.document_id:
+            if existing.status in {"current", "review_required"}:
+                self.repository.require_live_document(existing.document_id)
+                return self.repository.get_import(existing.import_id)
+            return self.refresh_import(existing.import_id)
         create_key = self._create_key(bookmark_id)
         with reserved_write(
             partial(self.repository.reserve, bookmark_id),
@@ -166,32 +172,54 @@ class KarakeepService:
         actor_id: str,
         idempotency_key: str,
     ) -> KarakeepImportDetail:
-        current = self.repository.get_import(import_id)
-        if current.document_id is None:
+        """Write a reviewed refresh once; a replayed key never accepts a newer snapshot."""
+        document_id = self.repository.get_import(import_id).document_id
+        if document_id is None:
             raise ConflictError("The Karakeep import does not have a working document")
-        is_retry = self.repository.is_document_retry(
+        committed_content = partial(
+            self.repository.committed_update,
             actor_id=actor_id,
             idempotency_key=idempotency_key,
-            document_id=current.document_id,
+            document_id=document_id,
         )
-        if current.status != "review_required" or current.pending_markdown is None:
-            if not is_retry or current.accepted_markdown is None:
-                raise ConflictError("This Karakeep import has no refreshed source awaiting review")
-            reviewed_content = current.accepted_markdown if content is None else content
-        else:
-            reviewed_content = current.pending_markdown if content is None else content
-        self.documents.update_document(
-            document_id=current.document_id,
+        update = partial(
+            self.documents.update_document,
+            document_id=document_id,
             expected_revision_id=expected_revision_id,
-            content=reviewed_content,
             title=None,
             summary="Applied reviewed Karakeep source refresh",
             actor_id=actor_id,
             idempotency_key=idempotency_key,
         )
-        if current.status == "review_required":
-            self.repository.complete_apply(import_id)
+        original = committed_content()
+        if original is None:
+            try:
+                self._apply_pending(import_id, content, update)
+            except ConflictError:
+                original = committed_content()
+                if original is None:
+                    raise
+        if original is not None:
+            update(content=original if content is None else content)
         return self.repository.get_import(import_id)
+
+    def _apply_pending(
+        self, import_id: str, content: str | None, update: Callable[..., Document]
+    ) -> None:
+        """Accept the reviewed snapshot in the transaction that commits its document revision."""
+        review = self.repository.pending_review(import_id)
+        accepted = False
+
+        def accept(_connection: sqlite3.Connection) -> None:
+            nonlocal accepted
+            if not accepted:
+                self.repository.complete_apply(
+                    import_id, expected_pending_snapshot_id=review.snapshot_id
+                )
+                accepted = True
+
+        with self.documents.database.commit_hook(accept):
+            update(content=review.extracted_markdown if content is None else content)
 
     def _merge_source_tags(
         self, document_id: str, names: tuple[str, ...], source_hash: str
