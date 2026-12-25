@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import jwt
 import pytest
@@ -484,6 +485,139 @@ def test_publication_asset_path_traversal_prevention(
         params={"revision": rev_id, "path": "../secret.txt"},
     )
     assert res_secret_2.status_code == 404
+
+
+def test_linked_documents_stay_private_in_publications_and_previews(client: TestClient) -> None:
+    create_document(
+        client, title="Draft", content="PRIVATE DRAFT", path="notes/draft.md", key="linked-draft"
+    )
+    page = create_document(
+        client,
+        title="Page",
+        content='<a href="draft.md">a</a><img src="draft.md?x=.png"><img src="draft.md%3Fx=.png">',
+        path="notes/page.html",
+        content_type="text/html",
+        key="linking-page",
+    )
+    revision = page["current_revision_id"]
+    published = client.post(
+        "/api/v1/publications",
+        headers=mutation_headers("publish-linking-page"),
+        json={"document_id": page["document_id"], "slug": "linking", "access_policy": "public"},
+    )
+    assert published.status_code == 201
+    embedded = client.get("/api/v1/publications/linking/content").json()["interactive_preview"]
+    direct = client.post(
+        f"/api/v1/documents/{page['document_id']}/trusted-preview",
+        params={"revision_id": revision},
+    ).json()
+    for reference in ("draft.md", "draft.md?x=.png", "draft.md%3Fx=.png"):
+        assert (
+            client.get(
+                "/api/v1/publications/linking/asset",
+                params={"revision": revision, "path": reference},
+            ).status_code
+            == 404
+        )
+        for grant in (embedded, direct):
+            assert (
+                client.get(
+                    "/api/v1/trusted-previews/asset",
+                    params={"path": reference},
+                    headers={"Authorization": f"Sangam-Preview {grant['token']}"},
+                ).status_code
+                == 404
+            )
+
+
+def test_agents_cannot_preview_or_publish_assets_they_cannot_read(
+    client: TestClient, settings: Settings
+) -> None:
+    image = settings.workspace_root / "notes" / "chart.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(b"chart")
+    page = create_document(
+        client,
+        title="Page",
+        content="<p>No assets</p>",
+        path="notes/page.html",
+        content_type="text/html",
+        key="scoped-asset-page",
+    )
+    document_id = page["document_id"]
+    plain_revision = page["current_revision_id"]
+
+    def bearer(name: str, prefix: str) -> str:
+        token = issue_agent_token(
+            client,
+            actor_id=f"agent:{name}",
+            capabilities=("read", "update", "publish"),
+            path_prefix=prefix,
+        )
+        return f"Bearer {token}"
+
+    narrow = bearer("one-file", "notes/page.html")
+    wide = bearer("folder", "notes")
+    edited = client.patch(
+        f"/api/v1/documents/{document_id}",
+        headers=mutation_headers("scoped-asset-edit", narrow),
+        json={"expected_revision_id": plain_revision, "content": '<img src="chart.png">'},
+    )
+    assert edited.status_code == 200
+    revision = edited.json()["current_revision_id"]
+
+    for authorization, expected in ((narrow, 404), (wide, 200)):
+        grant = client.post(
+            f"/api/v1/documents/{document_id}/trusted-preview",
+            params={"revision_id": revision},
+            headers={"Authorization": authorization},
+        )
+        assert grant.status_code == 200
+        asset = client.get(
+            "/api/v1/trusted-previews/asset",
+            params={"path": "chart.png"},
+            headers={"Authorization": f"Sangam-Preview {grant.json()['token']}"},
+        )
+        assert asset.status_code == expected
+
+    def publish(key: str, authorization: str, revision_id: str) -> Any:
+        return client.post(
+            "/api/v1/publications",
+            headers=mutation_headers(key, authorization),
+            json={
+                "document_id": document_id,
+                "slug": "scoped",
+                "access_policy": "public",
+                "revision_id": revision_id,
+            },
+        )
+
+    assert publish("narrow-asset", narrow, revision).status_code == 403
+    created = publish("narrow-plain", narrow, plain_revision)
+    assert created.status_code == 201
+    publication = created.json()
+    url = f"/api/v1/publications/{publication['publication_id']}"
+    update = {
+        "expected_version": publication["version"],
+        "slug": "scoped",
+        "access_policy": "public",
+        "revision_id": revision,
+    }
+    exposure = {"revision_id": revision}
+    assert (
+        client.patch(url, headers=mutation_headers("n-update", narrow), json=update).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"{url}/revisions", headers=mutation_headers("n-expose", narrow), json=exposure
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(url, headers=mutation_headers("w-update", wide), json=update).status_code
+        == 200
+    )
 
 
 def test_publish_capability_is_path_scoped_and_trust_remains_human_only(client: TestClient) -> None:

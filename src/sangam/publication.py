@@ -9,14 +9,20 @@ import secrets
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 from sangam.app_manifests import parse_manifest
 from sangam.db import Database, utc_now
-from sangam.document_assets import ATTACHMENTS_FOLDER, resolve_asset_reference
+from sangam.document_assets import (
+    ATTACHMENTS_FOLDER,
+    PAGE_ASSET_EXTENSIONS,
+    resolve_asset_reference,
+)
 from sangam.errors import (
     ConflictError,
     IdempotencyError,
@@ -237,6 +243,7 @@ class PublicationService:
         access_policy: str,
         actor_id: str,
         idempotency_key: str,
+        require_read: Callable[[str], None],
         revision_id: str | None = None,
         evidence: list[PublishedEvidenceItem] | None = None,
         app_manifest: AppManifestReference | None = None,
@@ -274,6 +281,7 @@ class PublicationService:
                 self._require_document_revision(
                     connection, document_id=document.document_id, revision_id=published_revision
                 )
+                self._require_readable_assets(document, published_revision, require_read)
                 self._require_not_active_manifest(connection, document.document_id)
                 if app_manifest is not None:
                     self._validate_app_binding(
@@ -361,6 +369,7 @@ class PublicationService:
         access_policy: str,
         actor_id: str,
         idempotency_key: str,
+        require_read: Callable[[str], None],
         revision_id: str | None = None,
         evidence: list[PublishedEvidenceItem] | None = None,
         app_manifest: AppManifestReference | None = None,
@@ -409,6 +418,7 @@ class PublicationService:
                 )
                 self._require_not_active_manifest(connection, current["document_id"])
                 app_document = self.documents.get_document(current["document_id"])
+                self._require_readable_assets(app_document, published_revision, require_read)
                 if not current["active"] and not app_manifest_set:
                     existing = connection.execute(
                         """
@@ -571,6 +581,7 @@ class PublicationService:
         revision_id: str,
         actor_id: str,
         idempotency_key: str,
+        require_read: Callable[[str], None],
     ) -> PublicationRevision:
         publication = self.get_publication(publication_id)
         fingerprint = request_hash({"publication_id": publication_id, "revision_id": revision_id})
@@ -589,6 +600,8 @@ class PublicationService:
                 ).fetchone()
                 if revision is None:
                     raise NotFoundError("Revision not found for the published document")
+                document = self.documents.get_document(publication.document_id)
+                self._require_readable_assets(document, revision_id, require_read)
                 now = utc_now()
                 connection.execute(
                     """
@@ -674,12 +687,21 @@ class PublicationService:
         result = self.get_publication(publication_id)
         return IssuedPublication(**result.model_dump(), token=raw_token)
 
-    def issue_trusted_preview(self, *, document_id: str, revision_id: str) -> TrustedPreviewGrant:
+    def issue_trusted_preview(
+        self, *, document_id: str, revision_id: str, may_read: Callable[[str], bool]
+    ) -> TrustedPreviewGrant:
+        """Sign a grant for one revision and the page assets the requester may read."""
         document = self.documents.get_document(document_id)
         if document.content_type != "text/html" or not self.html_javascript.get().enabled:
             raise ValidationError("HTML JavaScript is disabled by workspace policy")
         revision = self._revision_content(document_id=document_id, revision_id=revision_id)
-        assets = tuple(sorted(self._relative_asset_references(revision["content"])))
+        assets = tuple(
+            sorted(
+                reference
+                for reference, path in self._page_assets(document, revision["content"]).items()
+                if path.startswith(f"{ATTACHMENTS_FOLDER}/") or may_read(path)
+            )
+        )
         return self.preview_tokens.issue(
             document_id=document_id,
             revision_id=revision_id,
@@ -877,12 +899,37 @@ class PublicationService:
     def _read_document_asset(self, *, document: Document, asset_reference: str) -> PublicationAsset:
         try:
             workspace_path = resolve_asset_reference(document.path, asset_reference)
+            if not self._is_page_asset(workspace_path):
+                raise NotFoundError("Publication asset not found")
             content, media_type = self.workspace.read_asset(
                 workspace_path, max_bytes=self.max_asset_bytes
             )
         except Exception as error:
             raise NotFoundError("Publication asset not found") from error
         return PublicationAsset(content=content, media_type=media_type)
+
+    @staticmethod
+    def _is_page_asset(workspace_path: str) -> bool:
+        return PurePosixPath(workspace_path).suffix.lower() in PAGE_ASSET_EXTENSIONS
+
+    def _page_assets(self, document: Document, content: str) -> dict[str, str]:
+        """Map each servable asset reference in the content to its workspace path."""
+        assets: dict[str, str] = {}
+        for reference in self._relative_asset_references(content):
+            with suppress(NotFoundError):
+                path = resolve_asset_reference(document.path, reference)
+                if self._is_page_asset(path):
+                    assets[reference] = path
+        return assets
+
+    def _require_readable_assets(
+        self, document: Document, revision_id: str, require_read: Callable[[str], None]
+    ) -> None:
+        """Refuse to publish files that the publisher cannot read."""
+        revision = self._revision_content(document_id=document.document_id, revision_id=revision_id)
+        for path in sorted(set(self._page_assets(document, revision["content"]).values())):
+            if not path.startswith(f"{ATTACHMENTS_FOLDER}/"):
+                require_read(path)
 
     @staticmethod
     def _relative_asset_references(content: str) -> set[str]:

@@ -70,12 +70,19 @@ _SECRET = (
     "Open the page for them with control_screen instead."
 )
 _BYTES = "It moves raw file bytes, which a program cannot hold. "
+_PROVIDER = "It can send a provider key to another server. Page: /settings?category=models"
 
 BLOCKED = {
     "issue_agent_token": _SECRET + " Page: /settings?category=agents",
+    "update_agent_token": "It can widen an agent's access. Page: /settings?category=agents",
     "rotate_agent_token": _SECRET + " Page: /settings?category=agents",
     "rotate_publication_token": _SECRET + " Page: /publications",
     "issue_trusted_preview": _SECRET,
+    "create_connection": _PROVIDER,
+    "update_connection": _PROVIDER,
+    "test_connection": _PROVIDER,
+    "refresh_chat_models": _PROVIDER,
+    "refresh_connection_models": _PROVIDER,
     "import_pdf": _BYTES + "Ask the owner to drop the PDF in the app.",
     "import_spreadsheet": _BYTES + "Ask the owner to drop the workbook in the app.",
     "attach_document_asset": _BYTES + "Ask the owner to paste the image in the editor.",

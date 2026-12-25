@@ -41,6 +41,9 @@ tokens, and for MCP assistant requests.
   principal fails on the next call.
 - An operation that returns a secret must be in `BLOCKED`. Check this list when you
   add an endpoint that returns a token, a key, or a signed link.
+- An operation that can send a stored credential to another server, or widen an agent
+  token, must be in `BLOCKED` too. Provider connection changes, tests, and model
+  refreshes are there because a new base URL receives the key.
 - An action that has started always finishes, and its change is reported, even when the
   program did not wait for it. Otherwise the model can repeat a change that was saved.
 - Do not change the document tools' schemas for this mode. One extra value in the
@@ -61,8 +64,8 @@ tokens, and for MCP assistant requests.
 - A program that fails partway leaves its earlier changes in place. The result
   lists those changes. There is no rollback across documents.
 - Prompt injection has a wider reach than with the document tools. The agent can
-  publish, capture a URL, or add a provider connection, and each of these can send
-  workspace data to another server. Per-action permissions are future work.
+  publish or capture a URL, and each of these can send workspace data to another
+  server. Per-action permissions are future work.
 
 ## Alternatives
 
