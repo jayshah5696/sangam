@@ -1,23 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  FileText,
-  Globe2,
-  KeyRound,
-  Pencil,
-  RefreshCw,
-  Search,
-  X,
-} from 'lucide-react'
+import { Check, Copy, ExternalLink, FileText, KeyRound, Pencil, RefreshCw, Search, X } from 'lucide-react'
 import { api, ApiError, type IssuedPublication, type Publication } from '../api'
 import { OneTimeSecret } from '../components/OneTimeSecret'
 import { ModalDialog } from '../components/ui/ModalDialog'
 import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
+import { formatDateTime } from '../formatDateTime'
 
 export const Route = createFileRoute('/publications')({ component: PublicationsDashboard })
 
@@ -70,13 +60,12 @@ function PublicationsDashboard() {
   })
 
   return (
-    <section className="utility-page publications-dashboard">
+    <section className="utility-page">
       <header className="utility-header">
         <div>
           <h1>Publications</h1>
           <p>See every workspace publication, its reach, and the credential state behind unlisted links.</p>
         </div>
-        <Globe2 size="var(--icon-page)" />
       </header>
       <div className="publication-filters">
         <label>
@@ -217,7 +206,7 @@ export function PublicationCard({
         </div>
         <div className="publication-badges">
           <span className={`scope-badge policy-${publication.access_policy}`}>
-            {publication.access_policy}
+            {accessPolicyLabels[publication.access_policy]}
           </span>
           <span className={`scope-badge ${publication.active ? 'publication-live' : ''}`}>
             {publication.active ? 'Live' : 'Unpublished'}
@@ -234,7 +223,7 @@ export function PublicationCard({
             </span>
           )}
         </div>
-        <small>Updated {new Date(publication.updated_at).toLocaleString()}</small>
+        <small>Updated {formatDateTime(publication.updated_at)}</small>
         {copyFailed && (
           <div className="publication-copy-fallback">
             <StateMessage
@@ -293,6 +282,8 @@ export function PublicationCard({
     </article>
   )
 }
+
+const accessPolicyLabels = { private: 'Private', unlisted: 'Unlisted', public: 'Public' } as const
 
 function PublicationEditor({
   publication,

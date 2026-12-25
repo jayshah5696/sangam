@@ -24,6 +24,7 @@ import { annotationTypeLabel, type AnnotationDraft } from './pdfResearchTypes'
 import { StateMessage } from './ui/StateMessage'
 import { useTheme } from '../theme'
 import { queryKeys } from '../queryKeys'
+import { formatDateTime } from '../formatDateTime'
 
 export function citationMarkdown(
   annotation: Pick<Annotation, 'document_id' | 'annotation_id' | 'page_number' | 'selected_text' | 'note'>,
@@ -464,7 +465,7 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
               v{event.version} · {event.operation}
             </strong>
             <span>{event.actor_display_name}</span>
-            <time>{new Date(event.created_at).toLocaleString()}</time>
+            <time>{formatDateTime(event.created_at)}</time>
           </article>
         ))}
       </div>

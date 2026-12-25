@@ -690,6 +690,22 @@
   .pdf-toolbar .pdf-action-text {
     display: none;
   }
+
+  .pdf-toolbar {
+    justify-content: flex-start;
+  }
+
+  .pdf-toolbar-group {
+    display: contents;
+  }
+
+  .pdf-toolbar-actions {
+    width: auto;
+  }
+
+  .pdf-toolbar-actions > button {
+    flex: none;
+  }
 }
 
 @media (pointer: coarse) {
@@ -1119,10 +1135,15 @@ dialog.evidence-modal-dialog::backdrop {
   gap: var(--space-2);
   padding: var(--space-3);
   margin-bottom: var(--space-3);
-  border: 1px solid var(--accent);
+  border: 1px solid color-mix(in srgb, var(--warning) 46%, var(--line));
   border-radius: var(--radius-panel);
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--warning-soft) 58%, transparent);
   color: var(--text);
+}
+
+.source-recheck-callout-title > svg {
+  flex: none;
+  color: var(--warning);
 }
 
 .source-recheck-callout-header {
@@ -1170,9 +1191,9 @@ dialog.evidence-modal-dialog::backdrop {
 }
 
 .recheck-status-badge.modified {
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
-  color: var(--accent);
+  background: var(--warning-soft);
+  border: 1px solid color-mix(in srgb, var(--warning) 46%, var(--line));
+  color: var(--text);
 }
 
 .recheck-status-badge.removed {

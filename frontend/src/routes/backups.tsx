@@ -5,6 +5,7 @@ import { Trash2 } from 'lucide-react'
 import { api, type BackupSet } from '../api'
 import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
+import { formatDateTime } from '../formatDateTime'
 
 export const Route = createFileRoute('/backups')({ component: BackupsPage })
 
@@ -78,7 +79,7 @@ function BackupCard({ backup }: { backup: BackupSet }) {
           <span className={backup.verified_at ? 'verification verified' : 'verification'}>
             {backup.verified_at ? 'Verified' : 'Unverified'}
           </span>
-          <h2>{new Date(backup.created_at).toLocaleString()}</h2>
+          <h2>{formatDateTime(backup.created_at)}</h2>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button disabled={verify.isPending} onClick={() => verify.mutate()}>

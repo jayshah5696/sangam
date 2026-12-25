@@ -24,29 +24,28 @@ export const themeIds = [
 export type ThemeId = (typeof themeIds)[number]
 export type ThemeMode = 'dark' | 'light'
 
-export type UiFontId = 'system' | 'inter' | 'geist' | 'plex' | 'serif'
+const uiFontIds = ['system', 'inter', 'geist', 'plex', 'serif'] as const
+
+export type UiFontId = (typeof uiFontIds)[number]
 export type UiDensity = 'compact' | 'default' | 'comfortable'
 export type EditorSize = 'small' | 'default' | 'large'
 
+const systemFontStack = 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+
 export const uiFonts: Array<{ id: UiFontId; name: string; stack: string }> = [
-  {
-    id: 'system',
-    name: 'System default',
-    stack: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  },
-  { id: 'inter', name: 'Inter', stack: 'Inter, ui-sans-serif, system-ui, -apple-system, sans-serif' },
-  {
-    id: 'geist',
-    name: 'Geist',
-    stack:
-      'Geist, Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  },
+  { id: 'inter', name: 'Inter', stack: `"Inter Variable", Inter, ${systemFontStack}` },
+  { id: 'geist', name: 'Geist', stack: `"Geist Variable", Geist, ${systemFontStack}` },
   {
     id: 'plex',
     name: 'IBM Plex Sans',
-    stack: '"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+    stack: `"IBM Plex Sans Variable", "IBM Plex Sans", ${systemFontStack}`,
   },
-  { id: 'serif', name: 'Serif', stack: 'Georgia, "Times New Roman", serif' },
+  {
+    id: 'serif',
+    name: 'Source Serif',
+    stack: '"Source Serif 4 Variable", "Source Serif 4", Georgia, "Times New Roman", serif',
+  },
+  { id: 'system', name: 'System', stack: systemFontStack },
 ]
 
 export const uiDensities: Array<{ id: UiDensity; name: string }> = [
@@ -61,7 +60,9 @@ export const editorSizes: Array<{ id: EditorSize; name: string }> = [
   { id: 'large', name: 'Large' },
 ]
 
-export type InspectorTab = 'properties' | 'research' | 'outline' | 'history' | 'chat' | 'comments'
+const inspectorTabIds = ['properties', 'research', 'outline', 'history', 'chat', 'comments'] as const
+
+export type InspectorTab = (typeof inspectorTabIds)[number]
 
 export const themeColorRoles = [
   { key: 'appBg', label: 'App background', token: '--app-bg' },
@@ -667,7 +668,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null)
 
 const defaults: WorkspacePreferences = {
   theme: 'midnight',
-  uiFont: 'system',
+  uiFont: 'inter',
   uiDensity: 'default',
   editorSize: 'default',
   customThemes: [],
@@ -683,11 +684,11 @@ const defaults: WorkspacePreferences = {
 const storageKey = 'sangam.workspace-preferences.v1'
 
 const themeIdSchema = z.enum(themeIds)
-const uiFontIdSchema = z.enum(['system', 'inter', 'plex', 'serif'])
+const uiFontIdSchema = z.enum(uiFontIds)
 const uiDensitySchema = z.enum(['compact', 'default', 'comfortable'])
 const editorSizeSchema = z.enum(['small', 'default', 'large'])
 const editorModeSchema = z.enum(['edit', 'split', 'preview'])
-const inspectorTabSchema = z.enum(['properties', 'research', 'outline', 'history', 'chat'])
+const inspectorTabSchema = z.enum(inspectorTabIds)
 
 const rawCustomThemeSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),

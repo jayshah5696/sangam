@@ -35,6 +35,7 @@ export default defineConfig({
     __SANGAM_VERSION__: JSON.stringify(sangamVersion),
   },
   build: {
+    assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
     rollupOptions: {
       input: { main: 'index.html', mcpHost: 'mcp-host.html' },
     },

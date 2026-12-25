@@ -7,13 +7,6 @@
   font-family: var(--font-ui);
 }
 
-.projects-page h1,
-.welcome-work h1 {
-  margin: 0;
-  font-size: var(--text-display-sm);
-  line-height: var(--leading-tight);
-}
-
 .projects-page h2,
 .project-home h2,
 .project-modal-dialog h2 {
@@ -25,6 +18,7 @@
 .projects-header,
 .project-section-header,
 .project-detail-actions,
+.project-manage-actions,
 .project-doc-actions,
 .project-home-toolbar {
   display: flex;
@@ -34,10 +28,112 @@
   flex-wrap: wrap;
 }
 
-.projects-header p,
+.projects-header {
+  align-items: end;
+}
+
+.project-detail-actions {
+  justify-content: flex-end;
+}
+
+.project-manage-actions,
+.project-home-toolbar {
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.project-home-toolbar {
+  align-items: end;
+}
+
+.project-home-toolbar label {
+  flex: 0 1 20rem;
+}
+
+.project-manage-actions .danger {
+  color: var(--danger);
+}
+
+.projects-page label,
+.project-modal-field,
+.project-home-toolbar label {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+
+.projects-page a.projects-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-height);
+  color: var(--muted);
+  font-size: var(--text-control);
+  text-decoration: none;
+}
+
+.projects-page > p,
+.projects-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+
+.projects-header p {
+  margin-top: var(--space-2);
+}
+
 .project-home p {
   margin: var(--space-2) 0;
   font-size: var(--text-body);
+}
+
+.project-section-body {
+  display: grid;
+  gap: var(--space-3);
+  font-size: var(--text-control);
+}
+
+.project-section-body > :is(a, button) {
+  justify-self: start;
+}
+
+.project-card {
+  position: relative;
+  transition: border-color var(--motion-control) var(--ease-ui-out);
+}
+
+.project-card h2,
+.project-card p {
+  margin: 0;
+}
+
+.project-card .project-section-body {
+  gap: var(--space-2);
+}
+
+.project-card .project-doc-title-btn {
+  font-size: var(--text-body);
+}
+
+.project-card .project-doc-title-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-panel);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .project-card:hover {
+    border-color: var(--accent);
+  }
+
+  .project-doc-title-btn:hover,
+  .projects-page a.projects-back:hover {
+    color: var(--accent);
+  }
 }
 
 .projects-grid,
@@ -73,6 +169,15 @@
   min-width: 0;
 }
 
+.project-doc-table {
+  gap: 0;
+  padding-block: 0;
+}
+
+.project-doc-row:last-child {
+  border-bottom: 0;
+}
+
 .project-doc-row {
   display: flex;
   align-items: start;
@@ -86,6 +191,19 @@
 .project-doc-main {
   flex: 1;
   overflow-wrap: anywhere;
+}
+
+.project-doc-main {
+  gap: var(--space-1);
+}
+
+.project-doc-main .source-recheck-callout {
+  margin: var(--space-2) 0;
+}
+
+.project-doc-meta {
+  color: var(--muted);
+  font-size: var(--text-label);
 }
 
 .project-doc-main p {
@@ -105,10 +223,13 @@
 }
 
 .project-doc-title-btn {
+  justify-self: start;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--text);
   font-size: var(--text-control);
+  font-weight: 600;
   text-align: left;
   min-height: var(--control-height);
 }
@@ -152,10 +273,6 @@
   padding: var(--space-5);
   display: grid;
   gap: var(--space-5);
-}
-
-.sidebar-collapsed .welcome.welcome-work .welcome-heading-row {
-  padding-left: calc(var(--control-height) + var(--space-4) - var(--space-5));
 }
 
 .project-home-resume .primary-button {
@@ -364,13 +481,24 @@
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--line);
+  border-radius: 0;
   padding: var(--space-3) 0;
   color: var(--text);
   font-size: var(--text-control);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
+.project-home-document:last-child {
+  border-bottom: 0;
+}
+
 .project-home-document small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-weight: 400;
   color: var(--muted);
   font-size: var(--text-meta);
 }
@@ -392,9 +520,6 @@
 }
 
 @media (pointer: coarse) {
-  .sidebar-collapsed .welcome.welcome-work .welcome-heading-row {
-    padding-left: calc(var(--control-touch) + var(--space-4) - var(--space-5));
-  }
   .projects-page button,
   .project-modal-dialog button,
   .project-modal-dialog input,

@@ -7,6 +7,8 @@ Sangam is a single-user, self-hosted document workbench where a human and identi
 - **Quiet, dense, and obvious.** The document is the primary subject; chrome stays subdued and predictable.
 - **Structure through whitespace and 1px hairlines.** Use whitespace to group regions, `1px solid var(--line)` borders for boundaries, and accent color only for primary actions, links, focus rings, or active status.
 - **No card-stacking.** Do not wrap every group of controls in a raised card or nested box. Reserve cards for distinct tasks such as theme selection or conflict resolution; separate form sections with `1px` dividers.
+- **Two voices.** Page and document titles use `--font-display` (Source Serif) at one shared size; everything else uses `--font-ui`. Fonts are self-hosted through [`frontend/src/fonts.css`](frontend/src/fonts.css), so every option in the font picker must ship there. The build never inlines them, because the `font-src 'self'` policy blocks data URLs.
+- **One reading column.** Every block in a readable Markdown preview shares the same measure and left edge, including quotes, tables, and code.
 - **Calm defaults.** Healthy, idle states stay quiet. Attention badges and status banners appear only when action or recovery is needed.
 
 ## Layout, Selection, and Motion Judgment

@@ -22,6 +22,7 @@ import { StateMessage } from '../ui/StateMessage'
 import { useOnlineStatus } from '../../useOnlineStatus'
 import { ActivityFilters as FilterControls } from './ActivityFilters'
 import { queryKeys } from '../../queryKeys'
+import { formatDateTime } from '../../formatDateTime'
 
 const pageSize = 50
 
@@ -138,7 +139,7 @@ function OperationGroup({
   return (
     <article className="activity-operation">
       <div className="activity-operation-summary">
-        <time dateTime={first.created_at}>{new Date(first.created_at).toLocaleString()}</time>
+        <time dateTime={first.created_at}>{formatDateTime(first.created_at)}</time>
         <div>
           <strong>
             {first.actor_display_name} · {actions.join(', ')} · {resources.size}{' '}
@@ -150,7 +151,7 @@ function OperationGroup({
           </small>
           {first.created_at !== end.created_at && (
             <small>
-              {new Date(end.created_at).toLocaleString()} to {new Date(first.created_at).toLocaleString()}
+              {formatDateTime(end.created_at)} to {formatDateTime(first.created_at)}
             </small>
           )}
         </div>
@@ -217,8 +218,7 @@ function EventRow({ event }: { event: OperationEvent }) {
         </strong>
         <small>
           {event.actor_id}
-          {event.token_label ? ` via ${event.token_label}` : ''} ·{' '}
-          {new Date(event.created_at).toLocaleString()}
+          {event.token_label ? ` via ${event.token_label}` : ''} · {formatDateTime(event.created_at)}
         </small>
         {event.path && <code title={event.path}>/{event.path}</code>}
         {event.resource_id && <code title={event.resource_id}>Resource {event.resource_id}</code>}

@@ -6,6 +6,7 @@ import { citationHref } from '../../citationNavigation'
 import { StateMessage } from '../ui/StateMessage'
 import { ProjectDialog } from './ProjectDialog'
 import { queryKeys } from '../../queryKeys'
+import { formatDateTime } from '../../formatDateTime'
 
 type ProjectDocument = ProjectDetail['documents'][number]
 
@@ -34,9 +35,6 @@ const timeLimits = [
   { seconds: 300, label: '5 minutes' },
   { seconds: 600, label: '10 minutes' },
 ] as const
-
-const dateTime = (value: string) =>
-  new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 /** One assignment as a compact row: status, budget, and the controls that apply to its state. */
 export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
@@ -264,7 +262,7 @@ export function ProjectBriefing({
           <h2>Since your last visit</h2>
           {briefing.data && (
             <p className="small-muted">
-              {briefing.data.since ? dateTime(briefing.data.since) : 'First recorded visit'}
+              {briefing.data.since ? formatDateTime(briefing.data.since) : 'First recorded visit'}
             </p>
           )}
         </div>

@@ -117,6 +117,7 @@ function Welcome() {
       <div className="welcome-heading-row">
         <div>
           <h1>{selected?.name ?? (isEmpty ? 'Your workspace is empty' : 'Your workspace')}</h1>
+          {selected?.description && <p className="welcome-description">{selected.description}</p>}
         </div>
         <ActionMenu
           label="New document"
@@ -162,7 +163,6 @@ function Welcome() {
           )}
         </ActionMenu>
       </div>
-      {selected?.description && <p className="welcome-description">{selected.description}</p>}
       {isEmpty && (
         <StateMessage compact kind="empty" title="Create a document or capture material to begin." />
       )}

@@ -8,6 +8,7 @@ import { OneTimeSecret } from './OneTimeSecret'
 import { mcpSettingsQuery, mcpSetup } from './McpAccessSettings'
 import { StateMessage } from './ui/StateMessage'
 import { queryKeys } from '../queryKeys'
+import { formatDateTime } from '../formatDateTime'
 
 type Capability = TokenScope['capability']
 
@@ -425,7 +426,7 @@ export function AgentAccessSettings() {
               </span>
               <span>
                 {health.data.access_health.latest_activity_at
-                  ? `Last activity ${new Date(health.data.access_health.latest_activity_at).toLocaleString()}`
+                  ? `Last activity ${formatDateTime(health.data.access_health.latest_activity_at)}`
                   : 'No agent activity yet'}
               </span>
             </div>
@@ -596,9 +597,7 @@ export function AgentAccessSettings() {
                 ) : (
                   <p>Choose at least one capability.</p>
                 )}
-                <small>
-                  {expiresAt ? `Expires ${new Date(expiresAt).toLocaleString()}` : 'No expiration set.'}
-                </small>
+                <small>{expiresAt ? `Expires ${formatDateTime(expiresAt)}` : 'No expiration set.'}</small>
               </section>
             </div>
           </details>
@@ -661,12 +660,12 @@ export function AgentAccessSettings() {
                         </span>
                         <small>
                           {token.last_used_at
-                            ? `Last used ${new Date(token.last_used_at).toLocaleString()}`
+                            ? `Last used ${formatDateTime(token.last_used_at)}`
                             : 'Never used'}
                         </small>
                         {token.expires_at && (
                           <small className={isExpired ? 'token-expired-text' : undefined}>
-                            {isExpired ? 'Expired' : 'Expires'} {new Date(token.expires_at).toLocaleString()}
+                            {isExpired ? 'Expired' : 'Expires'} {formatDateTime(token.expires_at)}
                           </small>
                         )}
                         <small>
@@ -760,7 +759,7 @@ export function AgentAccessSettings() {
                                 {token.actor_id} · {token.label}
                               </small>
                               <small className="token-revoked-text">
-                                Revoked {new Date(token.revoked_at!).toLocaleString()}
+                                Revoked {formatDateTime(token.revoked_at!)}
                                 {token.rotated_from_token_id ? ' · Rotated predecessor' : ''}
                               </small>
                             </div>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Document } from '../../api'
 import { RevisionMergeView } from '../RevisionMergeView'
 import { downloadRecoveryFile, recoveryFilename } from './DraftRecoveryNotice'
+import { formatDateTime } from '../../formatDateTime'
 
 export function ConflictRecoveryNotice({
   document,
@@ -66,7 +67,7 @@ export function ConflictRecoveryNotice({
           {serverHead && (
             <div>
               <dt>Server updated</dt>
-              <dd>{new Date(serverHead.updated_at).toLocaleString()}</dd>
+              <dd>{formatDateTime(serverHead.updated_at)}</dd>
             </div>
           )}
         </dl>

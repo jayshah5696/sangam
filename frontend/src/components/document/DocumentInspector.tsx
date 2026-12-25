@@ -33,6 +33,7 @@ import { HistoryList } from './HistoryList'
 import { PublicationEditor } from './PublicationEditor'
 import { MetadataEditor } from './MetadataEditor'
 import { DocumentSkillControl } from './DocumentSkillControl'
+import { formatDateTime } from '../../formatDateTime'
 
 const ChatPanel = lazy(() => import('../ChatPanel').then((module) => ({ default: module.ChatPanel })))
 const standardInspectorTabs = ['properties', 'research', 'outline', 'history', 'chat', 'comments'] as const
@@ -349,7 +350,7 @@ export function DocumentInspector({
                     <option value="">Choose a revision…</option>
                     {history.map((revision) => (
                       <option key={revision.revision_id} value={revision.revision_id}>
-                        {revision.operation} · {new Date(revision.created_at).toLocaleString()}
+                        {revision.operation} · {formatDateTime(revision.created_at)}
                       </option>
                     ))}
                   </select>
@@ -364,7 +365,7 @@ export function DocumentInspector({
                   >
                     {history.map((revision) => (
                       <option key={revision.revision_id} value={revision.revision_id}>
-                        {revision.operation} · {new Date(revision.created_at).toLocaleString()}
+                        {revision.operation} · {formatDateTime(revision.created_at)}
                       </option>
                     ))}
                   </select>

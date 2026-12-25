@@ -92,7 +92,7 @@
     var stored = JSON.parse(localStorage.getItem('sangam.workspace-preferences.v1') || '{}')
     var root = document.documentElement
     var data = root.dataset
-    if (['system', 'inter', 'plex', 'serif'].indexOf(stored.uiFont) !== -1) data.uiFont = stored.uiFont
+    if (['system', 'inter', 'geist', 'plex', 'serif'].indexOf(stored.uiFont) !== -1) data.uiFont = stored.uiFont
     if (['compact', 'default', 'comfortable'].indexOf(stored.uiDensity) !== -1)
       data.uiDensity = stored.uiDensity
     if (['small', 'default', 'large'].indexOf(stored.editorSize) !== -1)

@@ -24,6 +24,7 @@ import { StateMessage } from './components/ui/StateMessage'
 import { useWorkbench } from './workbench'
 import { AssignmentStatus } from './components/projects/ProjectAssignments'
 import { queryKeys } from './queryKeys'
+import { formatDateTime } from './formatDateTime'
 
 type ProposalStatus = Pick<ChatProposal, 'status'>
 type ReviewQueryClient = {
@@ -315,7 +316,7 @@ function ProposalCard({
         <span>Proposal {proposal.proposal_id.slice(0, 8)}</span>
         {proposal.thread_id && <span>Source thread {proposal.thread_id.slice(0, 8)}</span>}
         <span>Revision {proposal.expected_revision_id.slice(0, 8)}</span>
-        <time dateTime={proposal.created_at}>{new Date(proposal.created_at).toLocaleString()}</time>
+        <time dateTime={proposal.created_at}>{formatDateTime(proposal.created_at)}</time>
       </div>
 
       {stale && (

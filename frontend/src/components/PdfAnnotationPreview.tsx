@@ -4,6 +4,7 @@ import { Copy, Pencil, Trash2 } from 'lucide-react'
 import type { Annotation } from '../api'
 import { annotationLink, floatingPosition } from '../pdfAnnotationUi'
 import { annotationTypeLabel } from './pdfResearchTypes'
+import { formatDateTime } from '../formatDateTime'
 
 export function PdfAnnotationPreview({
   annotation,
@@ -83,7 +84,7 @@ export function PdfAnnotationPreview({
       )}
       <footer>
         <span>
-          {annotation.updated_by_name} · {new Date(annotation.updated_at).toLocaleString()}
+          {annotation.updated_by_name} · {formatDateTime(annotation.updated_at)}
         </span>
         <div>
           <button type="button" aria-label="Edit annotation" onClick={onEdit}>

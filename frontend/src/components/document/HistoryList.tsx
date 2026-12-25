@@ -1,4 +1,5 @@
 import { type RevisionSummary } from '../../api'
+import { formatDateTime } from '../../formatDateTime'
 
 export function HistoryList({
   binary,
@@ -28,7 +29,7 @@ export function HistoryList({
         <article className="revision" key={revision.revision_id}>
           <div>
             <strong>{revisionStory(revision)}</strong>
-            <time>{new Date(revision.created_at).toLocaleString()}</time>
+            <time>{formatDateTime(revision.created_at)}</time>
           </div>
           <p>
             <span className="actor-badge">

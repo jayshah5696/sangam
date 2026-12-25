@@ -300,7 +300,7 @@ export function WorkspaceSettings() {
                     className="secondary-action"
                     onClick={() =>
                       updatePreferences({
-                        uiFont: 'system',
+                        uiFont: 'inter',
                         uiDensity: 'default',
                         editorSize: 'default',
                       })
@@ -985,8 +985,10 @@ function FolderSettings({ folder, tags }: { folder: Folder; tags: Tag[] }) {
   return (
     <article className="folder-setting compact-folder-setting">
       <div>
-        <strong>▾ {folder.path}</strong>
-        <small>{folder.document_count} documents</small>
+        <strong>{folder.path}</strong>
+        <small>
+          {folder.document_count} {folder.document_count === 1 ? 'document' : 'documents'}
+        </small>
       </div>
       <input
         aria-label={`Category for ${folder.path}`}

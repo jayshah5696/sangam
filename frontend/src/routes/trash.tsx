@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { api, type DocumentSummary } from '../api'
 import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
+import { formatDateTime } from '../formatDateTime'
 
 export const Route = createFileRoute('/trash')({ component: TrashPage })
 
@@ -59,7 +60,7 @@ function DeletedDocument({ document }: { document: DocumentSummary }) {
         <h2>{document.title}</h2>
         <code>{document.path ?? 'Unmaterialized draft'}</code>
         <p>
-          Deleted {new Date(document.updated_at).toLocaleString()} by {document.updated_by_name}
+          Deleted {formatDateTime(document.updated_at)} by {document.updated_by_name}
         </p>
       </div>
       <button disabled={restore.isPending} onClick={() => restore.mutate()}>

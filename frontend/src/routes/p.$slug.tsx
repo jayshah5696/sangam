@@ -16,6 +16,12 @@ export const Route = createFileRoute('/p/$slug')({
   component: PublicationPage,
 })
 
+/** The page header already shows the title, so drop a leading heading that repeats it. */
+function withoutRepeatedTitle(content: string, title: string) {
+  const heading = /^\s*# +(.+?) *#* *(?:\r?\n|$)/.exec(content)
+  return heading?.[1] === title ? content.slice(heading[0].length) : content
+}
+
 function PublicationPage() {
   const { slug } = Route.useParams()
   const { revision } = Route.useSearch()
@@ -110,7 +116,10 @@ function PublicationPage() {
           ) : content.content_type === 'text/csv' ? (
             <CsvPreview content={content.content} />
           ) : (
-            <MarkdownPreview content={content.content} resolveAsset={resolveAsset} />
+            <MarkdownPreview
+              content={withoutRepeatedTitle(content.content, content.title)}
+              resolveAsset={resolveAsset}
+            />
           )}
         </div>
 

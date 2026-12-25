@@ -7,6 +7,7 @@ import { projectDraft, useProjectResume } from '../../projectResume'
 import { CreateProjectDialog } from '../../routes/projects'
 import { ProjectBriefing, ProjectReviews } from './ProjectAssignments'
 import { queryKeys } from '../../queryKeys'
+import { plainExcerpt } from '../../plainExcerpt'
 
 export function ProjectHome({
   projects,
@@ -90,7 +91,7 @@ export function ProjectHome({
         <section className="project-home-resume" aria-label="Resume next action">
           <div>
             <h2>{draft?.document_title ?? 'Choose the next step'}</h2>
-            {draft?.excerpt && <p className="project-home-excerpt">{draft.excerpt}</p>}
+            {draft?.excerpt && <p className="project-home-excerpt">{plainExcerpt(draft.excerpt)}</p>}
             <p>
               {draft
                 ? `Continue the draft${detail.documents.some((d) => d.role === 'source') ? ' beside your saved sources' : ''}${detail.active_thread_id ? ' and conversation' : ''}.`
@@ -186,7 +187,7 @@ export function ProjectHome({
                     onClick={() => void openDocument(d, undefined, selectedId)}
                   >
                     <span>{d.document_title}</span>
-                    <small>{d.notes ?? d.excerpt}</small>
+                    <small>{d.notes ?? plainExcerpt(d.excerpt ?? '')}</small>
                   </button>
                 ))}
               </section>
