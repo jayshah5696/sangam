@@ -78,7 +78,7 @@ test('typography preferences apply live, persist, and reset', async ({ page }) =
   await expect(page.locator('html')).toHaveAttribute('data-ui-density', 'compact')
 
   await page.getByRole('button', { name: 'Reset', exact: true }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-ui-font', 'system')
+  await expect(page.locator('html')).toHaveAttribute('data-ui-font', 'inter')
   await expect(page.locator('html')).toHaveAttribute('data-ui-density', 'default')
   await expect(page.locator('html')).toHaveAttribute('data-editor-size', 'default')
 })
@@ -137,8 +137,12 @@ test('semantic icon roles render consistently without shrinking control targets'
     )
   })
   expect(tokens).toEqual(['.75rem', '.875rem', '1rem', '1.125rem', '1.5rem'])
-  await expectRenderedIconSize(page.locator('.utility-header > .lucide').first(), 24)
   await expectRenderedIconSize(page.locator('.publication-filters .lucide-search'), 16)
+
+  if (page.viewportSize()?.width === 1440) {
+    await page.goto('/chat')
+    await expectRenderedIconSize(page.locator('.workspace-chat-header > .lucide'), 24)
+  }
 
   await page.goto('/settings')
   if (page.viewportSize()?.width !== 1440) {

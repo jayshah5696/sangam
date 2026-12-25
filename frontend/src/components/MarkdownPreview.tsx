@@ -10,6 +10,21 @@ const markdown = new MarkdownIt({
   typographer: true,
 })
 
+markdown.core.ruler.after('inline', 'task_list', (state) => {
+  state.tokens.forEach((token, index) => {
+    const item = state.tokens[index - 2]
+    const text = token.children?.[0]
+    const marker = /^\[([ xX])\]\s+/.exec(token.content)
+    if (token.type !== 'inline' || item?.type !== 'list_item_open' || !marker || text?.type !== 'text') return
+    const done = marker[1] !== ' '
+    const checkbox = new state.Token('html_inline', '', 0)
+    checkbox.content = `<input type="checkbox" disabled${done ? ' checked' : ''} aria-label="${done ? 'Done' : 'Not done'}">`
+    text.content = text.content.slice(marker[0].length)
+    token.children?.unshift(checkbox)
+    item.attrJoin('class', 'task-list-item')
+  })
+})
+
 const defaultLinkOpen = markdown.renderer.rules.link_open
 markdown.renderer.rules.link_open = (tokens, index, options, environment, self) => {
   const token = tokens[index]!

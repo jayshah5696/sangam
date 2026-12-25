@@ -211,5 +211,26 @@ test.describe('Restrained motion language and workbench interactions', () => {
       await expect(popover).not.toBeVisible()
       await expect(trigger).toBeFocused()
     })
+
+    test('reduced motion leaves editor line numbers level with their lines', async ({
+      page,
+      seededWorkspace,
+    }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.goto(`/documents/${seededWorkspace.documentId}`)
+      const modes = page.getByRole('radiogroup', { name: 'Editor view' })
+      await modes.getByRole('radio', { name: 'Preview' }).click()
+      await expect(page.locator('.cm-line')).toHaveCount(0)
+      await modes.getByRole('radio', { name: 'Edit' }).click()
+      await expect(page.locator('.cm-line').first()).toBeVisible()
+
+      const heights = await page.evaluate(() => ({
+        line: document.querySelector('.cm-line')!.getBoundingClientRect().height,
+        number: document
+          .querySelector('.cm-lineNumbers .cm-gutterElement:nth-child(2)')!
+          .getBoundingClientRect().height,
+      }))
+      expect(Math.abs(heights.line - heights.number)).toBeLessThan(1)
+    })
   })
 })

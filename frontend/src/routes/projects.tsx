@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react'
 import { findSourceDependencies, shortRevision } from '../evidenceDependencies'
 import {
   SourceVersionComparisonModal,
@@ -81,20 +81,18 @@ function ProjectsPage() {
       )}
       <div className="projects-grid">
         {projects.data?.map((p) => (
-          <article className="project-section-panel" key={p.project_id}>
+          <article className="project-section-panel project-card" key={p.project_id}>
             <div className="project-section-body">
               <h2>
                 <button className="project-doc-title-btn" onClick={() => open(p.project_id)}>
                   {p.name}
                 </button>
               </h2>
-              <p>{p.description}</p>
+              {p.description && <p>{p.description}</p>}
               <p className="small-muted">
-                {p.document_count} documents · {p.thread_count} conversations
+                {p.document_count} {p.document_count === 1 ? 'document' : 'documents'} · {p.thread_count}{' '}
+                {p.thread_count === 1 ? 'conversation' : 'conversations'}
               </p>
-              <button className="secondary-action" onClick={() => open(p.project_id)}>
-                Open project
-              </button>
             </div>
           </article>
         ))}
@@ -317,19 +315,19 @@ function ProjectView({ projectId }: { projectId: string }) {
   }
   return (
     <section className="projects-page">
-      <button className="secondary-action" onClick={() => void navigate({ to: '/projects', search: {} })}>
-        Back to projects
-      </button>
       <header className="projects-header">
         <div>
+          <Link className="projects-back" to="/projects" search={{}}>
+            <ArrowLeft size="var(--icon-inline)" /> Back to projects
+          </Link>
           <h1>{project.name}</h1>
-          <p>{project.description}</p>
+          {project.description && <p>{project.description}</p>}
         </div>
         <button className="primary-button" onClick={() => resumeMutation.mutate()}>
           Resume in Workbench
         </button>
       </header>
-      <div className="project-detail-actions">
+      <div className="project-manage-actions">
         <button
           onClick={() => {
             setName(project.name)
@@ -342,6 +340,7 @@ function ProjectView({ projectId }: { projectId: string }) {
           Snapshot current layout
         </button>
         <button
+          className="danger"
           onClick={() => {
             if (confirm('Delete this project? Documents are kept.'))
               action.mutate(async () => {
@@ -660,14 +659,14 @@ function DocumentRow({
         <button className="project-doc-title-btn" onClick={onOpen}>
           {doc.document_title}
         </button>
-        <span>
+        <span className="project-doc-meta">
           {doc.role}
           {active ? ' · active draft' : ''}
           {doc.pinned_page ? ` · Page ${doc.pinned_page}` : ''}
         </span>
-        <p>{doc.notes}</p>
+        {doc.notes && <p>{doc.notes}</p>}
         {doc.source_updated && (
-          <div className="source-recheck-callout" style={{ margin: 'var(--space-2) 0' }}>
+          <div className="source-recheck-callout">
             <div className="source-recheck-callout-header">
               <div className="source-recheck-callout-title">
                 <AlertTriangle size="var(--icon-control)" />
@@ -691,21 +690,19 @@ function DocumentRow({
             </div>
           </div>
         )}
-        <div className="source-dependencies-section">
-          <button
-            type="button"
-            className="source-dependencies-toggle"
-            onClick={() => setShowDependencies((prev) => !prev)}
-            aria-expanded={showDependencies}
-          >
-            <strong>Which conclusions in this project depend on this paper? ({dependencies.length})</strong>
-          </button>
-          {showDependencies && (
-            <div className="dependent-conclusions-list">
-              {dependencies.length === 0 ? (
-                <p className="small-muted">No conclusions in this project currently depend on this paper.</p>
-              ) : (
-                dependencies.map((dep) => (
+        {dependencies.length > 0 && (
+          <div className="source-dependencies-section">
+            <button
+              type="button"
+              className="source-dependencies-toggle"
+              onClick={() => setShowDependencies((prev) => !prev)}
+              aria-expanded={showDependencies}
+            >
+              <strong>Which conclusions in this project depend on this paper? ({dependencies.length})</strong>
+            </button>
+            {showDependencies && (
+              <div className="dependent-conclusions-list">
+                {dependencies.map((dep) => (
                   <div key={dep.id} className="dependent-conclusion-card">
                     <div className="dependent-conclusion-header">
                       <strong className="dependent-conclusion-claim">{dep.claim}</strong>
@@ -751,11 +748,11 @@ function DocumentRow({
                       </div>
                     )}
                   </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {editing && (
           <div className="project-modal-form">
             <label>

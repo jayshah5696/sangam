@@ -133,7 +133,7 @@ small {
   *::after {
     animation-duration: var(--motion-instant) !important;
     animation-iteration-count: 1 !important;
-    transition-duration: var(--motion-instant) !important;
+    transition-duration: var(--motion-none) !important;
     scroll-behavior: auto !important;
   }
 }
@@ -170,6 +170,11 @@ textarea::placeholder {
 :where(input, select, textarea)[aria-invalid="true"] {
   border-color: var(--danger);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.secondary-action,
+.primary-button {
+  text-decoration: none;
 }
 
 .icon-button,
@@ -454,6 +459,15 @@ textarea::placeholder {
   align-self: center;
 }
 
+.document-inspector .ui-state {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.document-inspector .ui-state-action {
+  grid-column: 2;
+  justify-self: start;
+}
+
 .ui-state-compact {
   min-height: var(--control-height);
   align-items: center;
@@ -525,6 +539,24 @@ textarea::placeholder {
     grid-column: 2;
     justify-self: start;
   }
+}
+
+:is(
+  .welcome-heading-row,
+  .utility-header,
+  .settings-compact-header,
+  .activity-page > header,
+  .karakeep-header,
+  .workspace-chat-header,
+  .review-page-header,
+  .projects-header
+) h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-display-sm);
+  font-weight: 400;
+  line-height: var(--leading-tight);
+  letter-spacing: -.02em;
 }
 
 :where(.sidebar-brand strong, .welcome h1, .settings-header h1, .document-header h1, .settings-title h2, .markdown-preview h1, .markdown-preview h2, .markdown-preview h3) {

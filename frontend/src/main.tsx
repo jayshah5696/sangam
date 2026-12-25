@@ -8,6 +8,7 @@ import { routeTree } from './routeTree.gen'
 import { ThemeProvider, useTheme } from './theme'
 import { DocumentSessionsProvider } from './documentSessions'
 import { WorkbenchProvider } from './workbench'
+import './fonts.css'
 import './styles.css'
 
 const queryClient = new QueryClient({

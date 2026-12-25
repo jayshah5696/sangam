@@ -3,6 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { api, type ReconciliationConflict } from '../api'
 import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
+import { formatDateTime } from '../formatDateTime'
 
 export const Route = createFileRoute('/reconciliation')({ component: ReconciliationPage })
 
@@ -76,7 +77,7 @@ function ConflictCard({
     <article className="conflict-card">
       <div>
         <span className={`conflict-kind ${conflict.conflict_type}`}>{label(conflict.conflict_type)}</span>
-        <time>{new Date(conflict.created_at).toLocaleString()}</time>
+        <time>{formatDateTime(conflict.created_at)}</time>
       </div>
       <h2>{conflict.path}</h2>
       {conflict.candidate_path && (

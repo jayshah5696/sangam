@@ -884,7 +884,7 @@ test('publication dashboard filters and manages workspace publications', async (
   await page.goto('/publications')
   const card = page.locator('.publication-card').filter({ hasText: published.title })
   await expect(card).toBeVisible()
-  await expect(card).toContainText('unlisted')
+  await expect(card).toContainText('Unlisted')
   await expect(card).toContainText('Live')
   await expect(card).toContainText('Token active')
 
@@ -910,7 +910,7 @@ test('publication dashboard filters and manages workspace publications', async (
   await expect(dialog).toBeHidden()
   await expect(card).toBeHidden()
   await page.getByLabel('Publication access policy').selectOption('private')
-  await expect(card).toContainText('private')
+  await expect(card).toContainText('Private')
 
   const evidenceDir = process.env.SANGAM_EVIDENCE_DIR
   if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, 'publications.png') })

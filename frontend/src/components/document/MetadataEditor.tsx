@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, writeFailureMessage, type Document, type Tag } from '../../api'
 import { StateMessage } from '../ui/StateMessage'
 import { queryKeys } from '../../queryKeys'
+import { formatDateTime } from '../../formatDateTime'
 
 export function MetadataEditor({
   document,
@@ -56,7 +57,7 @@ export function MetadataEditor({
           </div>
           <div>
             <small>Last updated</small>
-            <span>{new Date(document.updated_at).toLocaleString()}</span>
+            <span>{formatDateTime(document.updated_at)}</span>
           </div>
           <div>
             <small>Head revision</small>

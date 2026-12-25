@@ -64,7 +64,7 @@ export const settingsSearchIndex: Array<{
     category: 'appearance',
     label: 'Interface font',
     description: 'Font family for application chrome and controls',
-    keywords: 'appearance typography font family inter plex serif',
+    keywords: 'appearance typography font family inter geist plex serif system',
   },
   {
     id: 'create-theme',

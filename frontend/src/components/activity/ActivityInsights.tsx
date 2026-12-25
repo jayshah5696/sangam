@@ -20,6 +20,7 @@ import { citationHref } from '../../citationNavigation'
 import { StateMessage } from '../ui/StateMessage'
 import { useOnlineStatus } from '../../useOnlineStatus'
 import { ActivityFilters } from './ActivityFilters'
+import { formatDateTime } from '../../formatDateTime'
 
 export function ActivityInsights({
   search,
@@ -177,7 +178,7 @@ export function ActivityInsights({
                 <tbody>
                   {data.buckets.map((bucket) => (
                     <tr key={bucket.start}>
-                      <th>{new Date(bucket.start).toLocaleString()}</th>
+                      <th>{formatDateTime(bucket.start)}</th>
                       <td>{bucket.accepted}</td>
                       <td>{bucket.denied}</td>
                       <td>{bucket.conflict}</td>
@@ -303,9 +304,9 @@ function ActivityProblem({
         </p>
         <small>
           {[problem.token_label, problem.capability, problem.error_code].filter(Boolean).join(' · ')} ·{' '}
-          {new Date(problem.latest_at).toLocaleString()}
+          {formatDateTime(problem.latest_at)}
           {acknowledged && problem.acknowledged_at
-            ? ` · Acknowledged ${new Date(problem.acknowledged_at).toLocaleString()}`
+            ? ` · Acknowledged ${formatDateTime(problem.acknowledged_at)}`
             : ''}
         </small>
       </div>

@@ -451,15 +451,19 @@
   }
   dialog.primary-sidebar::backdrop { backdrop-filter: none; }
   .sidebar-reveal { position: absolute; z-index: 12; top: 0; left: 0; }
-  .sidebar-collapsed .editor-tabbar { padding-left: calc(var(--control-height) + var(--space-3)); }
-  .sidebar-collapsed .document-header { padding-left: calc(var(--control-height) + var(--space-3)); }
-  .sidebar-collapsed .welcome { padding-left: calc(var(--control-height) + var(--space-4)); }
-  .sidebar-collapsed .review-page { padding-left: calc(var(--control-height) + var(--space-4)); }
-  .sidebar-collapsed .utility-header { padding-left: calc(var(--control-height) + var(--space-3)); }
-  .sidebar-collapsed .activity-page > header, .sidebar-collapsed .workspace-chat-page > header, .sidebar-collapsed .publications-dashboard > header, .sidebar-collapsed .settings-compact-header { padding-left: calc(var(--control-height) + var(--space-3)); }
-  .sidebar-collapsed .reconciliation-header { padding-left: calc(var(--control-height) + var(--space-3)); }
-  .sidebar-collapsed .karakeep-header { padding-left: calc(var(--control-height) + var(--space-3)); }
-  .sidebar-collapsed .html-publication-page > header { padding-left: calc(var(--control-height) + var(--space-3)); }
+  .sidebar-collapsed :is(
+    .editor-tabbar,
+    .document-header,
+    .welcome-heading-row,
+    .review-page-header,
+    .utility-header,
+    .activity-page > header,
+    .workspace-chat-page > header,
+    .settings-compact-header,
+    .projects-header,
+    .karakeep-header,
+    .html-publication-page > header
+  ) { padding-left: var(--sidebar-reveal-inset); }
   .workbench-shell > .resize-handle { display: none; }
   .sidebar-footer-nav a { min-height: var(--control-touch); }
   .sidebar-mode-switch button { min-height: var(--control-touch); }
@@ -837,15 +841,13 @@
 }
 
 .explanation-rail-empty {
-  padding: var(--space-4) var(--space-2);
+  padding: var(--space-3) 0;
 }
 
 .template-quick-buttons {
   display: flex;
   gap: var(--space-2);
   flex-wrap: wrap;
-  justify-content: center;
-  margin-top: var(--space-2);
 }
 
 .explanation-items-list {

@@ -38,6 +38,17 @@ describe('MarkdownPreview', () => {
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
+  it('renders task list markers as read-only checkboxes and leaves other brackets alone', () => {
+    const { container } = render(
+      <MarkdownPreview content={'- [x] Freeze the **gold** set\n- [ ] Re-run\n- [y] Not a task'} />,
+    )
+    const [done, open] = screen.getAllByRole<HTMLInputElement>('checkbox')
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    expect([done?.checked, done?.disabled, open?.checked]).toEqual([true, true, false])
+    expect(container.querySelector('li')?.textContent).toBe('Freeze the gold set')
+    expect(screen.getByText('[y] Not a task')).toBeTruthy()
+  })
+
   it('applies the readable measure only when requested', () => {
     const { container, rerender } = render(<MarkdownPreview content="# Readable" readable />)
     expect(container.querySelector('.markdown-preview--readable')).toBeTruthy()

@@ -14,8 +14,7 @@
 }
 
 .karakeep-header { margin-bottom: var(--space-4); }
-.karakeep-header h1 { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-title); }
-.karakeep-header p:last-child,
+.karakeep-header p:last-child { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--text-control); }
 .karakeep-review > header p:last-child { margin: 0; color: var(--muted); font-size: var(--text-control); }
 
 .karakeep-connection {

@@ -52,7 +52,7 @@ describe('workspace typography preferences', () => {
         <Probe />
       </ThemeProvider>,
     )
-    expect(document.documentElement.dataset.uiFont).toBe('system')
+    expect(document.documentElement.dataset.uiFont).toBe('inter')
     expect(document.documentElement.dataset.uiDensity).toBe('default')
     expect(document.documentElement.dataset.editorSize).toBe('default')
   })
@@ -74,12 +74,31 @@ describe('workspace typography preferences', () => {
         <Probe />
       </ThemeProvider>,
     )
-    expect(document.documentElement.dataset.uiFont).toBe('system')
+    expect(document.documentElement.dataset.uiFont).toBe('inter')
     expect(document.documentElement.dataset.uiDensity).toBe('default')
     expect(document.documentElement.dataset.editorSize).toBe('default')
     expect(document.documentElement.dataset.theme).toBe('midnight')
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe('')
   })
+
+  it.each([{ uiFont: 'geist' }, { rightTab: 'comments' }])(
+    'keeps the stored theme alongside %o',
+    (choice) => {
+      window.localStorage.setItem(
+        'sangam.workspace-preferences.v1',
+        JSON.stringify({ theme: 'parchment', ...choice }),
+      )
+      render(
+        <ThemeProvider>
+          <Probe />
+        </ThemeProvider>,
+      )
+      expect(document.documentElement.dataset.theme).toBe('parchment')
+      expect(
+        JSON.parse(window.localStorage.getItem('sangam.workspace-preferences.v1') ?? '{}'),
+      ).toMatchObject(choice)
+    },
+  )
 
   it('applies an active custom theme with color overrides', () => {
     window.localStorage.setItem(
