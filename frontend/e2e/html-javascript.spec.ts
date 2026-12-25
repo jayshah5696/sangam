@@ -118,6 +118,17 @@ test('interactive HTML publications use the isolated runtime', async ({ page, re
   )
 })
 
+test('a preview still renders when a page asset is refused', async ({ page, request }) => {
+  await enableHtmlJavascript(request)
+  const document = await createHtml(
+    request,
+    `<img src="missing.png"><iframe src="draft.md"></iframe>${interactiveHtml}`,
+  )
+  await page.goto(`/documents/${document.document_id}`)
+  const frame = page.frameLocator('iframe[title="Interactive HTML preview"]')
+  await expect(frame.locator('#result')).toHaveText('JavaScript ran')
+})
+
 test('published HTML pages fill the full viewport without half-height clipping', async ({
   page,
   request,

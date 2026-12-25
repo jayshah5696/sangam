@@ -31,6 +31,9 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 ### Security
 
+- Stop published pages and trusted previews from serving documents that they link to. Only page assets, such as images, styles, scripts, fonts, and media, are served.
+- Require `read` on the relative assets of a page when an agent publishes it, and leave unreadable assets out of an agent's trusted preview.
+- Stop the workspace agent from changing or testing provider connections and from editing agent tokens.
 - Upgrade `pypdf` to 7.4.2 to fix CVE-2026-150312, a resource exhaustion flaw in PDF parsing.
 
 See the generated notes attached to each GitHub Release.

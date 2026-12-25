@@ -37,6 +37,12 @@ _SIGNATURES: dict[ImageMediaType, tuple[str, tuple[bytes, ...]]] = {
 }
 
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+PAGE_ASSET_EXTENSIONS = IMAGE_EXTENSIONS | {
+    *(".svg", ".avif", ".ico"),
+    *(".css", ".js", ".mjs"),
+    *(".woff", ".woff2", ".ttf", ".otf"),
+    *(".mp4", ".webm", ".mp3", ".ogg", ".wav"),
+}
 
 
 @dataclass(frozen=True)

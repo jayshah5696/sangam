@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from sangam.access_base import (
     AccessBoundary,
     reads,
@@ -32,6 +34,9 @@ class PublicationAccess(AccessBoundary):
         manifest = self.documents.get_document(reference.document_id)
         self.policy.require(principal, Capability.READ, manifest.path)
 
+    def _asset_reader(self, principal: Principal) -> Callable[[str], None]:
+        return lambda path: self.policy.require(principal, Capability.READ, path)
+
     def create_publication(
         self,
         principal: Principal,
@@ -56,6 +61,7 @@ class PublicationAccess(AccessBoundary):
                 access_policy=access_policy,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
+                require_read=self._asset_reader(principal),
                 revision_id=revision_id,
                 evidence=evidence,
                 app_manifest=app_manifest,
@@ -154,6 +160,7 @@ class PublicationAccess(AccessBoundary):
                 access_policy=access_policy,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
+                require_read=self._asset_reader(principal),
                 revision_id=revision_id,
                 evidence=evidence,
                 app_manifest=app_manifest,
@@ -233,6 +240,7 @@ class PublicationAccess(AccessBoundary):
                 revision_id=revision_id,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
+                require_read=self._asset_reader(principal),
             )
 
         details: dict[str, object] = {

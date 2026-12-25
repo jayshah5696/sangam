@@ -368,8 +368,8 @@ A run uses the workspace agent only when all three conditions hold:
 `WorkspaceActions` in `workspace_actions.py` reads the OpenAPI schema and turns
 each operation into a function. A new endpoint becomes available to the agent
 without a second registration. `BLOCKED` lists the exceptions with a reason for
-each: operations that return a secret, move raw file bytes, or answer an approval
-request.
+each: operations that return a secret, change provider connections, widen an agent
+token, move raw file bytes, or answer an approval request.
 
 Each call goes through the same route as a browser request, in process, as the
 owner. Validation, revision checks, idempotency, and the activity ledger all

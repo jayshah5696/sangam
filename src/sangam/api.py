@@ -1582,12 +1582,13 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
       return source && !source.startsWith('/') && !source.startsWith('data:') &&
         !source.startsWith('blob:') && !source.includes('://');
     });
-    const fetched = await Promise.all(assets.map(async element => {
+    const loaded = await Promise.all(assets.map(async element => {
       const source = element.getAttribute('src');
       const response = await fetch(
         `/api/v1/trusted-previews/asset?path=${encodeURIComponent(source)}`,
         {headers: {Authorization: `Sangam-Preview ${token}`}}
       );
+      if (response.status === 404) return null;
       if (!response.ok) throw new Error();
       return {
         element,
@@ -1596,6 +1597,7 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
         blob: await response.blob()
       };
     }));
+    const fetched = loaded.filter(asset => asset !== null);
     for (const asset of fetched.filter(({element}) => element.tagName !== 'SCRIPT')) {
       asset.element.setAttribute('src', URL.createObjectURL(asset.blob));
     }

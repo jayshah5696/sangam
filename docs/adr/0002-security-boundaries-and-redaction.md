@@ -27,6 +27,8 @@ Sangam stores user and agent documents, renders Markdown/HTML/PDF previews, embe
 3. **Path scope, attachments, prompt framing, and one-time tokens (`authorization.py`, `document_assets.py`, `chat_profiles.py`, `chat_effects.py`)**
    - Path-prefix authorization queries SQLite with binary range bounds (`d.path = ? OR (d.path >= prefix/ AND d.path < prefix0)`) to avoid SQL `LIKE` wildcard escaping issues.
    - SVG is intentionally excluded from image uploads because it is script-capable content. Uploaded attachment filenames append 16 hex digits of SHA-256 so names remain unguessable without the image bytes.
+   - A relative `src` or `href` in a published or previewed page is not a read grant. The preview and publication asset routes serve only `PAGE_ASSET_EXTENSIONS`, so a link to another document never exposes that document. Check the resolved path, not the reference, because a query string can disguise the extension.
+   - Publishing, and exposing a revision, require `read` on each page asset outside `attachments/`. A trusted preview omits the assets that its requester cannot read.
    - Saved chat profiles serialize to JSON and escape `<` and `>` as `\u003c` and `\u003e` so saved text cannot impersonate surrounding prompt XML delimiters.
    - Capability tokens for unlisted publications are returned once to the approving client and stripped before storing effect outcomes in SQLite.
 

@@ -675,7 +675,9 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
             action=reads("issue_trusted_preview", "document"),
             current=current,
             operation=lambda: self.publications.issue_trusted_preview(
-                document_id=document_id, revision_id=revision_id
+                document_id=document_id,
+                revision_id=revision_id,
+                may_read=lambda path: self.policy.allows(principal, Capability.READ, path),
             ),
             details={"revision_id": revision_id},
         )
