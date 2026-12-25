@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from sangam.actors import ActorService
@@ -47,8 +48,10 @@ class WorkspaceOrganizationService:
         if parent != PurePosixPath("."):
             self.ensure_folder_path_hierarchy(connection, parent.as_posix())
 
-    @staticmethod
-    def ensure_folder_path_hierarchy(connection: sqlite3.Connection, folder_path: str) -> None:
+    @classmethod
+    def ensure_folder_path_hierarchy(cls, connection: sqlite3.Connection, folder_path: str) -> None:
+        """Create the missing rows of a folder path that no live document occupies."""
+        cls._require_no_document_in_path(connection, folder_path)
         now = utc_now()
         parts: list[str] = []
         for part in PurePosixPath(folder_path).parts:
@@ -62,6 +65,19 @@ class WorkspaceOrganizationService:
                 """,
                 (str(uuid.uuid4()), current_path, part, now, now),
             )
+
+    @staticmethod
+    def _require_no_document_in_path(connection: sqlite3.Connection, folder_path: str) -> None:
+        """Refuse a folder whose path, or any ancestor of it, is a live document's file."""
+        parts = PurePosixPath(folder_path).parts
+        prefixes = ["/".join(parts[:length]) for length in range(1, len(parts) + 1)]
+        placeholders = ",".join("?" for _ in prefixes)
+        document = connection.execute(
+            f"SELECT path FROM documents WHERE deleted = 0 AND path IN ({placeholders}) LIMIT 1",
+            prefixes,
+        ).fetchone()
+        if document is not None:
+            raise ConflictError(f"Folder path conflicts with a document: {document['path']}")
 
     @staticmethod
     def validate_tag_ids(connection: sqlite3.Connection, tag_ids: list[str]) -> list[str]:
@@ -200,8 +216,31 @@ class WorkspaceOrganizationService:
         with (
             self.mutations.mutation(),
             self.mutations.path(normalized_path),
-            self.database.transaction() as connection,
         ):
+            result = self._create_folder_locked(
+                path=normalized_path,
+                category=normalized_category,
+                tag_ids=tag_ids,
+                actor_id=actor_id,
+                idempotency_key=idempotency_key,
+                fingerprint=fingerprint,
+            )
+            if result.path == normalized_path:
+                self._sync_folder_manifests(normalized_path)
+            return result
+
+    def _create_folder_locked(
+        self,
+        *,
+        path: str,
+        category: str | None,
+        tag_ids: list[str],
+        actor_id: str,
+        idempotency_key: str,
+        fingerprint: str,
+    ) -> Folder:
+        """Commit a folder row and its directory while the caller owns the path."""
+        with self.database.transaction() as connection:
             self.actors.require_known(connection, actor_id)
             duplicate = self.idempotency.mutation_record(
                 connection,
@@ -215,15 +254,11 @@ class WorkspaceOrganizationService:
             else:
                 valid_tag_ids = self.validate_tag_ids(connection, tag_ids)
                 target_existed = (
-                    connection.execute(
-                        "SELECT 1 FROM folders WHERE path = ?", (normalized_path,)
-                    ).fetchone()
+                    connection.execute("SELECT 1 FROM folders WHERE path = ?", (path,)).fetchone()
                     is not None
                 )
-                self.ensure_folder_path_hierarchy(connection, normalized_path)
-                row = connection.execute(
-                    "SELECT * FROM folders WHERE path = ?", (normalized_path,)
-                ).fetchone()
+                self.ensure_folder_path_hierarchy(connection, path)
+                row = connection.execute("SELECT * FROM folders WHERE path = ?", (path,)).fetchone()
                 if row is None:
                     raise RuntimeError("Folder hierarchy creation did not return its target")
                 folder_id = row["folder_id"]
@@ -234,14 +269,14 @@ class WorkspaceOrganizationService:
                 current_tag_ids = [tag_row["tag_id"] for tag_row in current_tag_rows]
                 metadata_unchanged = (
                     target_existed
-                    and row["category"] == normalized_category
+                    and row["category"] == category
                     and set(current_tag_ids) == set(valid_tag_ids)
                 )
                 if not metadata_unchanged:
                     self._write_folder_metadata(
                         connection,
                         row=row,
-                        category=normalized_category,
+                        category=category,
                         tag_ids=valid_tag_ids,
                         actor_id=actor_id,
                         operation="create_or_organize",
@@ -255,15 +290,15 @@ class WorkspaceOrganizationService:
                     resource_type="folder",
                     resource_id=folder_id,
                 )
-            self.database.set_audit_target(resource_id=folder_id, path=normalized_path)
+            self.database.set_audit_target(resource_id=folder_id, path=path)
             row = connection.execute(
                 "SELECT * FROM folders WHERE folder_id = ?", (folder_id,)
             ).fetchone()
             if row is None:
                 raise RuntimeError("Idempotent folder result could not be reloaded")
-            result = self._folder_from_row(connection, row)
-        self.workspace.create_folder(normalized_path)
-        return result
+            if row["path"] == path:
+                self.workspace.create_folder(path)
+            return self._folder_from_row(connection, row)
 
     def update_folder_metadata(
         self,
@@ -274,7 +309,9 @@ class WorkspaceOrganizationService:
         tag_ids: list[str],
         actor_id: str,
         idempotency_key: str,
+        authorize: Callable[[str], None],
     ) -> Folder:
+        """Change folder metadata after ``authorize`` accepts the path that cannot move."""
         validate_metadata_text(category, "Folder category")
         normalized_category = category.strip() if category and category.strip() else None
         fingerprint = request_hash(
@@ -285,19 +322,46 @@ class WorkspaceOrganizationService:
                 "tag_ids": sorted(set(tag_ids)),
             }
         )
+        with self.mutations.mutation():
+            folder_path = self._folder_path(folder_id)
+            authorize(folder_path)
+            with self.mutations.path(folder_path):
+                result = self._update_folder_metadata_locked(
+                    folder_id=folder_id,
+                    expected_metadata_version=expected_metadata_version,
+                    category=normalized_category,
+                    tag_ids=tag_ids,
+                    actor_id=actor_id,
+                    idempotency_key=idempotency_key,
+                    fingerprint=fingerprint,
+                )
+                self._sync_folder_manifests(folder_path)
+                return result
+
+    def _folder_path(self, folder_id: str) -> str:
+        """Read a folder's path inside a generation, where no other move can change it."""
         with self.database.connection() as connection:
             row = connection.execute(
                 "SELECT path FROM folders WHERE folder_id = ?", (folder_id,)
             ).fetchone()
-            if not row:
-                raise NotFoundError(f"Folder not found: {folder_id}")
-            folder_path = row["path"]
+        if row is None:
+            raise NotFoundError(f"Folder not found: {folder_id}")
+        path: str = row["path"]
+        return path
 
-        with (
-            self.mutations.mutation(),
-            self.mutations.path(folder_path),
-            self.database.transaction() as connection,
-        ):
+    def _update_folder_metadata_locked(
+        self,
+        *,
+        folder_id: str,
+        expected_metadata_version: int,
+        category: str | None,
+        tag_ids: list[str],
+        actor_id: str,
+        idempotency_key: str,
+        fingerprint: str,
+    ) -> Folder:
+        """Commit folder metadata while the caller owns the folder's current path."""
+        with self.database.transaction() as connection:
             self.actors.require_known(connection, actor_id)
             duplicate = self.idempotency.mutation_record(
                 connection,
@@ -325,7 +389,7 @@ class WorkspaceOrganizationService:
                 self._write_folder_metadata(
                     connection,
                     row=row,
-                    category=normalized_category,
+                    category=category,
                     tag_ids=valid_tag_ids,
                     actor_id=actor_id,
                     operation="organize",
@@ -354,16 +418,22 @@ class WorkspaceOrganizationService:
         destination_path: str,
         actor_id: str,
         idempotency_key: str,
+        authorize: Callable[[str], None],
     ) -> Folder:
         """Move a folder as one database/workspace generation.
 
+        ``authorize`` checks the source path inside that generation, so a concurrent
+        move cannot change the folder between the check and this move.
         The filesystem move happens before the SQLite commit and is rolled back
         if the transaction fails. The exclusive generation barrier prevents a
         backup or document mutation from observing either intermediate state.
+        Folder manifests are written after the commit, so a rollback never leaves
+        a manifest that disagrees with the database.
         """
         normalized_dest = self.normalize_folder_path(destination_path)
         fingerprint = request_hash({"folder_id": folder_id, "destination_path": normalized_dest})
         with self.mutations.exclusive():
+            authorize(self._folder_path(folder_id))
             with self.database.connection() as connection:
                 duplicate = self.idempotency.mutation_record(
                     connection,
@@ -378,6 +448,8 @@ class WorkspaceOrganizationService:
                     ).fetchone()
                     if row is None:
                         raise RuntimeError("Idempotent folder result could not be reloaded")
+                    if row["path"] == normalized_dest:
+                        self._sync_folder_manifests(normalized_dest, include_descendants=True)
                     return self._folder_from_row(connection, row)
 
                 folder_row = connection.execute(
@@ -387,7 +459,12 @@ class WorkspaceOrganizationService:
                     raise NotFoundError(f"Folder not found: {folder_id}")
                 source_path = folder_row["path"]
                 if source_path == normalized_dest:
-                    return self._folder_from_row(connection, folder_row)
+                    return self._record_unmoved_folder(
+                        folder_id=folder_id,
+                        actor_id=actor_id,
+                        idempotency_key=idempotency_key,
+                        fingerprint=fingerprint,
+                    )
                 if normalized_dest.startswith(f"{source_path}/"):
                     raise ValidationError("A folder cannot be moved inside itself")
                 if connection.execute(
@@ -428,7 +505,31 @@ class WorkspaceOrganizationService:
                         "Folder move failed and its filesystem rollback also failed"
                     ) from rollback_error
                 raise
+            self._sync_folder_manifests(normalized_dest, include_descendants=True)
             return result
+
+    def _record_unmoved_folder(
+        self, *, folder_id: str, actor_id: str, idempotency_key: str, fingerprint: str
+    ) -> Folder:
+        """Bind the key of a move to the folder's own path, so a late retry never moves it."""
+        with self.database.transaction() as connection:
+            self.actors.require_known(connection, actor_id)
+            self.idempotency.record_mutation(
+                connection,
+                actor_id=actor_id,
+                key=idempotency_key,
+                operation="rename_folder",
+                request_hash=fingerprint,
+                resource_type="folder",
+                resource_id=folder_id,
+            )
+            row = connection.execute(
+                "SELECT * FROM folders WHERE folder_id = ?", (folder_id,)
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("Unmoved folder could not be reloaded")
+            self.database.set_audit_target(resource_id=folder_id, path=row["path"])
+            return self._folder_from_row(connection, row)
 
     @staticmethod
     def _path_range(path: str) -> tuple[str, str]:
@@ -444,7 +545,6 @@ class WorkspaceOrganizationService:
     ) -> None:
         source_start, source_end = self._path_range(source_path)
         destination_start, destination_end = self._path_range(destination_path)
-        destination_parent = PurePosixPath(destination_path).parent
         moving_folder_ids = {
             row["folder_id"]
             for row in connection.execute(
@@ -463,13 +563,7 @@ class WorkspaceOrganizationService:
             (destination_start, destination_end),
         ).fetchone():
             raise ConflictError("Destination folder contains documents")
-        if destination_parent != PurePosixPath("."):
-            parent_path = destination_parent.as_posix()
-            document_at_parent = connection.execute(
-                "SELECT 1 FROM documents WHERE path = ? LIMIT 1", (parent_path,)
-            ).fetchone()
-            if document_at_parent:
-                raise ConflictError("Destination parent conflicts with a document")
+        self._require_no_document_in_path(connection, destination_path)
 
     def _commit_folder_move(
         self,
@@ -533,19 +627,6 @@ class WorkspaceOrganizationService:
                     now,
                 ),
             )
-            tag_rows = connection.execute(
-                "SELECT tag_id FROM folder_tags WHERE folder_id = ? ORDER BY tag_id",
-                (row["folder_id"],),
-            ).fetchall()
-            tag_ids = [t["tag_id"] for t in tag_rows]
-            self._sync_folder_manifest(
-                folder_id=row["folder_id"],
-                path=new_path,
-                category=row["category"],
-                tag_ids=tag_ids,
-                metadata_version=row["metadata_version"],
-                updated_at=now,
-            )
         for row in document_rows:
             new_path = destination_path + row["path"][len(source_path) :]
             revision_id = str(uuid.uuid4())
@@ -577,6 +658,9 @@ class WorkspaceOrganizationService:
                 (new_path, revision_id, now, row["document_id"]),
             )
             SearchIndex.replace(connection, row["document_id"])
+        self._move_reconciliation_state(
+            connection, source_path=source_path, destination_path=destination_path
+        )
         self.idempotency.record_mutation(
             connection,
             actor_id=actor_id,
@@ -593,6 +677,46 @@ class WorkspaceOrganizationService:
         if updated is None:
             raise RuntimeError("Moved folder could not be reloaded")
         return self._folder_from_row(connection, updated)
+
+    @classmethod
+    def _move_reconciliation_state(
+        cls, connection: sqlite3.Connection, *, source_path: str, destination_path: str
+    ) -> None:
+        """Carry open conflicts and ignored files along with the files they describe.
+
+        The destination directory did not exist before this move, so anything still
+        recorded under it describes files that are already gone.
+        """
+        source = cls._path_range(source_path)
+        destination = cls._path_range(destination_path)
+        connection.execute(
+            """
+            UPDATE reconciliation_conflicts SET status = 'resolved', resolved_at = ?
+            WHERE status = 'open' AND (
+                (conflict_type = 'unknown_file' AND path >= ? AND path < ?)
+                OR (candidate_path >= ? AND candidate_path < ?)
+            )
+            """,
+            (utc_now(), *destination, *destination),
+        )
+        for column in ("path", "candidate_path"):
+            connection.execute(
+                f"""
+                UPDATE reconciliation_conflicts SET {column} = ? || substr({column}, ?)
+                WHERE status = 'open' AND {column} >= ? AND {column} < ?
+                """,
+                (destination_path, len(source_path) + 1, *source),
+            )
+        connection.execute(
+            "DELETE FROM ignored_workspace_files WHERE path >= ? AND path < ?", destination
+        )
+        connection.execute(
+            """
+            UPDATE ignored_workspace_files SET path = ? || substr(path, ?)
+            WHERE path >= ? AND path < ?
+            """,
+            (destination_path, len(source_path) + 1, *source),
+        )
 
     @staticmethod
     def _folder_event_state(
@@ -704,14 +828,41 @@ class WorkspaceOrganizationService:
             ),
         )
 
-        self._sync_folder_manifest(
-            folder_id=folder_id,
-            path=row["path"],
-            category=category,
-            tag_ids=tag_ids,
-            metadata_version=row["metadata_version"] + 1,
-            updated_at=now,
-        )
+    def _sync_folder_manifests(self, path: str, *, include_descendants: bool = False) -> None:
+        """Write the manifests of one folder, or its whole tree, from committed rows.
+
+        Call this after the transaction exits and while still owning the path or the
+        exclusive generation. A replayed request calls it again, which repairs a
+        manifest whose first write failed.
+        """
+        condition = "path = ?"
+        parameters: tuple[str, ...] = (path,)
+        if include_descendants:
+            condition = "path = ? OR (path >= ? AND path < ?)"
+            parameters = (path, *self._path_range(path))
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM folders WHERE {condition} ORDER BY length(path)", parameters
+            ).fetchall()
+            tag_ids: defaultdict[str, list[str]] = defaultdict(list)
+            for tag_row in connection.execute(
+                f"""
+                SELECT folder_id, tag_id FROM folder_tags WHERE folder_id IN (
+                    SELECT folder_id FROM folders WHERE {condition}
+                ) ORDER BY tag_id
+                """,
+                parameters,
+            ).fetchall():
+                tag_ids[tag_row["folder_id"]].append(tag_row["tag_id"])
+        for row in rows:
+            self._sync_folder_manifest(
+                folder_id=row["folder_id"],
+                path=row["path"],
+                category=row["category"],
+                tag_ids=tag_ids[row["folder_id"]],
+                metadata_version=row["metadata_version"],
+                updated_at=row["updated_at"],
+            )
 
     def _sync_folder_manifest(
         self,

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
@@ -115,16 +115,13 @@ function ProposalCard({
   const [handoffError, setHandoffError] = useState(false)
   const revisionTrigger = useRef<HTMLButtonElement>(null)
   const [showIntervening, setShowIntervening] = useState(false)
-  const [refreshKey, setRefreshKey] = useState(() => crypto.randomUUID())
+  const [handingOff, setHandingOff] = useState(false)
+  const actionRunning = useRef(false)
+  const refreshAttempt = useRef<{ instruction: string; content: string; key: string } | null>(null)
+  const announcedAssignments = useRef(new Set<string>())
   const fresh = useQuery({
     queryKey: queryKeys.assignments.detail(proposal.proposal_id),
-    queryFn: async () => {
-      const assignments = await api.proposalAssignments(proposal.proposal_id)
-      if (assignments.some((assignment) => assignment.status === 'completed')) {
-        await queryClient.invalidateQueries({ queryKey: queryKeys.chat.workspaceReviewProposals })
-      }
-      return assignments
-    },
+    queryFn: () => api.proposalAssignments(proposal.proposal_id),
     refetchInterval: (query) =>
       query.state.data?.some(
         (assignment) => assignment.status === 'running' || assignment.status === 'queued',
@@ -132,11 +129,45 @@ function ProposalCard({
         ? 1500
         : false,
   })
+  const assignments = fresh.data
+  useEffect(() => {
+    const completed = (assignments ?? []).filter(
+      (assignment) =>
+        assignment.status === 'completed' && !announcedAssignments.current.has(assignment.assignment_id),
+    )
+    if (!completed.length) return
+    for (const assignment of completed) announcedAssignments.current.add(assignment.assignment_id)
+    void queryClient.invalidateQueries({ queryKey: queryKeys.chat.workspaceReviewProposals })
+  }, [assignments, queryClient])
+
+  /** Start one card action. A second click is ignored until the first action settles. */
+  const runAction = (start: () => void) => {
+    if (actionRunning.current) return
+    actionRunning.current = true
+    start()
+  }
+  const finishAction = () => {
+    actionRunning.current = false
+  }
+  /** Repeating the same request reuses its key, so it cannot start twice. Changed input is a new request. */
+  const refreshKeyFor = (instruction: string, content: string) => {
+    const previous = refreshAttempt.current
+    if (previous?.instruction === instruction && previous.content === content) return previous.key
+    const key = crypto.randomUUID()
+    refreshAttempt.current = { instruction, content, key }
+    return key
+  }
   const refresh = useMutation({
     mutationFn: () =>
-      api.refreshProposal(proposal.proposal_id, revisionInstruction, editedContent, refreshKey),
+      api.refreshProposal(
+        proposal.proposal_id,
+        revisionInstruction,
+        editedContent,
+        refreshKeyFor(revisionInstruction, editedContent),
+      ),
+    onSettled: finishAction,
     onSuccess: async () => {
-      setRefreshKey(crypto.randomUUID())
+      refreshAttempt.current = null
       setShowRevisionPrompt(false)
       await queryClient.invalidateQueries({ queryKey: queryKeys.assignments.detail(proposal.proposal_id) })
     },
@@ -155,6 +186,7 @@ function ProposalCard({
     mutationFn: (overrideContent?: string) => api.applyChatProposal(proposal, overrideContent),
     onSuccess: () => refreshReviewQueries(queryClient, proposal.document_id),
     onError: () => refreshReviewQueries(queryClient, proposal.document_id),
+    onSettled: finishAction,
   })
   const dismiss = useMutation({
     mutationFn: (dismissalNote?: string) =>
@@ -163,12 +195,13 @@ function ProposalCard({
       setReason('')
       await queryClient.invalidateQueries({ queryKey: queryKeys.chat.proposalsRoot })
     },
+    onSettled: finishAction,
   })
   const document = documentQuery.data
   const expectedRevision = historyQuery.data
   const original = expectedRevision?.content
   const current = document?.current_revision_id === proposal.expected_revision_id
-  const busy = apply.isPending || dismiss.isPending || refresh.isPending
+  const busy = apply.isPending || dismiss.isPending || refresh.isPending || handingOff
   const isEdited = editedContent !== proposal.content
 
   const openDocument = () => {
@@ -182,8 +215,12 @@ function ProposalCard({
 
   const handleRequestRevision = async () => {
     const instruction = revisionInstruction.trim()
-    if (!instruction) return
+    if (!instruction) {
+      finishAction()
+      return
+    }
     setHandoffError(false)
+    setHandingOff(true)
     const context = `Request a revision of proposal ${proposal.proposal_id}.\nDocument: ${proposal.document_id}\nReviewed revision: ${proposal.expected_revision_id}\nFeedback: ${instruction}`
     try {
       await navigate({
@@ -201,6 +238,9 @@ function ProposalCard({
       })
     } catch {
       setHandoffError(true)
+    } finally {
+      finishAction()
+      setHandingOff(false)
     }
   }
 
@@ -243,6 +283,7 @@ function ProposalCard({
         <input
           value={revisionInstruction}
           maxLength={500}
+          disabled={busy}
           onChange={(event) => setRevisionInstruction(event.target.value)}
           placeholder="e.g. Tighten the second paragraph and include the metrics from the roadmap"
           autoFocus
@@ -257,7 +298,7 @@ function ProposalCard({
           type="button"
           className="primary-button"
           disabled={!revisionInstruction.trim() || busy}
-          onClick={() => refresh.mutate()}
+          onClick={() => runAction(() => refresh.mutate())}
         >
           Generate fresh candidate
         </button>
@@ -265,7 +306,7 @@ function ProposalCard({
           type="button"
           className="secondary-action"
           disabled={!revisionInstruction.trim() || busy}
-          onClick={handleRequestRevision}
+          onClick={() => runAction(() => void handleRequestRevision())}
         >
           Prepare revision request in chat
         </button>
@@ -283,10 +324,10 @@ function ProposalCard({
       )}
     </div>
   )
-  const freshCandidate = (Boolean(fresh.data?.length) || fresh.isError) && (
+  const freshCandidate = (Boolean(assignments?.length) || fresh.isError) && (
     <div className="review-fresh-candidate" role="region" aria-label="Fresh candidate">
       <span className="section-label">Fresh candidate</span>
-      {fresh.data?.map((assignment) => (
+      {assignments?.map((assignment) => (
         <AssignmentStatus key={assignment.assignment_id} assignment={assignment} />
       ))}
       {fresh.isError && (
@@ -390,6 +431,7 @@ function ProposalCard({
                 <button
                   type="button"
                   className="secondary-action"
+                  disabled={busy}
                   onClick={handleResetToProposal}
                   title="Reset wording back to original agent proposal"
                 >
@@ -420,6 +462,7 @@ function ProposalCard({
               <textarea
                 className="review-edit-textarea"
                 value={editedContent}
+                disabled={busy}
                 onChange={(e) => setEditedContent(e.target.value)}
                 rows={12}
                 aria-label="Editable proposed wording"
@@ -584,7 +627,7 @@ function ProposalCard({
           type="button"
           className="primary-button"
           disabled={!current || busy || !expectedRevision || documentQuery.isError || historyQuery.isError}
-          onClick={() => apply.mutate(isEdited ? editedContent : undefined)}
+          onClick={() => runAction(() => apply.mutate(isEdited ? editedContent : undefined))}
         >
           <Check size="var(--icon-inline)" />{' '}
           {apply.isPending ? 'Applying…' : isEdited ? 'Apply edited change' : 'Apply change'}
@@ -594,7 +637,7 @@ function ProposalCard({
           type="button"
           className="secondary-action"
           disabled={busy}
-          onClick={() => dismiss.mutate(undefined)}
+          onClick={() => runAction(() => dismiss.mutate(undefined))}
         >
           <X size="var(--icon-inline)" /> {dismiss.isPending ? 'Dismissing…' : 'Dismiss'}
         </button>
@@ -613,6 +656,7 @@ function ProposalCard({
         <input
           value={reason}
           maxLength={500}
+          disabled={busy}
           onChange={(event) => setReason(event.target.value)}
           placeholder="Why is this not useful?"
         />

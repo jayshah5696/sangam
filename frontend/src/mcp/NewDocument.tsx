@@ -39,9 +39,10 @@ export function NewDocument({
       content !== '' ||
       contentType !== 'text/markdown' ||
       path !== (workspace.create_prefixes?.[0] ?? ''))
+  const unresolved = dirty || created !== null
   useEffect(() => {
-    onUnsavedChange(dirty)
-  }, [dirty, onUnsavedChange])
+    onUnsavedChange(unresolved)
+  }, [unresolved, onUnsavedChange])
   useEffect(() => {
     titleInput.current?.focus()
   }, [])
@@ -65,7 +66,6 @@ export function NewDocument({
       const result = creationResultSchema.parse(await callAppTool(app, action))
       setCreated(result)
       setAttempt(null)
-      onUnsavedChange(false)
       await onCreated(result)
     } catch (failure) {
       if (failure instanceof AppActionError && failure.outcome === 'rejected') setAttempt(null)

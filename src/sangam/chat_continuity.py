@@ -20,6 +20,8 @@ from sangam.idempotency import request_hash
 from sangam.projects import ProjectService
 from sangam.security import Principal
 
+MAX_TASK_NOTES = 12
+
 
 class ContinuityModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -36,7 +38,7 @@ class TaskNote(ContinuityModel):
 
 
 class TaskDraft(ContinuityModel):
-    notes: list[TaskNote] = Field(max_length=12)
+    notes: list[TaskNote] = Field(max_length=MAX_TASK_NOTES)
 
     @model_validator(mode="after")
     def unique_keys(self) -> TaskDraft:
@@ -56,19 +58,34 @@ def task_draft_schema(allowed: set[str]) -> type[TaskDraft]:
         source_item_ids=(source_ids, Field(min_length=1, max_length=4)),
     )
     notes: Any = GenericAlias(list, (note,))
-    return create_model("TaskDraft", __base__=TaskDraft, notes=(notes, Field(max_length=12)))
+    return create_model(
+        "TaskDraft", __base__=TaskDraft, notes=(notes, Field(max_length=MAX_TASK_NOTES))
+    )
 
 
-class TaskState(TaskDraft):
+class StoredTask(TaskDraft):
+    """One saved task version. ``history_generation`` is the history its notes were read from.
+
+    ``TaskState`` joins it with live facts for one read and must never be saved. Versions
+    saved before this split also hold those view fields, which loading ignores.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
     thread_id: str
     version: int = 0
     through_item_id: str | None = None
     source_hashes: dict[str, str] = Field(default_factory=dict)
+    history_generation: int = 0
+    dismissed_keys: list[str] = Field(default_factory=list, max_length=MAX_TASK_NOTES)
+
+
+class TaskState(StoredTask):
+    model_config = ConfigDict(extra="forbid")
+
     stale: bool = False
     run_status: str | None = None
     effects: list[dict[str, str]] = Field(default_factory=list)
-    history_generation: int = 0
-    dismissed_keys: list[str] = Field(default_factory=list, max_length=12)
     coverage_incomplete: bool = False
 
 
@@ -141,32 +158,40 @@ class ChatContinuityService:
             ).fetchone()
         return hashlib.sha256(row["text"].encode()).hexdigest() if row else None
 
-    def get(self, principal: Principal, thread_id: str) -> TaskState:
-        self.authorize(principal, thread_id)
+    def _stored(self, thread_id: str) -> StoredTask:
         with self.database.connection() as conn:
-            generation = conn.execute(
-                "SELECT history_generation FROM chat_threads WHERE thread_id=?", (thread_id,)
-            ).fetchone()[0]
             row = conn.execute(
                 "SELECT state_json FROM chat_task_revisions WHERE thread_id=? "
                 "ORDER BY version DESC LIMIT 1",
                 (thread_id,),
             ).fetchone()
+        if row is None:
+            return StoredTask(thread_id=thread_id, notes=[])
+        return StoredTask.model_validate_json(row["state_json"])
+
+    def get(self, principal: Principal, thread_id: str) -> TaskState:
+        """The latest saved task as it stands now, without its unreliable notes.
+
+        The view's ``history_generation`` is the conversation's current one.
+        """
+        self.authorize(principal, thread_id)
+        with self.database.connection() as conn:
+            generation = conn.execute(
+                "SELECT history_generation FROM chat_threads WHERE thread_id=?", (thread_id,)
+            ).fetchone()[0]
             run = conn.execute(
                 "SELECT status FROM chat_runs WHERE thread_id=? ORDER BY started_at DESC LIMIT 1",
                 (thread_id,),
             ).fetchone()
             effects = conn.execute(
-                "SELECT effect_id, capability_id, status FROM chat_effects WHERE thread_id=? "
-                "ORDER BY (status IN ('pending_approval','approved','executing')) DESC, "
+                "SELECT effect_id, capability_id, CASE WHEN expires_at <= ? "
+                "AND status IN ('proposed','pending_approval') THEN 'expired' ELSE status END "
+                "AS status FROM chat_effects WHERE thread_id=? ORDER BY "
+                "(status IN ('proposed','pending_approval','approved','executing')) DESC, "
                 "created_at DESC LIMIT 10",
-                (thread_id,),
+                (utc_now(), thread_id),
             ).fetchall()
-        state = (
-            TaskState.model_validate_json(row["state_json"])
-            if row
-            else TaskState(thread_id=thread_id, notes=[])
-        )
+        state = self._stored(thread_id)
         invalid = {
             item
             for item, digest in state.source_hashes.items()
@@ -188,28 +213,30 @@ class ChatContinuityService:
                     ).fetchone()
                     is not None
                 )
-        return state.model_copy(
-            update={
-                "notes": [
-                    note
-                    for note in state.notes
-                    if (not changed or note.corrected)
-                    and not invalid.intersection(note.source_item_ids)
-                ],
-                "stale": bool(invalid) or changed,
-                "run_status": run["status"] if run else None,
-                "effects": [dict(effect) for effect in effects],
-                "history_generation": generation,
-                "coverage_incomplete": incomplete,
-            }
+        visible = [
+            note
+            for note in state.notes
+            if (not changed or note.corrected) and not invalid.intersection(note.source_item_ids)
+        ]
+        return TaskState(
+            **state.model_dump(exclude={"notes", "history_generation"}),
+            notes=visible,
+            stale=bool(invalid) or changed,
+            run_status=run["status"] if run else None,
+            effects=[dict(effect) for effect in effects],
+            history_generation=generation,
+            coverage_incomplete=incomplete,
         )
 
-    def _write(self, state: TaskState, expected_version: int) -> TaskState:
+    def _write(
+        self, state: StoredTask, expected_version: int, expected_generation: int
+    ) -> StoredTask:
+        """Save the next version if neither the task nor its history moved since it was read."""
         with self.database.transaction() as conn:
             generation = conn.execute(
                 "SELECT history_generation FROM chat_threads WHERE thread_id=?", (state.thread_id,)
             ).fetchone()[0]
-            if generation != state.history_generation:
+            if generation != expected_generation:
                 raise ConflictError("Source messages changed before the task could be saved")
             row = conn.execute(
                 "SELECT MAX(version) FROM chat_task_revisions WHERE thread_id=?", (state.thread_id,)
@@ -232,6 +259,11 @@ class ChatContinuityService:
         through_item_id: str,
         expected_generation: int | None = None,
     ) -> TaskState:
+        """Save a generated summary around the owner's corrections.
+
+        Corrected notes always stay. When both together exceed the budget, the last
+        generated notes are dropped.
+        """
         self.authorize(principal, thread_id)
         previous = self.get(principal, thread_id)
         with self.database.connection() as conn:
@@ -255,8 +287,11 @@ class ChatContinuityService:
                 corrected.source_item_ids
             ):
                 notes[notes.index(replacement)] = corrected
-        if len(notes) > 12:
-            raise ValidationError("Task summary exceeds the field budget after corrections")
+        surplus = len(notes) - MAX_TASK_NOTES
+        if surplus > 0:
+            generated = [note.key for note in notes if not note.corrected]
+            dropped = set(generated[-surplus:])
+            notes = [note for note in notes if note.key not in dropped]
         hashes = {}
         for note in notes:
             for item in note.source_item_ids:
@@ -266,8 +301,8 @@ class ChatContinuityService:
                 hashes[item] = digest
         if self._message_hash(thread_id, through_item_id) is None:
             raise ValidationError("Task summary checkpoint is not a message")
-        return self._write(
-            TaskState(
+        self._write(
+            StoredTask(
                 thread_id=thread_id,
                 notes=notes,
                 through_item_id=through_item_id,
@@ -276,7 +311,9 @@ class ChatContinuityService:
                 dismissed_keys=previous.dismissed_keys,
             ),
             expected_version,
+            generation,
         )
+        return self.get(principal, thread_id)
 
     def preflight(self, principal: Principal, request: TaskCorrection) -> None:
         state = self.get(principal, request.thread_id)
@@ -286,6 +323,11 @@ class ChatContinuityService:
             raise NotFoundError("Task field not found")
 
     def correct(self, principal: Principal, key: str, request: TaskCorrection) -> TaskState:
+        """Replace or dismiss one note, keeping everything else as it was stored.
+
+        A stale task stays stale: its stored generation and hidden notes are kept, so
+        the next compaction still rereads the changed history.
+        """
         self.authorize(principal, request.thread_id)
         digest = request_hash(request.model_dump(mode="json"))
 
@@ -301,21 +343,39 @@ class ChatContinuityService:
                         raise ConflictError("Task correction key was used for another change")
                     return TaskState.model_validate_json(replay["response_json"])
                 self.preflight(principal, request)
-                state = self.get(principal, request.thread_id)
-                if not request.text.strip() and request.key not in state.dismissed_keys:
-                    if len(state.dismissed_keys) == 12:
+                generation = self.get(principal, request.thread_id).history_generation
+                stored = self._stored(request.thread_id)
+                dismissing = not request.text.strip()
+                dismissed = list(stored.dismissed_keys)
+                if dismissing and request.key not in dismissed:
+                    if len(dismissed) == MAX_TASK_NOTES:
                         raise ValidationError(
                             "This task already has 12 dismissed fields. Start a new conversation."
                         )
-                    state.dismissed_keys.append(request.key)
-                state.notes = [
+                    dismissed.append(request.key)
+                notes = [
                     note.model_copy(update={"text": request.text, "corrected": True})
                     if note.key == request.key
                     else note
-                    for note in state.notes
-                    if note.key != request.key or request.text.strip()
+                    for note in stored.notes
+                    if note.key != request.key or not dismissing
                 ]
-                result = self._write(state, request.expected_version)
+                cited: set[str] = set()
+                for note in notes:
+                    cited.update(note.source_item_ids)
+                corrected = stored.model_copy(
+                    update={
+                        "notes": notes,
+                        "dismissed_keys": dismissed,
+                        "source_hashes": {
+                            item: digest
+                            for item, digest in stored.source_hashes.items()
+                            if item in cited
+                        },
+                    }
+                )
+                self._write(corrected, request.expected_version, generation)
+                result = self.get(principal, request.thread_id)
                 conn.execute(
                     "INSERT INTO chat_task_mutations VALUES (?, ?, ?, ?)",
                     (principal.actor_id, key, digest, result.model_dump_json()),

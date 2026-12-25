@@ -10,6 +10,7 @@ import {
   type ConversationPage,
   type Workspace,
 } from './contracts'
+import { mergeLatestMessages } from './conversation-history'
 import { AppActionError, callAppTool } from './tool-client'
 
 const statuses = {
@@ -21,6 +22,24 @@ const statuses = {
   interrupted: 'Assistant request interrupted',
   result_expired: 'Assistant answer expired',
 } as const
+
+/** A submission keeps its exact arguments until the server confirms or rejects it, or the user abandons it. */
+type Submission =
+  | { phase: 'drafting' }
+  | { phase: 'submitting'; action: AssistantSubmitAction }
+  | { phase: 'unconfirmedAttempt'; action: AssistantSubmitAction }
+type AssistantPhase = 'idle' | 'loading' | 'submitting' | 'unconfirmedAttempt' | 'running' | 'terminal'
+
+function assistantPhase(
+  submission: Submission,
+  result: AssistantResult | null,
+  knownKey: string | null,
+): AssistantPhase {
+  if (submission.phase !== 'drafting') return submission.phase
+  if (knownKey !== null && result?.request_key !== knownKey) return 'loading'
+  if (result === null) return 'idle'
+  return result.status === 'running' ? 'running' : 'terminal'
+}
 
 export function AssistantPane({
   app,
@@ -45,17 +64,24 @@ export function AssistantPane({
 }) {
   const [message, setMessage] = useState('')
   const [context, setContext] = useState<'active' | 'selection' | 'tabs'>('active')
-  const [attempt, setAttempt] = useState<AssistantSubmitAction | null>(null)
+  const [submission, setSubmission] = useState<Submission>({ phase: 'drafting' })
   const [requestKey, setRequestKey] = useState<string | null>(null)
   const [result, setResult] = useState<AssistantResult | null>(null)
   const [history, setHistory] = useState<ConversationPage | null>(null)
   const [newConversation, setNewConversation] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [refreshError, setRefreshError] = useState('')
   const generation = useRef(0)
   const reading = useRef(false)
+  const pendingRefresh = useRef(false)
   const composer = useRef<HTMLTextAreaElement>(null)
-  const running = result?.status === 'running'
+  const attempt = submission.phase === 'drafting' ? null : submission.action
+  const knownKey = requestKey ?? (newConversation ? null : workspace.assistant_request_key)
+  const phase = assistantPhase(submission, result, knownKey)
+  const selectionUnavailable =
+    dirtyDocument || !selection.text || !selection.revision_id || selection.text.length > 20_000
+  if (context === 'selection' && selectionUnavailable && !attempt) setContext('active')
   const localDirty = message !== '' || attempt !== null
   useEffect(() => {
     onUnsavedChange(localDirty)
@@ -64,54 +90,52 @@ export function AssistantPane({
     if (active) composer.current?.focus()
   }, [active])
 
-  const readSnapshot = useEffectEvent(async (force: boolean) => {
-    const key = requestKey ?? (newConversation ? null : workspace.assistant_request_key)
-    if (!active || busy || reading.current || !key) return null
-    if (!force && result?.request_key === key && result.status !== 'running') return null
-    const observed = generation.current
+  const readSnapshot = useEffectEvent(async () => {
+    const forced = pendingRefresh.current
+    if (!active || busy || reading.current || !knownKey) return null
+    if (!forced && result?.request_key === knownKey && result.status !== 'running') return null
     reading.current = true
+    pendingRefresh.current = false
     try {
       const next = assistantResultSchema.parse(
         await callAppTool(app, {
           type: 'assistant_get',
           workspace_id: workspace.workspace_id,
-          request_key: key,
+          request_key: knownKey,
           length: 4000,
         }),
       )
-      const messages =
-        next.run_id === null
-          ? null
-          : conversationPageSchema.parse(
-              await callAppTool(app, {
-                type: 'assistant_messages',
-                workspace_id: workspace.workspace_id,
-                conversation_id: next.conversation_id,
-                limit: 10,
-                order: 'desc',
-              }),
-            )
-      return {
-        result: next,
-        messages: messages ? { ...messages, items: [...messages.items].reverse() } : null,
-        generation: observed,
-      }
+      return { result: next, messages: next.run_id === null ? null : await latestMessages(next) }
     } finally {
       reading.current = false
     }
   })
+  const observedRequest = useEffectEvent(() => knownKey)
   useEffect(() => {
-    let cancelled = false
-    const refresh = (force: boolean) => {
-      void readSnapshot(force)
+    /**
+     * A read is dropped only when a user action or another request supersedes it. A forced refresh
+     * stays pending until a read that started after it has been applied.
+     */
+    const refresh = () => {
+      const observed = generation.current
+      const key = observedRequest()
+      const forced = pendingRefresh.current
+      const superseded = () => {
+        const stale = observed !== generation.current || key !== observedRequest()
+        if (stale && forced) pendingRefresh.current = true
+        return stale
+      }
+      void readSnapshot()
         .then((next) => {
-          if (cancelled || !next || next.generation !== generation.current) return
+          if (!next || superseded()) return
           setResult(next.result)
-          if (next.messages) setHistory(next.messages)
-          setError('')
+          const messages = next.messages
+          if (messages) setHistory((previous) => mergeLatestMessages(previous, messages))
+          setRefreshError('')
         })
         .catch((failure) => {
-          if (cancelled) return
+          if (superseded()) return
+          if (forced) pendingRefresh.current = true
           if (
             failure instanceof AppActionError &&
             ['forbidden', 'authentication_required', 'not_found'].includes(failure.code)
@@ -119,20 +143,34 @@ export function AssistantPane({
             setResult(null)
             setHistory(null)
           }
-          setError(failure instanceof Error ? failure.message : 'Assistant refresh failed.')
+          setRefreshError(failure instanceof Error ? failure.message : 'Assistant refresh failed.')
         })
     }
-    refresh(true)
-    const timer = window.setInterval(() => refresh(false), 1000)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [active, requestKey, workspace.assistant_request_key, workspace.assistant_status, newConversation])
+    pendingRefresh.current = true
+    refresh()
+    const timer = window.setInterval(refresh, 1000)
+    return () => window.clearInterval(timer)
+  }, [active, knownKey, workspace.assistant_status])
 
+  async function latestMessages(accepted: AssistantResult) {
+    const page = conversationPageSchema.parse(
+      await callAppTool(app, {
+        type: 'assistant_messages',
+        workspace_id: workspace.workspace_id,
+        conversation_id: accepted.conversation_id,
+        order: 'desc',
+        limit: 10,
+      }),
+    )
+    return { ...page, items: [...page.items].reverse() }
+  }
+
+  /** Runs a user action. A new generation keeps background reads that started earlier from overwriting it. */
   async function run(action: () => Promise<void>) {
+    generation.current += 1
     setBusy(true)
     setError('')
+    setRefreshError('')
     try {
       await action()
     } catch (failure) {
@@ -171,49 +209,53 @@ export function AssistantPane({
             : [],
         wait_seconds: 0,
       } satisfies AssistantSubmitAction)
-    generation.current += 1
-    setAttempt(action)
+    setSubmission({ phase: 'submitting', action })
+    let accepted: AssistantResult
     try {
-      let accepted: AssistantResult
-      if (attempt) {
-        try {
-          accepted = assistantResultSchema.parse(
-            await callAppTool(app, {
-              type: 'assistant_get',
-              workspace_id: workspace.workspace_id,
-              request_key: action.request_key,
-            }),
-          )
-        } catch (failure) {
-          if (!(failure instanceof AppActionError) || failure.code !== 'not_found') throw failure
-          accepted = assistantResultSchema.parse(await callAppTool(app, action))
-        }
-      } else {
-        accepted = assistantResultSchema.parse(await callAppTool(app, action))
-      }
-      setRequestKey(accepted.request_key)
-      setResult(accepted)
-      setNewConversation(false)
-      setMessage('')
-      setAttempt(null)
-      onUnsavedChange(false)
-      if (accepted.run_id !== null) {
-        const messages = conversationPageSchema.parse(
-          await callAppTool(app, {
-            type: 'assistant_messages',
-            workspace_id: workspace.workspace_id,
-            conversation_id: accepted.conversation_id,
-            order: 'desc',
-            limit: 10,
-          }),
-        )
-        setHistory({ ...messages, items: [...messages.items].reverse() })
-      }
-      await onAccepted()
+      accepted = attempt ? await recoverSubmission(action) : await sendSubmission(action)
     } catch (failure) {
-      if (failure instanceof AppActionError && failure.outcome === 'rejected') setAttempt(null)
+      const rejected = failure instanceof AppActionError && failure.outcome === 'rejected'
+      setSubmission(rejected ? { phase: 'drafting' } : { phase: 'unconfirmedAttempt', action })
       throw failure
     }
+    setRequestKey(accepted.request_key)
+    setResult(accepted)
+    setNewConversation(false)
+    setMessage('')
+    setSubmission({ phase: 'drafting' })
+    onUnsavedChange(false)
+    if (accepted.run_id !== null) {
+      const messages = await latestMessages(accepted)
+      setHistory((previous) => mergeLatestMessages(previous, messages))
+    }
+    await onAccepted()
+  }
+
+  async function sendSubmission(action: AssistantSubmitAction) {
+    return assistantResultSchema.parse(await callAppTool(app, action))
+  }
+
+  async function recoverSubmission(action: AssistantSubmitAction) {
+    try {
+      return assistantResultSchema.parse(
+        await callAppTool(app, {
+          type: 'assistant_get',
+          workspace_id: workspace.workspace_id,
+          request_key: action.request_key,
+        }),
+      )
+    } catch (failure) {
+      if (!(failure instanceof AppActionError) || failure.code !== 'not_found') throw failure
+      return sendSubmission(action)
+    }
+  }
+
+  /** Stops retrying without claiming the request was cancelled. The message stays available to edit. */
+  function abandonSubmission() {
+    generation.current += 1
+    setSubmission({ phase: 'drafting' })
+    if (!newConversation) setRequestKey(null)
+    setError('')
   }
 
   async function olderMessages() {
@@ -255,10 +297,6 @@ export function AssistantPane({
     })
   }
 
-  const selectionUnavailable =
-    dirtyDocument || !selection.text || !selection.revision_id || selection.text.length > 20_000
-  const knownKey = requestKey ?? (newConversation ? null : workspace.assistant_request_key)
-  const awaitingKnown = knownKey !== null && result?.request_key !== knownKey
   const includedRevision =
     attempt?.revision_id ??
     (context === 'selection' && selection.revision_id
@@ -272,12 +310,7 @@ export function AssistantPane({
           .map((tab) => ({ document_id: tab.document_id, revision_id: tab.current_revision_id }))
       : [])
   const canSend =
-    workspace.can_infer &&
-    !running &&
-    !busy &&
-    !awaitingKnown &&
-    message.trim() !== '' &&
-    (context !== 'selection' || !selectionUnavailable)
+    workspace.can_infer && (phase === 'idle' || phase === 'terminal') && !busy && message.trim() !== ''
 
   return (
     <section className="mcp-assistant" aria-label="Sangam assistant" hidden={!active}>
@@ -286,7 +319,7 @@ export function AssistantPane({
         <div className="mcp-controls">
           <button
             className="secondary-action"
-            disabled={busy || running || awaitingKnown || localDirty}
+            disabled={busy || localDirty || (phase !== 'idle' && phase !== 'terminal')}
             onClick={() => {
               generation.current += 1
               setNewConversation(true)
@@ -294,6 +327,7 @@ export function AssistantPane({
               setResult(null)
               setHistory(null)
               setError('')
+              setRefreshError('')
             }}
           >
             New conversation
@@ -304,7 +338,14 @@ export function AssistantPane({
         </div>
       </header>
       <div className="mcp-action-content">
-        {error && <StateMessage compact kind="error" title="Assistant action failed" description={error} />}
+        {(error || refreshError) && (
+          <StateMessage
+            compact
+            kind="error"
+            title={error ? 'Assistant action failed' : 'Assistant refresh failed'}
+            description={error || refreshError}
+          />
+        )}
         {workspace.assistant_unavailable && (
           <StateMessage
             compact
@@ -313,11 +354,13 @@ export function AssistantPane({
             description="Current permissions do not cover every source in that conversation."
           />
         )}
-        {attempt && (
+        {phase === 'submitting' && <StateMessage compact kind="loading" title="Submitting request" />}
+        {phase === 'unconfirmedAttempt' && (
           <StateMessage
             compact
-            kind={busy ? 'loading' : 'error'}
-            title={busy ? 'Submitting request' : 'Submission not confirmed'}
+            kind="error"
+            title="Submission not confirmed"
+            description="Sangam may already have accepted this request. Retry checks first, so it cannot be sent twice. Discarding stops the retry but does not cancel an accepted request."
           />
         )}
         {result && !attempt && (
@@ -325,7 +368,7 @@ export function AssistantPane({
             className="mcp-turn-status"
             data-status={result.status}
             role={
-              running || result.status === 'completed' || result.status === 'needs_review'
+              phase === 'running' || result.status === 'completed' || result.status === 'needs_review'
                 ? 'status'
                 : 'alert'
             }
@@ -335,7 +378,7 @@ export function AssistantPane({
               <strong>{statuses[result.status]}</strong>
               {result.error && <p>{result.error}</p>}
             </div>
-            {running && (
+            {phase === 'running' && (
               <button
                 className="secondary-action"
                 disabled={busy}
@@ -469,9 +512,14 @@ export function AssistantPane({
           </label>
           <div className="mcp-controls">
             {attempt ? (
-              <button className="primary-button" disabled={busy} onClick={() => void run(submit)}>
-                Retry submission
-              </button>
+              <>
+                <button className="primary-button" disabled={busy} onClick={() => void run(submit)}>
+                  Retry submission
+                </button>
+                <button className="secondary-action" disabled={busy} onClick={abandonSubmission}>
+                  Discard unconfirmed submission
+                </button>
+              </>
             ) : (
               <button className="primary-button" disabled={!canSend} onClick={() => void run(submit)}>
                 Send message

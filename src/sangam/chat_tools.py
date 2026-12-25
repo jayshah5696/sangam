@@ -1192,11 +1192,7 @@ class ChatToolset:
             return {
                 "proposal_id": proposal.proposal_id,
                 "status": proposal.status,
-                "message": (
-                    "Applied to the document."
-                    if proposal.status == "applied"
-                    else "Waiting for human diff review and approval."
-                ),
+                "message": _PROPOSAL_MESSAGES[proposal.status],
             }
 
         return await self._run_tool(
@@ -1318,8 +1314,6 @@ class ChatToolset:
         request_context = ctx.context.request_context
         if not request_context.run_id:
             raise RuntimeError("Durable chat effects require a persisted run")
-        if await self.runtime.run_sync(self.evidence.cancel_requested, request_context.run_id):
-            raise ValidationError("The chat run was cancelled before this effect was requested")
         tool_call_id = getattr(ctx, "tool_call_id", None)
         if not tool_call_id:
             raise RuntimeError("Durable chat effects require a tool call ID")
@@ -1343,7 +1337,7 @@ class ChatToolset:
                 capability_version=capability.version,
                 effect_class=capability.effect,
                 approval_policy=capability.approval,
-                outcome="rejected",
+                outcome="failed",
                 duration_ms=0,
                 result_bytes=0,
                 citation_count=0,
@@ -1539,6 +1533,14 @@ def _input_problem(_ctx: object, error: Exception) -> str:
             problems.append(f"{where}: {item['msg']}")
         return "The arguments were not accepted. " + "; ".join(problems)
     return f"The tool failed: {type(error).__name__}"
+
+
+_PROPOSAL_MESSAGES = {
+    "pending": "Waiting for human diff review and approval.",
+    "applied": "Applied to the document.",
+    "stale": "Not applied. The document changed. Propose the edit again from its current text.",
+    "dismissed": "Not applied. The proposal was dismissed.",
+}
 
 
 def _program_summary(run: ProgramRun) -> str:

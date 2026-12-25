@@ -18,7 +18,6 @@ KARAKEEP_ACTOR_ID = "integration:karakeep"
 class ImportReservation:
     import_id: str
     bookmark_id: str
-    document_id: str | None
 
 
 @dataclass(frozen=True)
@@ -30,8 +29,25 @@ class StoredSnapshot:
     content_hash: str
 
 
+@dataclass(frozen=True)
+class PendingReview:
+    """The refreshed source one reviewer is deciding on."""
+
+    snapshot_id: str
+    document_id: str
+    extracted_markdown: str
+
+
 class KarakeepRepository:
-    """Own the durable import state machine and its SQL representation."""
+    """Own the durable import state machine and its SQL representation.
+
+    An import without a document moves from ``failed`` to ``importing`` through
+    ``reserve`` and settles as ``current`` or ``failed``. Once a document is linked
+    it only refreshes: any settled state moves to ``importing`` through
+    ``claim_refresh`` and settles as ``current``, ``review_required`` or ``failed``.
+    ``complete_apply`` accepts exactly the pending snapshot that was reviewed.
+    Every transition names its prior state in the UPDATE that performs it.
+    """
 
     def __init__(self, database: Database) -> None:
         self.database = database
@@ -50,7 +66,12 @@ class KarakeepRepository:
     def imported_states(self) -> dict[str, tuple[str | None, str]]:
         with self.database.connection() as connection:
             rows = connection.execute(
-                "SELECT bookmark_id, document_id, status FROM karakeep_imports"
+                """
+                SELECT i.bookmark_id, i.status,
+                    CASE WHEN d.deleted = 0 THEN i.document_id END AS document_id
+                FROM karakeep_imports i
+                LEFT JOIN documents d ON d.document_id = i.document_id
+                """
             ).fetchall()
         return {row["bookmark_id"]: (row["document_id"], row["status"]) for row in rows}
 
@@ -87,6 +108,7 @@ class KarakeepRepository:
         return self._import_from_row(row) if row else None
 
     def reserve(self, bookmark_id: str) -> ImportReservation:
+        """Claim an initial import; a linked document can only be refreshed."""
         now = utc_now()
         candidate_id = str(uuid.uuid4())
         with self.database.transaction() as connection:
@@ -110,20 +132,44 @@ class KarakeepRepository:
                 raise RuntimeError("Karakeep import reservation could not be loaded")
             if row["status"] == "importing":
                 raise ConflictError("This Karakeep bookmark is already being imported")
-            connection.execute(
+            if row["document_id"] is not None:
+                raise ConflictError(
+                    "This Karakeep bookmark already has a document. Refresh its import instead."
+                )
+            claimed = connection.execute(
                 """
                 UPDATE karakeep_imports
                 SET status = 'importing', last_error = NULL, last_attempt_at = ?, updated_at = ?
-                WHERE import_id = ?
+                WHERE import_id = ? AND status = 'failed' AND document_id IS NULL
                 """,
                 (now, now, row["import_id"]),
             )
+            self._require_transition(claimed)
             self.database.set_audit_target(resource_id=row["import_id"])
-            return ImportReservation(
-                import_id=row["import_id"],
-                bookmark_id=row["bookmark_id"],
-                document_id=row["document_id"],
+            return ImportReservation(import_id=row["import_id"], bookmark_id=row["bookmark_id"])
+
+    @staticmethod
+    def _require_transition(updated: sqlite3.Cursor) -> None:
+        if updated.rowcount != 1:
+            raise ConflictError(
+                "The Karakeep import changed state during this operation. Retry it."
             )
+
+    @staticmethod
+    def _require_live_document(connection: sqlite3.Connection, document_id: str) -> None:
+        row = connection.execute(
+            "SELECT deleted FROM documents WHERE document_id = ?", (document_id,)
+        ).fetchone()
+        if row is None or row["deleted"]:
+            raise ConflictError(
+                "The document imported from this Karakeep bookmark is in the trash. "
+                "Restore it before importing or refreshing the bookmark.",
+                details={"document_id": document_id},
+            )
+
+    def require_live_document(self, document_id: str) -> None:
+        with self.database.connection() as connection:
+            self._require_live_document(connection, document_id)
 
     def recover_document_link(self, import_id: str, *, create_key: str) -> str | None:
         """Reconnect a document committed just before an interrupted linkage step."""
@@ -141,6 +187,7 @@ class KarakeepRepository:
             )
             if created is None or created.operation != "create":
                 return None
+            self._require_live_document(connection, created.resource_id)
             snapshot = connection.execute(
                 """
                 SELECT snapshot_id FROM karakeep_snapshots
@@ -148,12 +195,12 @@ class KarakeepRepository:
                 """,
                 (import_id,),
             ).fetchone()
-            connection.execute(
+            linked = connection.execute(
                 """
                 UPDATE karakeep_imports
                 SET document_id = ?, accepted_snapshot_id = COALESCE(?, accepted_snapshot_id),
                     updated_at = ?
-                WHERE import_id = ?
+                WHERE import_id = ? AND status = 'importing' AND document_id IS NULL
                 """,
                 (
                     created.resource_id,
@@ -162,28 +209,36 @@ class KarakeepRepository:
                     import_id,
                 ),
             )
+            self._require_transition(linked)
             return created.resource_id
 
     def claim_refresh(self, import_id: str) -> None:
         now = utc_now()
         with self.database.transaction() as connection:
             row = connection.execute(
-                "SELECT status FROM karakeep_imports WHERE import_id = ?", (import_id,)
+                "SELECT status, document_id FROM karakeep_imports WHERE import_id = ?",
+                (import_id,),
             ).fetchone()
             if row is None:
                 raise NotFoundError(f"Karakeep import not found: {import_id}")
             if row["status"] == "importing":
                 raise ConflictError("This Karakeep import is already running")
-            connection.execute(
+            if row["document_id"] is None:
+                raise ConflictError("This Karakeep import has no document to refresh")
+            self._require_live_document(connection, row["document_id"])
+            claimed = connection.execute(
                 """
                 UPDATE karakeep_imports
                 SET status = 'importing', last_error = NULL, last_attempt_at = ?, updated_at = ?
-                WHERE import_id = ?
+                WHERE import_id = ? AND status IN ('current', 'review_required', 'failed')
+                    AND document_id IS NOT NULL
                 """,
                 (now, now, import_id),
             )
+            self._require_transition(claimed)
 
     def mark_failed(self, import_id: str, error: Exception) -> None:
+        """Release a running claim; an attempt that already settled keeps its outcome."""
         message = (
             error.message if isinstance(error, (IntegrationError, ValidationError)) else str(error)
         )
@@ -191,7 +246,8 @@ class KarakeepRepository:
             connection.execute(
                 """
                 UPDATE karakeep_imports
-                SET status = 'failed', last_error = ?, updated_at = ? WHERE import_id = ?
+                SET status = 'failed', last_error = ?, updated_at = ?
+                WHERE import_id = ? AND status = 'importing'
                 """,
                 (message[:1000], utc_now(), import_id),
             )
@@ -267,30 +323,31 @@ class KarakeepRepository:
 
     def link_initial_document(self, import_id: str, document_id: str, snapshot_id: str) -> None:
         with self.database.transaction() as connection:
-            connection.execute(
+            linked = connection.execute(
                 """
                 UPDATE karakeep_imports
                 SET document_id = ?, accepted_snapshot_id = ?, updated_at = ?
-                WHERE import_id = ?
+                WHERE import_id = ? AND status = 'importing' AND document_id IS NULL
                 """,
                 (document_id, snapshot_id, utc_now(), import_id),
             )
+            self._require_transition(linked)
 
     def complete_initial_import(self, import_id: str, snapshot_id: str) -> None:
         now = utc_now()
         with self.database.transaction() as connection:
-            connection.execute(
+            completed = connection.execute(
                 """
                 UPDATE karakeep_imports
                 SET status = 'current', accepted_snapshot_id = ?,
                     pending_snapshot_id = NULL, last_error = NULL,
                     last_success_at = ?, updated_at = ?
-                WHERE import_id = ? AND document_id IS NOT NULL
+                WHERE import_id = ? AND status = 'importing' AND document_id IS NOT NULL
+                    AND pending_snapshot_id IS NULL
                 """,
                 (snapshot_id, now, now, import_id),
             )
-            if connection.execute("SELECT changes()").fetchone()[0] != 1:
-                raise RuntimeError("Karakeep import completed without a linked document")
+            self._require_transition(completed)
 
     def accepted_content_hash(self, import_id: str) -> str | None:
         with self.database.connection() as connection:
@@ -309,12 +366,12 @@ class KarakeepRepository:
     def complete_refresh(self, import_id: str, snapshot_id: str, *, unchanged: bool) -> None:
         now = utc_now()
         with self.database.transaction() as connection:
-            connection.execute(
+            completed = connection.execute(
                 """
                 UPDATE karakeep_imports
                 SET status = ?, pending_snapshot_id = ?, last_error = NULL,
                     last_success_at = ?, updated_at = ?
-                WHERE import_id = ?
+                WHERE import_id = ? AND status = 'importing' AND document_id IS NOT NULL
                 """,
                 (
                     "current" if unchanged else "review_required",
@@ -324,29 +381,65 @@ class KarakeepRepository:
                     import_id,
                 ),
             )
+            self._require_transition(completed)
 
-    def complete_apply(self, import_id: str) -> None:
+    def pending_review(self, import_id: str) -> PendingReview:
+        """Read the snapshot under review together with the document it would replace."""
+        with self.database.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT i.document_id, s.snapshot_id, s.extracted_markdown
+                FROM karakeep_imports i
+                JOIN karakeep_snapshots s ON s.snapshot_id = i.pending_snapshot_id
+                WHERE i.import_id = ? AND i.status = 'review_required'
+                    AND i.document_id IS NOT NULL
+                """,
+                (import_id,),
+            ).fetchone()
+            if row is None:
+                raise ConflictError("This Karakeep import has no refreshed source awaiting review")
+            self._require_live_document(connection, row["document_id"])
+        return PendingReview(
+            snapshot_id=row["snapshot_id"],
+            document_id=row["document_id"],
+            extracted_markdown=row["extracted_markdown"],
+        )
+
+    def complete_apply(self, import_id: str, *, expected_pending_snapshot_id: str) -> None:
         now = utc_now()
         with self.database.transaction() as connection:
-            connection.execute(
+            applied = connection.execute(
                 """
                 UPDATE karakeep_imports
                 SET status = 'current', accepted_snapshot_id = pending_snapshot_id,
                     pending_snapshot_id = NULL, last_error = NULL,
                     last_success_at = ?, updated_at = ?
-                WHERE import_id = ? AND status = 'review_required'
+                WHERE import_id = ? AND status = 'review_required' AND pending_snapshot_id = ?
                 """,
-                (now, now, import_id),
+                (now, now, import_id, expected_pending_snapshot_id),
             )
+            self._require_transition(applied)
 
-    def is_document_retry(self, *, actor_id: str, idempotency_key: str, document_id: str) -> bool:
+    def committed_update(
+        self, *, actor_id: str, idempotency_key: str, document_id: str
+    ) -> str | None:
+        """Return the wording this key already wrote to the document, if it wrote any."""
         with self.database.connection() as connection:
             record = IdempotencyStore.lookup(connection, actor_id=actor_id, key=idempotency_key)
-        return (
-            record is not None
-            and record.operation == "update"
-            and (record.resource_id == document_id)
-        )
+            if (
+                record is None
+                or record.operation != "update"
+                or record.resource_id != document_id
+                or record.revision_id is None
+            ):
+                return None
+            revision = connection.execute(
+                "SELECT content FROM revisions WHERE revision_id = ?", (record.revision_id,)
+            ).fetchone()
+        if revision is None:
+            raise RuntimeError("Committed document update has no stored revision")
+        content: str = revision["content"]
+        return content
 
     @staticmethod
     def _import_query() -> str:

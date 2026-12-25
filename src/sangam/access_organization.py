@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import sqlite3
 import uuid
 from typing import Literal
 
@@ -49,6 +51,8 @@ from sangam.schemas import (
 from sangam.security import Principal, path_matches
 from sangam.service import default_duplicate_path
 from sangam.workspace import canonicalize_document_path
+
+logger = logging.getLogger(__name__)
 
 
 def _plan_resource_type(kind: str) -> Literal["document", "folder", "tag"]:
@@ -259,8 +263,56 @@ class OrganizationAccess(FolderAccess):
         plan: ApplyOrganizationPlan,
         idempotency_key: str,
     ) -> OrganizationPlanResult:
-        """Preflight and execute a resumable, bounded organization plan."""
+        """Preflight and execute a resumable, bounded organization plan.
+
+        One thread runs a given key at a time, and a concurrent retry waits and then
+        returns the first result. An unexpected error leaves the execution
+        ``partial`` or ``failed`` with fewer results than operations, which marks it
+        as interrupted: the next request with the same key resumes it.
+        """
         normalized = self._normalize_organization_plan(plan)
+        with self.documents.mutations.organization_plan(principal.actor_id, idempotency_key):
+            try:
+                return self._run_organization_plan(
+                    principal, normalized=normalized, idempotency_key=idempotency_key
+                )
+            except SangamError:
+                raise
+            except Exception:
+                self._mark_plan_interrupted(principal.actor_id, idempotency_key)
+                raise
+
+    @staticmethod
+    def _plan_is_settled(recorded: OrganizationPlanResult, plan: ApplyOrganizationPlan) -> bool:
+        """Whether a stored result is final rather than the progress of an interrupted run."""
+        if len(recorded.items) != len(plan.operations):
+            return False
+        return recorded.status == "completed" or recorded.completed < len(plan.operations)
+
+    def _mark_plan_interrupted(self, actor_id: str, idempotency_key: str) -> None:
+        """Stop an execution from claiming to run, without hiding the error that ended it."""
+        try:
+            with self.organization.database.transaction() as connection:
+                connection.execute(
+                    """
+                    UPDATE organization_plan_executions
+                    SET status = CASE WHEN next_operation > 0 THEN 'partial' ELSE 'failed' END,
+                        updated_at = ?
+                    WHERE actor_id = ? AND idempotency_key = ? AND status = 'running'
+                    """,
+                    (utc_now(), actor_id, idempotency_key),
+                )
+        except sqlite3.Error:
+            logger.exception("An interrupted organization plan could not be marked")
+
+    def _run_organization_plan(
+        self,
+        principal: Principal,
+        *,
+        normalized: ApplyOrganizationPlan,
+        idempotency_key: str,
+    ) -> OrganizationPlanResult:
+        """Admit or resume one plan execution and run its remaining operations."""
         payload = normalized.model_dump(mode="json")
         digest = request_hash(payload)
         database = self.organization.database
@@ -269,7 +321,7 @@ class OrganizationAccess(FolderAccess):
         with database.transaction() as connection:
             existing = connection.execute(
                 """
-                SELECT argument_digest, result_json, status, next_operation
+                SELECT argument_digest, result_json, next_operation
                 FROM organization_plan_executions
                 WHERE actor_id = ? AND idempotency_key = ?
                 """,
@@ -280,12 +332,19 @@ class OrganizationAccess(FolderAccess):
                     raise ConflictError(
                         "The organization idempotency key was used for a different plan"
                     )
-                if existing["result_json"] and existing["status"] != "running":
-                    return OrganizationPlanResult.model_validate_json(existing["result_json"])
                 if existing["result_json"]:
-                    partial = OrganizationPlanResult.model_validate_json(existing["result_json"])
-                    results = list(partial.items)
+                    recorded = OrganizationPlanResult.model_validate_json(existing["result_json"])
+                    if self._plan_is_settled(recorded, normalized):
+                        return recorded
+                    results = list(recorded.items)
                 next_operation = existing["next_operation"]
+                connection.execute(
+                    """
+                    UPDATE organization_plan_executions SET status = 'running', updated_at = ?
+                    WHERE actor_id = ? AND idempotency_key = ?
+                    """,
+                    (utc_now(), principal.actor_id, idempotency_key),
+                )
             else:
                 self._preflight_organization_plan(principal, normalized)
                 now = utc_now()
@@ -485,16 +544,27 @@ class OrganizationAccess(FolderAccess):
     def preflight_organization_plan(
         self, principal: Principal, plan: ApplyOrganizationPlan
     ) -> None:
-        documents = {item.document_id: item for item in self.documents.list_documents()}
+        """Refuse a plan whose operations could not all start from the current state."""
+        stored = self.documents.list_documents(include_deleted=True)
+        documents = {item.document_id: item for item in stored if not item.deleted}
+        trashed_paths = {item.path: item.document_id for item in stored if item.deleted}
         folders = {item.folder_id: item for item in self.organization.list_folders()}
         tag_ids = {item.tag_id for item in self.organization.list_tags()}
         existing_document_paths = {
-            item.path: item.document_id
-            for item in documents.values()
-            if item.path and not item.deleted
+            item.path: item.document_id for item in documents.values() if item.path
         }
         existing_folder_paths = {item.path: item.folder_id for item in folders.values()}
         planned_destinations: set[str] = set()
+
+        def require_free(destination: str, document_id: str | None = None) -> None:
+            """Refuse a path held by another document, even a trashed one, or by a folder."""
+            if existing_document_paths.get(destination, document_id) != document_id:
+                raise ConflictError(f"Destination document already exists: {destination}")
+            if trashed_paths.get(destination, document_id) != document_id:
+                raise ConflictError(f"A document in Trash still holds that path: {destination}")
+            if destination in existing_folder_paths:
+                raise ConflictError(f"Destination folder already exists: {destination}")
+
         for operation in plan.operations:
             if isinstance(operation, OrganizationCreateFolder):
                 normalized_folder = self.organization.normalize_folder_path(operation.path)
@@ -532,15 +602,7 @@ class OrganizationAccess(FolderAccess):
                 self.documents._validate_path_type(normalized_destination, document.content_type)
                 self.policy.require(principal, Capability.MOVE, document.path)
                 self.policy.require(principal, Capability.MOVE, normalized_destination)
-                owner = existing_document_paths.get(normalized_destination)
-                if owner is not None and owner != operation.document_id:
-                    raise ConflictError(
-                        f"Destination document already exists: {normalized_destination}"
-                    )
-                if normalized_destination in existing_folder_paths:
-                    raise ConflictError(
-                        f"Destination folder already exists: {normalized_destination}"
-                    )
+                require_free(normalized_destination, operation.document_id)
                 destination = normalized_destination
             elif isinstance(operation, OrganizationMaterializeDocument):
                 document = documents.get(operation.document_id)
@@ -570,15 +632,7 @@ class OrganizationAccess(FolderAccess):
                 self.documents._validate_path_type(normalized_destination, document.content_type)
                 self.policy.require(principal, Capability.MOVE, None)
                 self.policy.require(principal, Capability.MOVE, normalized_destination)
-                owner = existing_document_paths.get(normalized_destination)
-                if owner is not None and owner != operation.document_id:
-                    raise ConflictError(
-                        f"Destination document already exists: {normalized_destination}"
-                    )
-                if normalized_destination in existing_folder_paths:
-                    raise ConflictError(
-                        f"Destination folder already exists: {normalized_destination}"
-                    )
+                require_free(normalized_destination, operation.document_id)
                 destination = normalized_destination
             elif isinstance(operation, OrganizationTrashDocument):
                 document = documents.get(operation.document_id)
@@ -645,11 +699,7 @@ class OrganizationAccess(FolderAccess):
                     self.documents.revision_content(operation.document_id, operation.revision_id)
                 destination = ""
                 if document.deleted and document.path:
-                    owner = existing_document_paths.get(document.path)
-                    if owner is not None and owner != operation.document_id:
-                        raise ConflictError(f"Destination document already exists: {document.path}")
-                    if document.path in existing_folder_paths:
-                        raise ConflictError(f"Destination folder already exists: {document.path}")
+                    require_free(document.path, operation.document_id)
                     destination = document.path
             elif isinstance(operation, OrganizationDuplicateDocument):
                 document = documents.get(operation.document_id)
@@ -669,10 +719,7 @@ class OrganizationAccess(FolderAccess):
                 if target:
                     destination = self.documents.normalize_document_path(target)
                     self.documents._validate_path_type(destination, document.content_type)
-                    if destination in existing_document_paths:
-                        raise ConflictError(f"Destination document already exists: {destination}")
-                    if destination in existing_folder_paths:
-                        raise ConflictError(f"Destination folder already exists: {destination}")
+                    require_free(destination)
                 self.policy.require(principal, Capability.CREATE, destination or None)
             elif isinstance(operation, OrganizationMoveFolder):
                 folder = folders.get(operation.folder_id)

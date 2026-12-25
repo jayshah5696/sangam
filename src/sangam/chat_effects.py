@@ -4,9 +4,11 @@ import builtins
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from threading import Condition
 from typing import Literal
 
 from sangam.access import WorkspaceAccessService
@@ -14,6 +16,7 @@ from sangam.authorization import AuthorizationPolicy
 from sangam.capabilities import Capability
 from sangam.chat_actions import (
     ActionDigest,
+    PolicyApproval,
     build_failure_record,
     check_autonomy_allows,
     classify_retry_safety,
@@ -39,6 +42,7 @@ from sangam.chat_capabilities import (
     UpdatePublicationInput,
 )
 from sangam.chat_continuity import ChatContinuityService, TaskCorrection
+from sangam.chat_evidence import require_run_not_cancelled
 from sangam.chat_profiles import ChatProfileService, MemoryChange, UpdateProfile
 from sangam.chat_skills import ChatSkillService, ManageSkillInput, RegisterSkillRequest
 from sangam.db import Database, utc_now
@@ -66,6 +70,55 @@ from sangam.security import IdentityService, Principal
 
 classify_effect_retry_safety = classify_retry_safety
 build_effect_failure_record = build_failure_record
+
+AWAITING_DECISION = ("proposed", "pending_approval")
+IN_PROGRESS = ("approved", "executing")
+ACTIVE = AWAITING_DECISION + IN_PROGRESS
+SETTLED = ("completed", "denied", "expired", "cancelled")
+EFFECT_TRANSITIONS: dict[str, frozenset[str]] = {
+    "proposed": frozenset({"approved", "denied", "expired", "cancelled"}),
+    "pending_approval": frozenset({"approved", "denied", "expired", "cancelled"}),
+    "approved": frozenset({"executing", "cancelled"}),
+    "executing": frozenset({"executing", "completed", "failed"}),
+    "failed": frozenset({"approved"}),
+    "completed": frozenset(),
+    "denied": frozenset(),
+    "expired": frozenset(),
+    "cancelled": frozenset(),
+}
+
+
+def _sql_list(statuses: tuple[str, ...]) -> str:
+    return ", ".join(f"'{status}'" for status in statuses)
+
+
+_ATTENTION_SQL = (
+    f"(e.status IN ({_sql_list(ACTIVE)}) OR (e.status = 'failed' AND e.acknowledged_at IS NULL))"
+)
+_HISTORY_SQL = f"(e.acknowledged_at IS NOT NULL OR e.status IN ({_sql_list(SETTLED)}))"
+
+
+def transition_effects(
+    connection: sqlite3.Connection,
+    target: str,
+    *,
+    where: str,
+    params: tuple[object, ...],
+    changes: dict[str, object] | None = None,
+) -> int:
+    """Move matching effects to ``target`` from the states EFFECT_TRANSITIONS allows.
+
+    The allowed source states are part of the UPDATE, so a stale caller changes no
+    row. Returns the number of effects that moved.
+    """
+    sources = tuple(source for source, targets in EFFECT_TRANSITIONS.items() if target in targets)
+    columns = {"status": target, **(changes or {})}
+    assignments = ", ".join(f"{column} = ?" for column in columns)
+    cursor = connection.execute(
+        f"UPDATE chat_effects SET {assignments} WHERE {where} AND status IN ({_sql_list(sources)})",
+        (*columns.values(), *params),
+    )
+    return cursor.rowcount
 
 
 @dataclass(frozen=True)
@@ -126,6 +179,8 @@ class ChatEffectService:
         self.skills = skills
         self.registry = registry
         self.approval_ttl = approval_ttl
+        self._running: set[str] = set()
+        self._run_finished = Condition()
         idempotency = workspace.documents.idempotency
         self.durable: dict[str, DurableEffect] = {
             "correct_task_state": DurableEffect(
@@ -328,6 +383,7 @@ class ChatEffectService:
         digest = ActionDigest.compute(normalized)
         preview_json = json.dumps(preview, sort_keys=True, separators=(",", ":"))
         with self.database.transaction() as connection:
+            require_run_not_cancelled(connection, run_id)
             existing = connection.execute(
                 """
                 SELECT effect_id FROM chat_effects
@@ -377,51 +433,90 @@ class ChatEffectService:
                 verdict="approve",
                 argument_digest=effect.argument_digest,
                 reason=approval.reason,
-                approved_by=approval.approved_by,
+                policy=approval,
             ).effect
         return effect
 
     def cancel_pending(self, run_id: str) -> None:
         """Cancel the effects of a cancelled run that have not started executing."""
         with self.database.transaction() as connection:
-            connection.execute(
-                """
-                UPDATE chat_effects
-                SET status = 'cancelled', completed_at = ?
-                WHERE run_id = ? AND status IN ('proposed', 'pending_approval', 'approved')
-                """,
-                (utc_now(), run_id),
+            transition_effects(
+                connection,
+                "cancelled",
+                where="run_id = ?",
+                params=(run_id,),
+                changes={"completed_at": utc_now()},
+            )
+
+    def expire_overdue(
+        self,
+        column: Literal["effect_id", "run_id", "thread_id"] | None = None,
+        *values: str,
+    ) -> None:
+        """Settle undecided requests past their deadline, so every view agrees on them.
+
+        Reads take the write lock only when a request is actually overdue. A decided
+        effect never expires.
+        """
+        scope = f"{column} IN ({', '.join('?' for _ in values)})" if column else "1 = 1"
+        overdue = f"{scope} AND expires_at <= ?"
+        with self.database.connection() as connection:
+            found = connection.execute(
+                f"SELECT 1 FROM chat_effects WHERE {overdue} "
+                f"AND status IN ({_sql_list(AWAITING_DECISION)}) LIMIT 1",
+                (*values, utc_now()),
+            ).fetchone()
+        if found is None:
+            return
+        now = utc_now()
+        with self.database.transaction() as connection:
+            transition_effects(
+                connection,
+                "expired",
+                where=overdue,
+                params=(*values, now),
+                changes={"completed_at": now},
             )
 
     def cancellable_run_ids(self, connection: sqlite3.Connection, thread_id: str) -> set[str]:
         """Find run IDs with pending reviewable effects in this thread."""
+        cancellable = tuple(
+            status for status, targets in EFFECT_TRANSITIONS.items() if "cancelled" in targets
+        )
         rows = connection.execute(
-            """
+            f"""
             SELECT DISTINCT run_id FROM chat_effects
-            WHERE thread_id = ? AND status IN ('proposed', 'pending_approval', 'approved')
+            WHERE thread_id = ? AND status IN ({_sql_list(cancellable)})
             """,
             (thread_id,),
         ).fetchall()
         return {r[0] for r in rows if r[0]}
 
     def get(self, principal: Principal, effect_id: str) -> ChatEffect:
+        self.expire_overdue("effect_id", effect_id)
         with self.database.connection() as connection:
-            row = connection.execute(
-                """
-                SELECT e.*, t.created_by AS thread_owner
-                FROM chat_effects e
-                JOIN chat_threads t ON t.thread_id = e.thread_id
-                WHERE e.effect_id = ?
-                """,
-                (effect_id,),
-            ).fetchone()
+            return self._schema(self._visible_row(connection, principal, effect_id))
+
+    @staticmethod
+    def _visible_row(
+        connection: sqlite3.Connection, principal: Principal, effect_id: str
+    ) -> sqlite3.Row:
+        row: sqlite3.Row | None = connection.execute(
+            """
+            SELECT e.*, t.created_by AS thread_owner
+            FROM chat_effects e
+            JOIN chat_threads t ON t.thread_id = e.thread_id
+            WHERE e.effect_id = ?
+            """,
+            (effect_id,),
+        ).fetchone()
         if row is None or (
             row["thread_owner"] != principal.actor_id
             and row["requested_by"] != principal.actor_id
             and not principal.administrator
         ):
             raise NotFoundError(f"Chat effect not found: {effect_id}")
-        return self._schema(row)
+        return row
 
     def list(
         self,
@@ -433,6 +528,10 @@ class ChatEffectService:
         limit: int = 100,
         cursor: str | None = None,
     ) -> list[ChatEffect]:
+        if thread_id:
+            self.expire_overdue("thread_id", thread_id)
+        else:
+            self.expire_overdue()
         limit = max(1, min(limit, 100))
         params: list[object] = [principal.actor_id]
         clauses = ["t.created_by = ?"]
@@ -447,15 +546,9 @@ class ChatEffectService:
             clauses.append(f"e.status IN ({placeholders})")
             params.extend(statuses)
         if view == "attention":
-            clauses.append(
-                "(e.status IN ('pending_approval', 'approved', 'executing') "
-                "OR (e.status = 'failed' AND e.acknowledged_at IS NULL))"
-            )
+            clauses.append(_ATTENTION_SQL)
         elif view == "history":
-            clauses.append(
-                "(e.acknowledged_at IS NOT NULL "
-                "OR e.status IN ('completed', 'denied', 'expired', 'cancelled'))"
-            )
+            clauses.append(_HISTORY_SQL)
 
         with self.database.connection() as connection:
             if cursor:
@@ -480,6 +573,7 @@ class ChatEffectService:
         return [self._schema(row) for row in rows]
 
     def summary(self, principal: Principal, thread_id: str) -> ChatEffectsSummary:
+        self.expire_overdue("thread_id", thread_id)
         owner_clause = "t.created_by = ?"
         params = [thread_id, principal.actor_id]
         if principal.administrator:
@@ -497,14 +591,9 @@ class ChatEffectService:
             row = connection.execute(
                 f"""
                 SELECT
+                    COUNT(CASE WHEN {_ATTENTION_SQL} THEN 1 END) AS total_attention,
                     COUNT(
-                        CASE WHEN e.status IN ('pending_approval', 'approved', 'executing')
-                                  OR (e.status = 'failed' AND e.acknowledged_at IS NULL)
-                             THEN 1 END
-                    ) AS total_attention,
-                    COUNT(
-                        CASE WHEN e.status IN ('approved', 'executing')
-                             THEN 1 END
+                        CASE WHEN e.status IN ({_sql_list(IN_PROGRESS)}) THEN 1 END
                     ) AS recovering_active,
                     COUNT(
                         CASE WHEN e.status = 'failed' AND e.acknowledged_at IS NULL
@@ -517,11 +606,7 @@ class ChatEffectService:
                                        OR json_extract(e.failure_json, '$.retry_safe') != 1)
                              THEN 1 END
                     ) AS terminal_failures,
-                    COUNT(
-                        CASE WHEN e.acknowledged_at IS NOT NULL
-                                  OR e.status IN ('completed', 'denied', 'expired', 'cancelled')
-                             THEN 1 END
-                    ) AS total_history
+                    COUNT(CASE WHEN {_HISTORY_SQL} THEN 1 END) AS total_history
                 FROM chat_effects e
                 JOIN chat_threads t ON t.thread_id = e.thread_id
                 WHERE e.thread_id = ? AND {owner_clause}
@@ -548,9 +633,10 @@ class ChatEffectService:
         if len(set(effect_ids)) != len(effect_ids):
             raise ValidationError("Effect IDs must be unique")
 
+        placeholders = ",".join("?" for _ in effect_ids)
+        self.expire_overdue("effect_id", *effect_ids)
         now = utc_now()
         with self.database.transaction() as connection:
-            placeholders = ",".join("?" for _ in effect_ids)
             rows = connection.execute(
                 f"""
                 SELECT e.effect_id, e.requested_by, e.status, t.created_by AS thread_owner
@@ -576,7 +662,7 @@ class ChatEffectService:
                     raise AuthorizationError(
                         f"Only the thread owner or administrator can acknowledge this effect: {eid}"
                     )
-                if row["status"] in {"pending_approval", "approved", "executing"}:
+                if row["status"] in ACTIVE:
                     raise ConflictError(f"Active effects cannot be acknowledged: {eid}")
 
             connection.execute(
@@ -618,7 +704,6 @@ class ChatEffectService:
             verdict=verdict,
             argument_digest=argument_digest,
             reason=reason,
-            approved_by=principal.actor_id,
         )
 
     def _decide(
@@ -629,85 +714,129 @@ class ChatEffectService:
         verdict: str,
         argument_digest: str,
         reason: str | None,
-        approved_by: str,
+        policy: PolicyApproval | None = None,
     ) -> EffectExecution:
+        """Apply one verdict to the effect's current state, then run an approved effect.
+
+        ``policy`` names the permission mode that approved the effect when no person did.
+        """
         validate_metadata_text(reason, "Decision reason")
-        effect = self.get(principal, effect_id)
-        ActionDigest.verify(
-            effect.argument_digest,
-            argument_digest,
-            "The approval digest does not match the stored effect request",
-        )
-        if effect.status == "completed":
-            return EffectExecution(effect=effect, client_result=effect.result or {})
-        if effect.status in {"denied", "expired", "cancelled"}:
-            raise ConflictError(f"The chat effect is already {effect.status}")
-        if datetime.fromisoformat(effect.expires_at) <= datetime.now(UTC):
-            with self.database.transaction() as connection:
-                connection.execute(
-                    """
-                    UPDATE chat_effects SET status = 'expired', completed_at = ?
-                    WHERE effect_id = ?
-                    """,
-                    (utc_now(), effect_id),
-                )
-            raise ConflictError("The chat effect approval request expired")
         if verdict not in {"approve", "deny"}:
             raise ValidationError("Unsupported chat effect decision")
-        now = utc_now()
-        denied = False
-        with self.database.transaction() as connection:
-            if effect.status not in {"executing", "failed"}:
-                connection.execute(
-                    """
-                    INSERT INTO chat_effect_decisions(
-                        decision_id, effect_id, decided_by, argument_digest,
-                        verdict, reason, decided_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        f"dec_{uuid.uuid4().hex}",
-                        effect_id,
-                        principal.actor_id,
-                        argument_digest,
-                        verdict,
-                        reason,
-                        now,
-                    ),
-                )
-            if verdict == "deny":
-                if effect.status not in {"pending_approval", "proposed"}:
-                    raise ConflictError("Only a pending chat effect can be denied")
-                connection.execute(
-                    """
-                    UPDATE chat_effects
-                    SET status = 'denied', decided_at = ?, completed_at = ?
-                    WHERE effect_id = ?
-                    """,
-                    (now, now, effect_id),
-                )
-                denied = True
-            else:
-                if effect.status == "failed" and not bool((effect.failure or {}).get("retry_safe")):
-                    raise ConflictError("This failed effect requires a new request and approval")
-                connection.execute(
-                    """
-                    UPDATE chat_effects
-                    SET status = CASE WHEN status = 'executing' THEN status ELSE 'approved' END,
-                        decided_at = COALESCE(decided_at, ?),
-                        acknowledged_at = NULL,
-                        acknowledged_by = NULL
-                    WHERE effect_id = ?
-                    """,
-                    (now, effect_id),
-                )
-        if denied:
-            denied_effect = self.get(principal, effect_id)
+        if verdict == "deny":
+            self._record_verdict(principal, effect_id, "deny", argument_digest, reason, policy)
             return EffectExecution(
-                effect=denied_effect,
+                effect=self.get(principal, effect_id),
                 client_result={"approved": False, "status": "denied"},
             )
-        return self._execute(principal, effect_id, approved_by)
+        with self._exclusive_run(effect_id):
+            status = self._record_verdict(
+                principal, effect_id, "approve", argument_digest, reason, policy
+            )
+            if status == "completed":
+                effect = self.get(principal, effect_id)
+                return EffectExecution(effect=effect, client_result=effect.result or {})
+            return self._execute(
+                principal, effect_id, policy.approved_by if policy else principal.actor_id
+            )
+
+    @contextmanager
+    def _exclusive_run(self, effect_id: str) -> Iterator[None]:
+        """Let one approval at a time run an effect; a concurrent one waits for its outcome.
+
+        One server process owns the database, so an ``executing`` effect that nobody
+        holds here was interrupted and is safe to resume.
+        """
+        with self._run_finished:
+            while effect_id in self._running:
+                self._run_finished.wait()
+            self._running.add(effect_id)
+        try:
+            yield
+        finally:
+            with self._run_finished:
+                self._running.discard(effect_id)
+                self._run_finished.notify_all()
+
+    def _record_verdict(
+        self,
+        principal: Principal,
+        effect_id: str,
+        verdict: Literal["approve", "deny"],
+        argument_digest: str,
+        reason: str | None,
+        policy: PolicyApproval | None,
+    ) -> str:
+        """Validate and store a verdict against the state read in the same transaction.
+
+        Returns the effect's resulting status. Approving an interrupted effect resumes
+        its earlier approval, so it records no second decision.
+        """
+        self.expire_overdue("effect_id", effect_id)
+        with self.database.transaction() as connection:
+            row = self._visible_row(connection, principal, effect_id)
+            ActionDigest.verify(
+                row["argument_digest"],
+                argument_digest,
+                "The approval digest does not match the stored effect request",
+            )
+            status: str = row["status"]
+            if status == "expired":
+                raise ConflictError("The chat effect approval request expired")
+            if verdict == "approve" and status in {*IN_PROGRESS, "completed"}:
+                return status
+            if status in SETTLED:
+                raise ConflictError(f"The chat effect is already {status}")
+            if verdict == "deny" and status not in AWAITING_DECISION:
+                raise ConflictError("Only a pending chat effect can be denied")
+            if status == "failed" and not json.loads(row["failure_json"] or "{}").get("retry_safe"):
+                raise ConflictError("This failed effect requires a new request and approval")
+            now = utc_now()
+            target = "approved" if verdict == "approve" else "denied"
+            moved = transition_effects(
+                connection,
+                target,
+                where="effect_id = ?",
+                params=(effect_id,),
+                changes={
+                    "decided_at": row["decided_at"] or now,
+                    "completed_at": now if verdict == "deny" else None,
+                    "acknowledged_at": None,
+                    "acknowledged_by": None,
+                },
+            )
+            if moved != 1:
+                raise ConflictError(f"The chat effect cannot move from {status} to {target}")
+            connection.execute(
+                """
+                INSERT INTO chat_effect_decisions(
+                    decision_id, effect_id, decided_by, argument_digest,
+                    verdict, reason, decided_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"dec_{uuid.uuid4().hex}",
+                    effect_id,
+                    self._policy_actor(connection, policy) if policy else principal.actor_id,
+                    argument_digest,
+                    verdict,
+                    reason,
+                    now,
+                ),
+            )
+            return target
+
+    @staticmethod
+    def _policy_actor(connection: sqlite3.Connection, policy: PolicyApproval) -> str:
+        """Name the permission mode as the decider, not the actor who asked."""
+        connection.execute(
+            """
+            INSERT INTO actors(actor_id, display_name, actor_type, created_at, identity_kind)
+            VALUES (?, ?, 'system', ?, 'system') ON CONFLICT(actor_id) DO NOTHING
+            """,
+            (policy.approved_by, policy.reason, utc_now()),
+        )
+        return policy.approved_by
 
     def _requester_principal(
         self, approver: Principal, requested_by: str, token_id: str | None
@@ -745,20 +874,22 @@ class ChatEffectService:
             ).fetchone()
             if row is None:
                 raise NotFoundError(f"Chat effect not found: {effect_id}")
-            if row["status"] == "completed":
-                effect = self.get(principal, effect_id)
-                return EffectExecution(effect=effect, client_result=effect.result or {})
-            if row["status"] not in {"approved", "executing", "failed"}:
-                raise ConflictError("The chat effect is not approved for execution")
-            connection.execute(
-                """
-                UPDATE chat_effects
-                SET status = 'executing', started_at = COALESCE(started_at, ?), failure_json = NULL,
-                    acknowledged_at = NULL, acknowledged_by = NULL
-                WHERE effect_id = ?
-                """,
-                (utc_now(), effect_id),
+            started = transition_effects(
+                connection,
+                "executing",
+                where="effect_id = ?",
+                params=(effect_id,),
+                changes={
+                    "started_at": row["started_at"] or utc_now(),
+                    "failure_json": None,
+                    "acknowledged_at": None,
+                    "acknowledged_by": None,
+                },
             )
+            if started != 1:
+                raise ConflictError(
+                    f"The chat effect is not approved for execution. It is {row['status']}"
+                )
             arguments = json.loads(row["arguments_json"])
             operation_key = row["operation_key"]
             capability_id = row["capability_id"]
@@ -783,12 +914,15 @@ class ChatEffectService:
         except Exception as error:
             failure = build_effect_failure_record(error)
             with self.database.transaction() as connection:
-                connection.execute(
-                    """
-                    UPDATE chat_effects SET status = 'failed', failure_json = ?, completed_at = ?
-                    WHERE effect_id = ?
-                    """,
-                    (json.dumps(failure, separators=(",", ":")), utc_now(), effect_id),
+                transition_effects(
+                    connection,
+                    "failed",
+                    where="effect_id = ?",
+                    params=(effect_id,),
+                    changes={
+                        "failure_json": json.dumps(failure, separators=(",", ":")),
+                        "completed_at": utc_now(),
+                    },
                 )
             raise
         self._complete(
@@ -1182,21 +1316,21 @@ class ChatEffectService:
         result: dict[str, object],
     ) -> None:
         with self.database.transaction() as connection:
-            connection.execute(
-                """
-                UPDATE chat_effects
-                SET status = 'completed', resource_type = ?, resource_id = ?,
-                    result_json = ?, failure_json = NULL, completed_at = ?
-                WHERE effect_id = ?
-                """,
-                (
-                    resource_type,
-                    resource_id,
-                    json.dumps(result, sort_keys=True, separators=(",", ":")),
-                    utc_now(),
-                    effect_id,
-                ),
+            completed = transition_effects(
+                connection,
+                "completed",
+                where="effect_id = ?",
+                params=(effect_id,),
+                changes={
+                    "resource_type": resource_type,
+                    "resource_id": resource_id,
+                    "result_json": json.dumps(result, sort_keys=True, separators=(",", ":")),
+                    "failure_json": None,
+                    "completed_at": utc_now(),
+                },
             )
+            if completed != 1:
+                raise ConflictError("The chat effect stopped executing before it could complete")
 
     @staticmethod
     def _schema(row: sqlite3.Row) -> ChatEffect:

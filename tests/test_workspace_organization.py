@@ -473,6 +473,7 @@ def test_folder_move_rolls_back_filesystem_when_database_commit_fails(
             destination_path="moved",
             actor_id="human:jay",
             idempotency_key="failed-database-folder-move",
+            authorize=lambda _path: None,
         )
 
     assert client.get(f"/api/v1/documents/{document['document_id']}").json()["path"] == (
@@ -514,6 +515,7 @@ def test_folder_move_excludes_backup_generation(
             destination_path="moved",
             actor_id="human:jay",
             idempotency_key="coordinated-folder-move",
+            authorize=lambda _path: None,
         )
         assert rename_started.wait(timeout=5)
         backup_future = executor.submit(manager.create)

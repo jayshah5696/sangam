@@ -208,7 +208,7 @@ class PdfAccess(AccessBoundary):
         color: str,
         idempotency_key: str,
     ) -> Annotation:
-        annotation = self.pdf_research.get_annotation(annotation_id)
+        annotation = self.pdf_research.get_annotation(annotation_id, include_deleted=True)
         current = self.documents.get_document(annotation.document_id)
         details: dict[str, object] = {
             "action_type": "annotate",
@@ -247,7 +247,7 @@ class PdfAccess(AccessBoundary):
         expected_version: int,
         idempotency_key: str,
     ) -> Annotation:
-        annotation = self.pdf_research.get_annotation(annotation_id)
+        annotation = self.pdf_research.get_annotation(annotation_id, include_deleted=True)
         current = self.documents.get_document(annotation.document_id)
         details: dict[str, object] = {
             "action_type": "annotate",

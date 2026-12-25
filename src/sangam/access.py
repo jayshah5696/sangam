@@ -223,10 +223,11 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         idempotency key returns the committed result without running storage again.
         """
         payload = body.model_dump()
-        details = {
+        requested: dict[str, object] = {
             "action_type": action,
             **{key: value for key, value in payload.items() if value is not None},
         }
+        details = dict(requested)
         admitted_bound = self.activity.estimate_payload_bytes(details) + 2048
         locked_document_ids = {document_id}
 
@@ -351,6 +352,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
                     return store(expected or current.current_revision_id)
 
         while True:
+            details = dict(requested)
             try:
                 return self.audited(
                     principal,
@@ -624,18 +626,16 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         content: bytes,
     ) -> DocumentAsset:
         """Store an image beside a document the principal may update."""
-        current = self.documents.get_document(document_id)
-        return self._document_operation(
+        return self._change_document(
             principal,
+            document_id=document_id,
             capability=Capability.UPDATE,
             action=writes("attach_asset", "document"),
-            current=current,
-            operation=lambda: self.assets.store(
+            operation=lambda current: self.assets.store(
                 document=current, filename=filename, media_type=media_type, content=content
             ),
             details={
                 "action_type": "attach_asset",
-                "target_file": current.path,
                 "filename": filename,
                 "media_type": media_type,
                 "size_bytes": len(content),
@@ -699,18 +699,9 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         self.documents._validate_path_type(normalized_path, content_type)
         if normalized_path is not None:
             with self.documents.database.connection() as connection:
-                row = connection.execute(
-                    "SELECT 1 FROM documents WHERE path = ? AND deleted = 0",
-                    (normalized_path,),
-                ).fetchone()
-                if row is not None:
-                    raise ConflictError(f"Destination document already exists: {normalized_path}")
-                folder_row = connection.execute(
-                    "SELECT 1 FROM folders WHERE path = ?",
-                    (normalized_path,),
-                ).fetchone()
-                if folder_row is not None:
-                    raise ConflictError(f"Destination folder already exists: {normalized_path}")
+                obstruction = self.documents.path_obstruction(connection, normalized_path)
+            if obstruction is not None:
+                raise ConflictError(obstruction)
 
     def history(self, principal: Principal, document_id: str) -> list[Revision]:
         current = self.documents.get_document(document_id, include_deleted=True)

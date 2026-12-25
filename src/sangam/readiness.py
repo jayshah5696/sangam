@@ -6,11 +6,13 @@ import tempfile
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sangam.backup_service import BackupService
 from sangam.config import Settings
 from sangam.db import Database
+
+type StartupReconciliation = Literal["not_complete", "complete", "failed"]
 
 
 class ReadinessService:
@@ -29,25 +31,14 @@ class ReadinessService:
         self.settings = settings
         self.activity = activity
 
-    def check(
-        self,
-        *,
-        startup_complete: bool,
-        startup_reconciliation_error: Exception | None,
-    ) -> dict[str, Any]:
+    def check(self, *, startup_reconciliation: StartupReconciliation) -> dict[str, Any]:
         checks: dict[str, dict[str, Any]] = {}
         checks["database"] = self._database_check()
         checks["schema"] = self._schema_check()
         checks["writable_roots"] = self._writable_roots_check()
-        if startup_complete and startup_reconciliation_error is None:
-            reconciliation_detail = "complete"
-        elif startup_reconciliation_error is not None:
-            reconciliation_detail = "failed"
-        else:
-            reconciliation_detail = "not_complete"
         checks["startup_reconciliation"] = {
-            "ok": startup_complete and startup_reconciliation_error is None,
-            "detail": reconciliation_detail,
+            "ok": startup_reconciliation == "complete",
+            "detail": startup_reconciliation,
         }
         checks["pending_materializations"] = self._pending_materializations_check()
         checks["backup_freshness"] = self._backup_freshness_check()
@@ -128,7 +119,8 @@ class ReadinessService:
         try:
             with self.database.connection() as connection:
                 count = connection.execute(
-                    "SELECT count(*) FROM documents WHERE materialization_state = 'pending'"
+                    "SELECT count(*) FROM documents "
+                    "WHERE materialization_state = 'pending' AND deleted = 0"
                 ).fetchone()[0]
         except (sqlite3.Error, OSError) as error:
             return {"ok": False, "detail": type(error).__name__}
@@ -138,7 +130,7 @@ class ReadinessService:
         if not self.settings.backups_enabled:
             return {"ok": True, "detail": "disabled"}
         try:
-            backups = self.backups.list()
+            backups = [backup for backup in self.backups.list() if backup.verified_at is not None]
             if not backups:
                 return {"ok": False, "detail": "missing"}
             latest = max(datetime.fromisoformat(backup.created_at) for backup in backups)

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { UseChatKitOptions } from '@openai/chatkit-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -163,5 +163,82 @@ describe('turn context', () => {
       expect.objectContaining({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     )
     vi.unstubAllGlobals()
+  })
+})
+
+describe('turn state', () => {
+  const working = () => screen.queryByText('Agent is working')
+
+  async function sendTurn() {
+    const api = state.options?.api
+    if (!api || !('fetch' in api)) throw new Error('No ChatKit fetch')
+    await api
+      .fetch?.('/api/v1/chatkit', { method: 'POST', body: '{"type":"threads.create"}' })
+      ?.catch(() => undefined)
+  }
+
+  const startTurn = () => act(sendTurn)
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('shows the run while an answer streams, and ends it with the answer', async () => {
+    vi.stubGlobal('fetch', async () => new Response('{}'))
+    await mountChat()
+    await startTurn()
+    expect(working()).toBeTruthy()
+    act(() => state.options?.onResponseEnd?.())
+    expect(working()).toBeNull()
+  })
+
+  it.each([
+    ['the network fails', async () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['the server refuses the turn', async () => new Response('{}', { status: 503 })],
+  ])('ends the run when %s', async (_name, fetchTurn) => {
+    vi.stubGlobal('fetch', fetchTurn)
+    await mountChat()
+    await startTurn()
+    expect(working()).toBeNull()
+    await click('sangam.answer', { text: 'Try again' })
+    expect(state.sendUserMessage).toHaveBeenCalledOnce()
+  })
+
+  it('ends the run when the turn context cannot be created', async () => {
+    const fetchTurn = vi.fn()
+    vi.stubGlobal('fetch', fetchTurn)
+    state.createChatTurnContext.mockRejectedValueOnce(new Error('unavailable'))
+    await mountChat()
+    await startTurn()
+    expect(fetchTurn).not.toHaveBeenCalled()
+    expect(working()).toBeNull()
+  })
+
+  it('ends the run when ChatKit reports an error', async () => {
+    await mountChat()
+    act(() => state.options?.onResponseStart?.())
+    expect(working()).toBeTruthy()
+    act(() => state.options?.onError?.({ error: new Error('stream lost') }))
+    expect(working()).toBeNull()
+  })
+
+  it('does not send a turn that was stopped while its context was prepared', async () => {
+    const fetchTurn = vi.fn(async (_input: string, init?: RequestInit) => {
+      init?.signal?.throwIfAborted()
+      return new Response('{}')
+    })
+    vi.stubGlobal('fetch', fetchTurn)
+    let finishContext: (context: { context_id: string }) => void = () => undefined
+    state.createChatTurnContext.mockReturnValueOnce(new Promise((resolve) => (finishContext = resolve)))
+    await mountChat()
+    let turn: Promise<void> | undefined
+    act(() => {
+      turn = sendTurn()
+    })
+    act(() => screen.getByRole('button', { name: 'Stop' }).click())
+    await act(async () => {
+      finishContext({ context_id: 'ctx_2' })
+      await turn
+    })
+    expect(working()).toBeNull()
+    expect(fetchTurn.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
   })
 })

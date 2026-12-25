@@ -560,7 +560,7 @@ class ProposeUpdateInput(StrictCapabilityModel):
 
 class ProposeUpdateResult(StrictCapabilityModel):
     proposal_id: str = Field(max_length=200)
-    status: Literal["pending"]
+    status: Literal["pending", "applied", "stale", "dismissed"]
     message: str = Field(max_length=500)
 
 

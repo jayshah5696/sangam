@@ -115,6 +115,11 @@ class FolderAccess(AccessBoundary):
             principal, writes("create", "folder"), operation, path=path, details=details
         )
 
+    def _require_folder(self, folder_id: str) -> None:
+        """Report a missing folder as a conflict, because the caller's plan is stale."""
+        if all(item.folder_id != folder_id for item in self.organization.list_folders()):
+            raise ConflictError(f"Folder no longer exists: {folder_id}")
+
     def update_folder_metadata(
         self,
         principal: Principal,
@@ -125,16 +130,14 @@ class FolderAccess(AccessBoundary):
         tag_ids: list[str],
         idempotency_key: str,
     ) -> Folder:
-        folder = next(
-            (item for item in self.organization.list_folders() if item.folder_id == folder_id),
-            None,
-        )
-        folder_path = folder.path if folder else None
+        """Change a folder's category and tags, authorized for the path it has right now."""
+
+        def authorize(folder_path: str) -> None:
+            details["target_file"] = folder_path
+            self.policy.require(principal, Capability.TAG, folder_path)
 
         def operation() -> Folder:
-            if folder is None:
-                raise ConflictError(f"Folder no longer exists: {folder_id}")
-            self.policy.require(principal, Capability.TAG, folder.path)
+            self._require_folder(folder_id)
             return self.organization.update_folder_metadata(
                 folder_id=folder_id,
                 expected_metadata_version=expected_metadata_version,
@@ -142,6 +145,7 @@ class FolderAccess(AccessBoundary):
                 tag_ids=tag_ids,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
+                authorize=authorize,
             )
 
         details: dict[str, object] = {
@@ -149,8 +153,6 @@ class FolderAccess(AccessBoundary):
             "expected_metadata_version": expected_metadata_version,
             "tag_ids": tag_ids,
         }
-        if folder_path:
-            details["target_file"] = folder_path
         if category:
             details["category"] = category
         return self.audited(
@@ -158,7 +160,6 @@ class FolderAccess(AccessBoundary):
             writes("tag", "folder"),
             operation,
             resource_id=folder_id,
-            path=folder_path,
             details=details,
         )
 
@@ -170,21 +171,18 @@ class FolderAccess(AccessBoundary):
         path: str,
         idempotency_key: str,
     ) -> Folder:
+        """Move a folder, authorized for its destination and the path it has right now."""
+
         def operation() -> Folder:
-            folder = next(
-                (item for item in self.organization.list_folders() if item.folder_id == folder_id),
-                None,
-            )
-            if folder is None:
-                raise ConflictError(f"Folder no longer exists: {folder_id}")
+            self._require_folder(folder_id)
             destination = self.organization.normalize_folder_path(path)
-            self.policy.require(principal, Capability.MOVE, folder.path)
             self.policy.require(principal, Capability.MOVE, destination)
             return self.organization.rename_folder(
                 folder_id=folder_id,
                 destination_path=destination,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
+                authorize=lambda source: self.policy.require(principal, Capability.MOVE, source),
             )
 
         details: dict[str, object] = {

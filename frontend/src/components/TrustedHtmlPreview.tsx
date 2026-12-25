@@ -7,7 +7,9 @@ import { queryKeys } from '../queryKeys'
 
 /**
  * Shows one HTML revision in the isolated preview shell. The shell gets its token by message, once per
- * frame: later load events can come from document scripts, which must never receive it.
+ * frame: later load events can come from document scripts, which must never receive it. Each grant has
+ * its own frame, so a new grant is always delivered. An open preview does not ask for another grant,
+ * because replacing the frame discards what the reader did in the document.
  */
 export function TrustedHtmlPreview({
   document,
@@ -32,10 +34,11 @@ export function TrustedHtmlPreview({
     ),
     queryFn: () => api.issueTrustedPreview(document!, revisionId),
     enabled: !suppliedGrant && Boolean(document),
-    staleTime: 30_000,
+    staleTime: 'static',
+    gcTime: 0,
   })
   const activeGrant = suppliedGrant ?? grant.data
-  const hasGrant = Boolean(activeGrant)
+  const frameKey = activeGrant && `${appSlug ?? ''}:${revisionId}:${activeGrant.url}:${activeGrant.token}`
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const grantedFrameRef = useRef<HTMLIFrameElement | null>(null)
   const sendGrantOnce = (frame: HTMLIFrameElement) => {
@@ -44,13 +47,13 @@ export function TrustedHtmlPreview({
     frame.contentWindow?.postMessage({ type: 'sangam.preview/grant', token: activeGrant.token }, '*')
   }
   useEffect(() => {
-    if (!appSlug || !hasGrant || !iframeRef.current) return undefined
+    if (!appSlug || !frameKey || !iframeRef.current) return undefined
     return attachAppBridge({
       iframe: iframeRef.current,
       slug: appSlug,
       publicationToken,
     })
-  }, [hasGrant, appSlug, revisionId, publicationToken])
+  }, [frameKey, appSlug, publicationToken])
   if (!suppliedGrant && grant.isLoading) {
     return <StateMessage kind="loading" title="Preparing isolated HTML preview" />
   }
@@ -65,7 +68,7 @@ export function TrustedHtmlPreview({
   }
   return (
     <iframe
-      key={`${appSlug ?? ''}:${revisionId}`}
+      key={frameKey}
       ref={iframeRef}
       className="html-preview trusted"
       title={title}

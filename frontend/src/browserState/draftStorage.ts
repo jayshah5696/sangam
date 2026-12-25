@@ -42,21 +42,43 @@ export class IndexedDbDraftStorage implements DraftStorage {
 
 let databasePromise: Promise<IDBDatabase> | undefined
 
+/**
+ * Share one connection. A connection that closes, or that must give way to an upgrade in
+ * another tab, is forgotten so that the next request opens a new one.
+ */
 function openDraftDatabase() {
   if (databasePromise) return databasePromise
   const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(databaseName, 1)
+    let blocked = false
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(storeName)) {
         request.result.createObjectStore(storeName, { keyPath: 'documentId' })
       }
     }
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      const database = request.result
+      if (blocked) {
+        database.close()
+        return
+      }
+      database.onclose = forget
+      database.onversionchange = () => {
+        forget()
+        database.close()
+      }
+      resolve(database)
+    }
     request.onerror = () => reject(request.error ?? new Error('Browser draft storage could not be opened.'))
+    request.onblocked = () => {
+      blocked = true
+      reject(new Error('Another Sangam tab is blocking browser draft storage. Close it, then retry.'))
+    }
   })
-  databasePromise = opening
-  void opening.catch(() => {
+  const forget = () => {
     if (databasePromise === opening) databasePromise = undefined
-  })
+  }
+  databasePromise = opening
+  void opening.catch(forget)
   return opening
 }

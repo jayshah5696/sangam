@@ -183,15 +183,22 @@ class PublicationService:
     def list_publications(self) -> list[Publication]:
         with self.database.connection() as connection:
             rows = connection.execute(
-                self._publication_query() + " ORDER BY p.updated_at DESC"
+                self._publication_query() + " WHERE d.deleted = 0 ORDER BY p.updated_at DESC"
             ).fetchall()
         return [self._publication_from_row(row) for row in rows]
 
     def get_publication(self, publication_id: str) -> Publication:
+        """Read a publication whose document is live; a trashed one is not a publication."""
         with self.database.connection() as connection:
-            row = connection.execute(
-                self._publication_query() + " WHERE p.publication_id = ?", (publication_id,)
-            ).fetchone()
+            return self._get_in_connection(connection, publication_id)
+
+    def _get_in_connection(
+        self, connection: sqlite3.Connection, publication_id: str
+    ) -> Publication:
+        row = connection.execute(
+            self._publication_query() + " WHERE p.publication_id = ? AND d.deleted = 0",
+            (publication_id,),
+        ).fetchone()
         if row is None:
             raise NotFoundError(f"Publication not found: {publication_id}")
         return self._publication_from_row(row)
@@ -199,16 +206,21 @@ class PublicationService:
     def get_document_publication(self, document_id: str) -> Publication | None:
         with self.database.connection() as connection:
             row = connection.execute(
-                self._publication_query() + " WHERE p.document_id = ?", (document_id,)
+                self._publication_query() + " WHERE p.document_id = ? AND d.deleted = 0",
+                (document_id,),
             ).fetchone()
         return self._publication_from_row(row) if row else None
 
     def reader_exposure(self) -> ReaderExposure:
-        """Collect what a workspace change could alter for readers outside the workspace."""
+        """Collect what a workspace change could alter for readers outside the workspace.
+
+        A trashed document still counts as exposed, because restoring it brings its
+        publication back. The files it references do not, because nobody can read them.
+        """
         with self.database.connection() as connection:
             rows = connection.execute(
                 """
-                SELECT p.document_id, d.path, r.content, pa.manifest_document_id
+                SELECT p.document_id, d.path, d.deleted, r.content, pa.manifest_document_id
                 FROM publications p
                 JOIN documents d ON d.document_id = p.document_id
                 JOIN revisions r ON r.document_id = p.document_id AND (
@@ -228,6 +240,8 @@ class PublicationService:
             documents.add(row["document_id"])
             if row["manifest_document_id"]:
                 documents.add(row["manifest_document_id"])
+            if row["deleted"]:
+                continue
             for reference in self._relative_asset_references(row["content"]):
                 if not reference.startswith("/"):
                     relative.add(row["document_id"])
@@ -250,10 +264,6 @@ class PublicationService:
     ) -> IssuedPublication:
         normalized_slug = self._normalize_slug(slug)
         self._validate_policy(access_policy)
-        document = self.documents.get_document(document_id)
-        if document.content_type == "application/pdf":
-            raise ValidationError("PDF publications are deferred; use the private research view")
-        published_revision = revision_id or document.current_revision_id
         fingerprint_fields: dict[str, object] = {
             "document_id": document_id,
             "slug": normalized_slug,
@@ -278,10 +288,20 @@ class PublicationService:
                 publication_id = duplicate
                 raw_token = None
             else:
+                document = self.documents.get_document_in_connection(
+                    connection, document_id, include_deleted=False
+                )
+                if document.content_type == "application/pdf":
+                    raise ValidationError(
+                        "PDF publications are deferred; use the private research view"
+                    )
+                published_revision = revision_id or document.current_revision_id
                 self._require_document_revision(
                     connection, document_id=document.document_id, revision_id=published_revision
                 )
-                self._require_readable_assets(document, published_revision, require_read)
+                self._require_readable_assets(
+                    connection, document, published_revision, require_read
+                )
                 self._require_not_active_manifest(connection, document.document_id)
                 if app_manifest is not None:
                     self._validate_app_binding(
@@ -357,7 +377,7 @@ class PublicationService:
                     fingerprint=fingerprint,
                     resource_id=publication_id,
                 )
-        publication = self.get_publication(publication_id)
+            publication = self._get_in_connection(connection, publication_id)
         return IssuedPublication(**publication.model_dump(), token=raw_token)
 
     def update(
@@ -412,14 +432,18 @@ class PublicationService:
                         "The publication changed since it was read",
                         details={"current_version": current["version"]},
                     )
+                app_document = self.documents.get_document_in_connection(
+                    connection, current["document_id"], include_deleted=False
+                )
                 published_revision = revision_id or current["revision_id"]
                 self._require_document_revision(
                     connection, document_id=current["document_id"], revision_id=published_revision
                 )
                 self._require_not_active_manifest(connection, current["document_id"])
-                app_document = self.documents.get_document(current["document_id"])
-                self._require_readable_assets(app_document, published_revision, require_read)
-                if not current["active"] and not app_manifest_set:
+                self._require_readable_assets(
+                    connection, app_document, published_revision, require_read
+                )
+                if not app_manifest_set:
                     existing = connection.execute(
                         """
                         SELECT manifest_document_id, manifest_revision_id
@@ -516,7 +540,7 @@ class PublicationService:
                     fingerprint=fingerprint,
                     resource_id=publication_id,
                 )
-        publication = self.get_publication(publication_id)
+            publication = self._get_in_connection(connection, publication_id)
         return IssuedPublication(**publication.model_dump(), token=raw_token)
 
     def unpublish(
@@ -527,6 +551,7 @@ class PublicationService:
         actor_id: str,
         idempotency_key: str,
     ) -> Publication:
+        """Withdraw a publication; an already withdrawn one is left exactly as it is."""
         fingerprint = request_hash(
             {"publication_id": publication_id, "expected_version": expected_version}
         )
@@ -539,31 +564,27 @@ class PublicationService:
                 fingerprint=fingerprint,
             )
             if duplicate is None:
-                row = connection.execute(
-                    "SELECT version FROM publications WHERE publication_id = ?", (publication_id,)
-                ).fetchone()
-                if row is None:
-                    raise NotFoundError(f"Publication not found: {publication_id}")
-                if row["version"] != expected_version:
+                publication = self._get_in_connection(connection, publication_id)
+                if publication.version != expected_version:
                     raise ConflictError(
                         "The publication changed since it was read",
-                        details={"current_version": row["version"]},
+                        details={"current_version": publication.version},
                     )
-                now = utc_now()
-                connection.execute(
-                    """
-                    UPDATE publications SET active = 0, version = version + 1,
-                        updated_by = ?, updated_at = ? WHERE publication_id = ?
-                    """,
-                    (actor_id, now, publication_id),
-                )
-                self._revoke_tokens(connection, publication_id)
-                self._record_event(
-                    connection,
-                    publication_id=publication_id,
-                    actor_id=actor_id,
-                    operation="unpublish",
-                )
+                if publication.active:
+                    connection.execute(
+                        """
+                        UPDATE publications SET active = 0, version = version + 1,
+                            updated_by = ?, updated_at = ? WHERE publication_id = ?
+                        """,
+                        (actor_id, utc_now(), publication_id),
+                    )
+                    self._revoke_tokens(connection, publication_id)
+                    self._record_event(
+                        connection,
+                        publication_id=publication_id,
+                        actor_id=actor_id,
+                        operation="unpublish",
+                    )
                 self._record_idempotency(
                     connection,
                     actor_id=actor_id,
@@ -572,7 +593,7 @@ class PublicationService:
                     fingerprint=fingerprint,
                     resource_id=publication_id,
                 )
-        return self.get_publication(publication_id)
+            return self._get_in_connection(connection, publication_id)
 
     def expose_revision(
         self,
@@ -583,7 +604,7 @@ class PublicationService:
         idempotency_key: str,
         require_read: Callable[[str], None],
     ) -> PublicationRevision:
-        publication = self.get_publication(publication_id)
+        """Let readers of an active publication open one more revision."""
         fingerprint = request_hash({"publication_id": publication_id, "revision_id": revision_id})
         with self.database.transaction() as connection:
             duplicate = self._idempotent_resource(
@@ -594,14 +615,19 @@ class PublicationService:
                 fingerprint=fingerprint,
             )
             if duplicate is None:
+                publication = self._get_in_connection(connection, publication_id)
+                if not publication.active:
+                    raise ValidationError("Only an active publication can expose a revision")
                 revision = connection.execute(
                     "SELECT 1 FROM revisions WHERE revision_id = ? AND document_id = ?",
                     (revision_id, publication.document_id),
                 ).fetchone()
                 if revision is None:
                     raise NotFoundError("Revision not found for the published document")
-                document = self.documents.get_document(publication.document_id)
-                self._require_readable_assets(document, revision_id, require_read)
+                document = self.documents.get_document_in_connection(
+                    connection, publication.document_id, include_deleted=False
+                )
+                self._require_readable_assets(connection, document, revision_id, require_read)
                 now = utc_now()
                 connection.execute(
                     """
@@ -644,9 +670,7 @@ class PublicationService:
         actor_id: str,
         idempotency_key: str,
     ) -> IssuedPublication:
-        publication = self.get_publication(publication_id)
-        if publication.access_policy != "unlisted" or not publication.active:
-            raise ValidationError("Only an active unlisted publication has an access token")
+        """Replace the access link of an active unlisted publication."""
         fingerprint = request_hash({"publication_id": publication_id})
         with self.database.transaction() as connection:
             duplicate = self._idempotent_resource(
@@ -660,6 +684,9 @@ class PublicationService:
                 raise IdempotencyError(
                     "Publication tokens are disclosed only once; use a new key to rotate again"
                 )
+            publication = self._get_in_connection(connection, publication_id)
+            if publication.access_policy != "unlisted" or not publication.active:
+                raise ValidationError("Only an active unlisted publication has an access token")
             raw_token = self._replace_unlisted_token(
                 connection, publication_id=publication_id, actor_id=actor_id
             )
@@ -684,7 +711,7 @@ class PublicationService:
                 fingerprint=fingerprint,
                 resource_id=publication_id,
             )
-        result = self.get_publication(publication_id)
+            result = self._get_in_connection(connection, publication_id)
         return IssuedPublication(**result.model_dump(), token=raw_token)
 
     def issue_trusted_preview(
@@ -923,10 +950,20 @@ class PublicationService:
         return assets
 
     def _require_readable_assets(
-        self, document: Document, revision_id: str, require_read: Callable[[str], None]
+        self,
+        connection: sqlite3.Connection,
+        document: Document,
+        revision_id: str,
+        require_read: Callable[[str], None],
     ) -> None:
-        """Refuse to publish files that the publisher cannot read."""
-        revision = self._revision_content(document_id=document.document_id, revision_id=revision_id)
+        """Refuse to publish files that the publisher cannot read.
+
+        The page and its path come from the publishing transaction, so the files that
+        are checked are the files that the committed publication serves.
+        """
+        revision = self._select_revision_content(
+            connection, document_id=document.document_id, revision_id=revision_id
+        )
         for path in sorted(set(self._page_assets(document, revision["content"]).values())):
             if not path.startswith(f"{ATTACHMENTS_FOLDER}/"):
                 require_read(path)
@@ -960,10 +997,18 @@ class PublicationService:
 
     def _revision_content(self, *, document_id: str, revision_id: str) -> sqlite3.Row:
         with self.database.connection() as connection:
-            row: sqlite3.Row | None = connection.execute(
-                "SELECT content FROM revisions WHERE document_id = ? AND revision_id = ?",
-                (document_id, revision_id),
-            ).fetchone()
+            return self._select_revision_content(
+                connection, document_id=document_id, revision_id=revision_id
+            )
+
+    @staticmethod
+    def _select_revision_content(
+        connection: sqlite3.Connection, *, document_id: str, revision_id: str
+    ) -> sqlite3.Row:
+        row: sqlite3.Row | None = connection.execute(
+            "SELECT content FROM revisions WHERE document_id = ? AND revision_id = ?",
+            (document_id, revision_id),
+        ).fetchone()
         if row is None:
             raise NotFoundError("Revision not found for document")
         return row
@@ -1038,8 +1083,9 @@ class PublicationService:
             if item.source_document_id:
                 row = connection.execute(
                     """
-                    SELECT slug, access_policy, active FROM publications
-                    WHERE document_id = ? AND active = 1
+                    SELECT p.slug, p.access_policy FROM publications p
+                    JOIN documents d ON d.document_id = p.document_id
+                    WHERE p.document_id = ? AND p.active = 1 AND d.deleted = 0
                     """,
                     (item.source_document_id,),
                 ).fetchone()
@@ -1094,7 +1140,8 @@ class PublicationService:
             """
             SELECT 1 FROM publication_apps pa
             JOIN publications p ON p.publication_id = pa.publication_id
-            WHERE pa.manifest_document_id = ? AND p.active = 1
+            JOIN documents d ON d.document_id = p.document_id
+            WHERE pa.manifest_document_id = ? AND p.active = 1 AND d.deleted = 0
             """,
             (document_id,),
         ).fetchone()

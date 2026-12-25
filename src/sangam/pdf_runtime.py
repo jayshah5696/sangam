@@ -60,17 +60,26 @@ async def spooled_pdf_body(request: Request, *, max_bytes: int) -> AsyncIterator
 
 
 class PdfExtractionScheduler:
-    """Keep queued work in SQLite, with at most `workers` parser threads."""
+    """Keep queued work in SQLite, with at most `workers` parser threads.
+
+    One scheduler runs once: starting it again is a no-op, and closing it is final.
+    """
 
     def __init__(self, service: PdfResearchService, *, workers: int = 2) -> None:
         self.service = service
         self._stop = threading.Event()
+        self._started = False
         self._threads = [
             threading.Thread(target=self._drain, name=f"sangam-pdf-{index}", daemon=True)
             for index in range(workers)
         ]
 
     def start(self) -> None:
+        if self._stop.is_set():
+            raise RuntimeError("PDF extraction scheduler is closed")
+        if self._started:
+            return
+        self._started = True
         for thread in self._threads:
             thread.start()
 
@@ -90,7 +99,8 @@ class PdfExtractionScheduler:
     async def close(self, timeout: float) -> None:  # noqa: ASYNC109
         self._stop.set()
         deadline = time.monotonic() + timeout
-        for thread in self._threads:
+        started = [thread for thread in self._threads if thread.ident is not None]
+        for thread in started:
             await asyncio.to_thread(thread.join, max(0, deadline - time.monotonic()))
-        if any(thread.is_alive() for thread in self._threads):
+        if any(thread.is_alive() for thread in started):
             raise RuntimeError("PDF extraction shutdown timed out with active workers")

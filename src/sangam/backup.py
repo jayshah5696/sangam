@@ -9,6 +9,7 @@ import tarfile
 import tempfile
 import threading
 import uuid
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -66,7 +67,12 @@ def _write_manifest(path: Path, backup: BackupSet) -> None:
 
 
 class BackupManager:
-    """Creates verified, self-contained SQLite and workspace backup sets."""
+    """Creates verified, self-contained SQLite and workspace backup sets.
+
+    A backup set is verified in staging and published by one rename, so only a
+    verified set is ever listed. ``_create_lock`` keeps one owner of the published sets:
+    nothing can delete a set while another call verifies, restores or creates one.
+    """
 
     def __init__(
         self,
@@ -91,24 +97,27 @@ class BackupManager:
         return f"{now:%Y%m%dT%H%M%S%fZ}-{uuid.uuid4().hex[:8]}"
 
     def list(self) -> list[BackupSet]:
+        """Return verified sets, newest first. Unverified leftovers are never offered."""
         backups: list[BackupSet] = []
         for candidate in sorted(self.backup_root.iterdir(), reverse=True):
             manifest = candidate / "manifest.json"
             if candidate.is_dir() and _BACKUP_ID.fullmatch(candidate.name) and manifest.is_file():
                 try:
                     backup = BackupSet.model_validate_json(manifest.read_text(encoding="utf-8"))
-                    if backup.backup_id == candidate.name:
+                    if backup.backup_id == candidate.name and backup.verified_at is not None:
                         backups.append(backup)
-                except ValueError:
+                except (FileNotFoundError, ValueError):
                     continue
         return backups
 
     def create_if_due(self) -> BackupSet | None:
-        backups = self.list()
-        today = datetime.now(UTC).date()
-        if backups and datetime.fromisoformat(backups[0].created_at).date() >= today:
-            return None
-        return self.create()
+        with self._create_lock:
+            today = datetime.now(UTC).date()
+            if any(
+                datetime.fromisoformat(backup.created_at).date() >= today for backup in self.list()
+            ):
+                return None
+            return self._create(backup_id=None)
 
     def create(self, *, backup_id: str | None = None) -> BackupSet:
         with self._create_lock:
@@ -121,7 +130,7 @@ class BackupManager:
             raise ValidationError("Backup ID is invalid")
         destination = self.backup_root / backup_id
         if destination.exists():
-            self.verify(backup_id)
+            self._verify(backup_id)
             return self.get(backup_id)
         staging = Path(tempfile.mkdtemp(prefix=".sangam-backup-", dir=self.backup_root))
         try:
@@ -141,7 +150,7 @@ class BackupManager:
             self._archive_workspace(captured_root, workspace_path)
             shutil.rmtree(captured_root)
 
-            with sqlite3.connect(database_path) as snapshot:
+            with closing(sqlite3.connect(database_path)) as snapshot:
                 document_count = snapshot.execute(
                     "SELECT count(*) FROM documents WHERE deleted = 0"
                 ).fetchone()[0]
@@ -154,23 +163,18 @@ class BackupManager:
                 revision_count=revision_count,
                 artifacts=[_artifact(database_path), _artifact(workspace_path)],
             )
-            _write_manifest(staging / "manifest.json", backup)
+            verification = self._verify_artifacts(staging, backup)
+            _write_manifest(
+                staging / "manifest.json",
+                backup.model_copy(update={"verified_at": verification.verified_at}),
+            )
             os.replace(staging, destination)
-            try:
-                backup_directory = os.open(self.backup_root, os.O_RDONLY)
-                try:
-                    os.fsync(backup_directory)
-                finally:
-                    os.close(backup_directory)
-            except OSError:
-                pass
-            self.verify(backup_id)
-            self._apply_retention()
-            return self.get(backup_id)
         except Exception:
             shutil.rmtree(staging, ignore_errors=True)
-            shutil.rmtree(destination, ignore_errors=True)
             raise
+        self._fsync_backup_root()
+        self._apply_retention(created=backup_id)
+        return self.get(backup_id)
 
     @staticmethod
     def _snapshot_database(source: sqlite3.Connection, destination: Path) -> None:
@@ -228,8 +232,20 @@ class BackupManager:
         return backup
 
     def verify(self, backup_id: str) -> BackupVerification:
+        with self._create_lock:
+            return self._verify(backup_id)
+
+    def _verify(self, backup_id: str) -> BackupVerification:
         backup = self.get(backup_id)
         backup_dir = self._backup_dir(backup_id)
+        verification = self._verify_artifacts(backup_dir, backup)
+        updated = backup.model_copy(update={"verified_at": verification.verified_at})
+        _write_manifest(backup_dir / "manifest.json", updated)
+        return verification
+
+    @staticmethod
+    def _verify_artifacts(backup_dir: Path, backup: BackupSet) -> BackupVerification:
+        """Check one set's files against its manifest, wherever the set is stored."""
         artifact_names = {artifact.name for artifact in backup.artifacts}
         if artifact_names != _ARTIFACT_NAMES or len(backup.artifacts) != len(_ARTIFACT_NAMES):
             raise ValidationError("Backup manifest has an invalid artifact inventory")
@@ -242,7 +258,7 @@ class BackupManager:
             if _sha256(path) != artifact.sha256:
                 raise ValidationError(f"Backup artifact checksum failed: {artifact.name}")
 
-        with sqlite3.connect(backup_dir / "database.sqlite3") as snapshot:
+        with closing(sqlite3.connect(backup_dir / "database.sqlite3")) as snapshot:
             snapshot.row_factory = sqlite3.Row
             integrity = snapshot.execute("PRAGMA integrity_check").fetchone()[0]
             materialized = snapshot.execute(
@@ -303,20 +319,20 @@ class BackupManager:
                     details={"document_id": document["document_id"], "path": document["path"]},
                 )
 
-        verified_at = utc_now()
-        verified = BackupVerification(
-            backup_id=backup_id,
+        return BackupVerification(
+            backup_id=backup.backup_id,
             valid=True,
             database_integrity=integrity,
             workspace_members=member_count,
-            verified_at=verified_at,
+            verified_at=utc_now(),
         )
-        updated = backup.model_copy(update={"verified_at": verified_at})
-        _write_manifest(backup_dir / "manifest.json", updated)
-        return verified
 
     def restore_to(self, backup_id: str, *, database_path: Path, workspace_root: Path) -> None:
-        self.verify(backup_id)
+        with self._create_lock:
+            self._restore_to(backup_id, database_path=database_path, workspace_root=workspace_root)
+
+    def _restore_to(self, backup_id: str, *, database_path: Path, workspace_root: Path) -> None:
+        self._verify(backup_id)
         if database_path.exists() or (workspace_root.exists() and any(workspace_root.iterdir())):
             raise ValidationError("Restore targets must be empty and Sangam must be stopped")
         backup_dir = self._backup_dir(backup_id)
@@ -353,9 +369,11 @@ class BackupManager:
             raise NotFoundError(f"Backup not found: {backup_id}")
         return self.backup_root / backup_id
 
-    def _apply_retention(self) -> None:
+    def _apply_retention(self, *, created: str) -> None:
+        """Prune the oldest sets, never the one just created under an older retained ID."""
+        others = [backup for backup in self.list() if backup.backup_id != created]
         removed = False
-        for backup in self.list()[self.retention_count :]:
+        for backup in others[max(0, self.retention_count - 1) :]:
             shutil.rmtree(self.backup_root / backup.backup_id)
             removed = True
         if removed:

@@ -69,10 +69,17 @@ class BoundedThreadRunner:
                     await cond.wait()
                 if self._shutting_down:
                     raise ServiceUnavailableError("Chat persistence is shutting down")
-                self._active_workers += 1
             finally:
                 self._waiting_count -= 1
+            future = self._start(func, *args)
+        return await asyncio.wrap_future(future)
 
+    def _start(self, func: Callable[..., T], *args: Any) -> concurrent.futures.Future[T]:
+        """Take a worker slot and submit in one step. The caller holds the condition.
+
+        No await separates the two, so a cancelled caller cannot leak the slot.
+        """
+        cond = self._get_cond()
         loop = asyncio.get_running_loop()
 
         def on_done(f: concurrent.futures.Future[Any]) -> None:
@@ -92,23 +99,16 @@ class BoundedThreadRunner:
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(_cleanup)
 
-        async with cond:
-            if self._shutting_down:
-                self._active_workers = max(0, self._active_workers - 1)
-                cond.notify_all()
-                raise ServiceUnavailableError("Chat persistence is shutting down")
-
-            try:
-                fut = self._executor.submit(func, *args)
-            except Exception:
-                self._active_workers = max(0, self._active_workers - 1)
-                cond.notify_all()
-                raise
-
-            self._active_futures.add(fut)
-            fut.add_done_callback(on_done)
-
-        return await asyncio.wrap_future(fut)
+        self._active_workers += 1
+        try:
+            future = self._executor.submit(func, *args)
+        except BaseException:
+            self._active_workers -= 1
+            cond.notify_all()
+            raise
+        self._active_futures.add(future)
+        future.add_done_callback(on_done)
+        return future
 
     async def close(self, timeout: float = 35.0) -> None:  # noqa: ASYNC109
         cond = self._get_cond()

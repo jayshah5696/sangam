@@ -29,6 +29,15 @@ def usable_zone(name: str | None) -> ZoneInfo | None:
         return None
 
 
+def require_run_not_cancelled(connection: sqlite3.Connection, run_id: str) -> None:
+    """Refuse a reviewable change from a cancelled run, inside the writing transaction."""
+    row = connection.execute(
+        "SELECT cancel_requested_at FROM chat_runs WHERE run_id = ?", (run_id,)
+    ).fetchone()
+    if row is not None and row["cancel_requested_at"] is not None:
+        raise ValidationError("The chat run was cancelled before this change was requested")
+
+
 @dataclass(frozen=True)
 class TurnContextRecord:
     context_id: str
@@ -54,6 +63,7 @@ class ChatEvidenceRepository:
     def __init__(self, database: Database, workspace: WorkspaceAccessService) -> None:
         self.database = database
         self.workspace = workspace
+        self.opened_at = utc_now()
 
     def create_turn_context(
         self,
@@ -175,11 +185,11 @@ class ChatEvidenceRepository:
         model_ref: str,
         capability_manifest: tuple[dict[str, object], ...],
     ) -> TurnContextRecord:
-        existing = self.context_for_item(principal, user_item_id)
-        if existing is not None:
-            return existing
         manifest_json = json.dumps(capability_manifest, sort_keys=True, separators=(",", ":"))
         with self.database.transaction() as connection:
+            existing = self.context_for_item(principal, user_item_id)
+            if existing is not None:
+                return existing
             row = connection.execute(
                 "SELECT actor_id, user_item_id FROM chat_turn_contexts WHERE context_id = ?",
                 (context_id,),
@@ -246,17 +256,22 @@ class ChatEvidenceRepository:
         provider_correlation_id: str | None = None,
         error_class: str | None = None,
     ) -> None:
+        """Settle a running run once. A completed run the owner cancelled is cancelled."""
         if status not in {"completed", "failed", "cancelled"}:
             raise ValueError("Unsupported chat run completion status")
         with self.database.transaction() as connection:
             connection.execute(
                 """
                 UPDATE chat_runs
-                SET status = ?, input_tokens = ?, output_tokens = ?,
+                SET status = CASE
+                        WHEN ? = 'completed' AND cancel_requested_at IS NOT NULL
+                        THEN 'cancelled' ELSE ? END,
+                    input_tokens = ?, output_tokens = ?,
                     provider_correlation_id = ?, error_class = ?, completed_at = ?
-                WHERE run_id = ?
+                WHERE run_id = ? AND status = 'running'
                 """,
                 (
+                    status,
                     status,
                     input_tokens,
                     output_tokens,
@@ -267,23 +282,48 @@ class ChatEvidenceRepository:
                 ),
             )
 
+    def recover_interrupted_runs(self) -> int:
+        """Fail runs that an earlier server process left running.
+
+        Only runs older than this repository qualify, because background work may
+        already have started new ones while the server is starting.
+        """
+        with self.database.transaction() as connection:
+            return connection.execute(
+                """
+                UPDATE chat_runs
+                SET status = 'failed', error_class = 'server_interrupted', completed_at = ?
+                WHERE status = 'running' AND started_at < ?
+                """,
+                (utc_now(), self.opened_at),
+            ).rowcount
+
     def request_cancel(
         self,
         principal: Principal,
         *,
         thread_id: str,
         cancellable_run_ids: set[str] | None = None,
+        run_id: str | None = None,
     ) -> str | None:
-        """Persist cancellation for the newest run owned by this principal.
+        """Persist cancellation for one run, or the newest run owned by this principal.
 
         The run's effects belong to ChatEffectService; use SangamChatServer.cancel_run
         to cancel both together.
         """
         with self.database.transaction() as connection:
-            if cancellable_run_ids:
+            if run_id is not None:
+                clause = "r.run_id = ?"
+                params: list[object] = [
+                    thread_id,
+                    principal.actor_id,
+                    int(principal.administrator),
+                    run_id,
+                ]
+            elif cancellable_run_ids:
                 placeholders = ",".join("?" for _ in cancellable_run_ids)
                 clause = f"r.status = 'running' OR r.run_id IN ({placeholders})"
-                params: list[object] = [
+                params = [
                     thread_id,
                     principal.actor_id,
                     int(principal.administrator),
@@ -309,8 +349,8 @@ class ChatEvidenceRepository:
                 "WHERE run_id = ?",
                 (utc_now(), row["run_id"]),
             )
-            run_id: str = row["run_id"]
-            return run_id
+            cancelled: str = row["run_id"]
+            return cancelled
 
     def cancel_requested(self, run_id: str) -> bool:
         with self.database.connection() as connection:

@@ -50,6 +50,14 @@ def _hash_file(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def _hash_present_file(path: Path) -> str | None:
+    """Hash a scanned file, or return None when it left the workspace mid-scan."""
+    try:
+        return _hash_file(path)
+    except FileNotFoundError:
+        return None
+
+
 @lru_cache(maxsize=1024)
 def _hash_unchanged_file(path: Path, identity: tuple[int, ...]) -> str:
     """Cache one hash per file identity; any write or replacement changes the identity."""
@@ -284,10 +292,23 @@ class DiskWorkspaceFilesystem:
             os.link(source, destination)
         except FileExistsError as error:
             raise InvalidPathError("Destination document path already exists on disk") from error
-        source.unlink()
+        self._discard_original(source, replacement=destination)
         self._fsync_directory(destination.parent)
         if source.parent != destination.parent and source.parent.exists():
             self._fsync_directory(source.parent)
+
+    def _discard_original(self, original: Path, *, replacement: Path) -> None:
+        """Finish a copy-then-remove step, leaving exactly one copy on either outcome.
+
+        If the original cannot be removed, the operation did not happen: the new
+        copy is withdrawn so a failed step never leaves live and trash bytes together.
+        """
+        try:
+            original.unlink(missing_ok=True)
+        except OSError:
+            replacement.unlink(missing_ok=True)
+            self._fsync_directory(replacement.parent)
+            raise
 
     @property
     def _trash_root(self) -> Path:
@@ -348,7 +369,7 @@ class DiskWorkspaceFilesystem:
             self._fsync_directory(self._trash_root)
         finally:
             temporary.unlink(missing_ok=True)
-        source.unlink()
+        self._discard_original(source, replacement=target)
         self._fsync_directory(source.parent)
 
     def restore_trash_document(
@@ -397,7 +418,7 @@ class DiskWorkspaceFilesystem:
             self._fsync_directory(destination.parent)
         finally:
             temporary.unlink(missing_ok=True)
-        retained.unlink(missing_ok=True)
+        self._discard_original(retained, replacement=destination)
         self._fsync_directory(self._trash_root)
 
     def has_trashed_document(self, document_id: str) -> bool:
@@ -423,7 +444,8 @@ class DiskWorkspaceFilesystem:
             relative = file_path.relative_to(root).as_posix()
             files[relative] = file_path
         with ThreadPoolExecutor() as executor:
-            return dict(zip(files, executor.map(_hash_file, files.values()), strict=True))
+            hashes = zip(files, executor.map(_hash_present_file, files.values()), strict=True)
+            return {path: digest for path, digest in hashes if digest is not None}
 
     def scan_markdown(self) -> dict[str, str]:
         """Compatibility alias for older clients; Phase 4 scans every text document."""
@@ -433,7 +455,8 @@ class DiskWorkspaceFilesystem:
         return self._document_path(path).is_file()
 
     def read_document(self, path: str) -> str:
-        return self._document_path(path).read_text(encoding="utf-8")
+        """Read text exactly as stored, so its hash matches the file's own bytes."""
+        return self._document_path(path).read_bytes().decode("utf-8")
 
     def read_binary(self, path: str) -> bytes:
         return self._document_path(path).read_bytes()
@@ -478,7 +501,10 @@ class DiskWorkspaceFilesystem:
         return document.stem.replace("-", " ").strip().title() or document.name
 
     def create_folder(self, path: str) -> None:
-        self._folder_path(path).mkdir(parents=True, exist_ok=True)
+        try:
+            self._folder_path(path).mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError) as error:
+            raise InvalidPathError("A workspace file already exists at that folder path") from error
 
     def rename_folder(self, source_path: str, destination_path: str) -> None:
         source = self._folder_path(source_path)

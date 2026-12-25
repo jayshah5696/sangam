@@ -292,3 +292,43 @@ describe('ChatEffectTray component behavior', () => {
     expect(onLoadMore).toHaveBeenCalledOnce()
   })
 })
+
+describe('ChatEffectTray thread and timer lifecycle', () => {
+  const tray = (threadId: string, effects: ChatEffect[]) => (
+    <ChatEffectTray
+      threadId={threadId}
+      attentionEffects={effects}
+      resumingEffectId={null}
+      resumeErrorIds={new Set()}
+      dismissingEffectId={null}
+      onResume={vi.fn()}
+      onDismiss={vi.fn()}
+    />
+  )
+
+  it('closes the history when another thread opens', () => {
+    const completed = [makeEffect({ status: 'completed', failure: null })]
+    const view = render(tray('thread_1', completed))
+    const history = () => {
+      const details = view.container.querySelector('details')
+      if (!details) throw new Error('No history section')
+      return details
+    }
+    history().open = true
+    view.rerender(tray('thread_1', completed))
+    expect(history().open).toBe(true)
+    view.rerender(tray('thread_2', completed))
+    expect(history().open).toBe(false)
+  })
+
+  it('drops the pending focus move when it unmounts', () => {
+    vi.useFakeTimers()
+    const view = render(tray('thread_1', [makeEffect({})]))
+    fireEvent.click(screen.getByRole('button', { name: /Attention required/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(vi.getTimerCount()).toBe(1)
+    view.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
+  })
+})

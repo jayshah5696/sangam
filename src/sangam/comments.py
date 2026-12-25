@@ -56,13 +56,6 @@ class DocumentCommentService:
         if not request.body.strip():
             raise ValidationError("Comment body cannot be blank")
 
-        self.documents.get_document(document_id)
-        revision = self.documents.get_revision(document_id, request.revision_id)
-        if revision.document_id != document_id:
-            raise ValidationError(
-                f"Revision {request.revision_id} does not belong to document {document_id}"
-            )
-
         with self.database.transaction() as connection:
             self.actors.require_known(connection, actor_id)
 
@@ -89,6 +82,9 @@ class DocumentCommentService:
                     if existing:
                         return existing
 
+            if self._live_content_type(connection, document_id) == "application/pdf":
+                raise ValidationError("PDF passages use annotations, not comments")
+            self.documents.get_revision(document_id, request.revision_id)
             comment_id = f"cmt_{uuid.uuid4().hex[:16]}"
             now = utc_now()
             connection.execute(
@@ -140,6 +136,18 @@ class DocumentCommentService:
                 version=1,
             )
 
+    @staticmethod
+    def _live_content_type(connection: sqlite3.Connection, document_id: str) -> str:
+        """Read a document's type inside the committing transaction, refusing a trashed one."""
+        row = connection.execute(
+            "SELECT content_type FROM documents WHERE document_id = ? AND deleted = 0",
+            (document_id,),
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(f"Document not found: {document_id}")
+        content_type: str = row["content_type"]
+        return content_type
+
     def list_comments(
         self,
         document_id: str,
@@ -187,6 +195,12 @@ class DocumentCommentService:
         expected_version: int,
         actor_id: str,
     ) -> DocumentComment:
+        """Resolve or reopen a comment at an expected version.
+
+        Resolving a resolved comment changes nothing, so the first resolution time
+        stands. Keeping an open comment open still takes a version, because it is a
+        decision that a concurrent resolve of the same version must not override.
+        """
         with self.database.transaction() as connection:
             self.actors.require_known(connection, actor_id)
             row = connection.execute(
@@ -200,6 +214,7 @@ class DocumentCommentService:
             ).fetchone()
             if row is None:
                 raise NotFoundError(f"Comment not found: {comment_id}")
+            self._live_content_type(connection, row["document_id"])
 
             current_version = row["version"]
             if current_version != expected_version:
@@ -211,6 +226,9 @@ class DocumentCommentService:
                         "expected_version": expected_version,
                     },
                 )
+
+            if resolved and row["resolved_at"] is not None:
+                return self._row_to_comment(row)
 
             next_version = current_version + 1
             now = utc_now()

@@ -28,10 +28,15 @@ authority.
 - **Pause and Resume:** Pauses queued or in-progress work until resumed.
 - **Stop:** Permanently stops the assignment.
 
-An in-flight model call can finish after a pause or stop request. Its token
-usage is still recorded, while output writes wait for resume or are suppressed
-after stop. Output already committed before a control request remains visible.
-Stopped and budget-exhausted assignments cannot be resumed.
+An in-flight model call can finish after a pause or stop request. Sangam records
+its token usage but drops its output, and resuming the review starts a fresh
+attempt. If you resume a project review before that call finishes, the review
+keeps the output. Output already committed before a control request remains
+visible. Stopped and budget-exhausted assignments cannot be resumed.
+
+A child assignment adds its token and budget totals to its parent when it
+completes. If you steer it and it completes again, it adds only the usage since
+its last completion.
 
 ### Bounds and restart recovery
 

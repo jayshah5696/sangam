@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import sys
 from pathlib import Path
@@ -10,6 +11,9 @@ if sys.platform == "win32":
     import msvcrt
 else:
     import fcntl
+
+
+logger = logging.getLogger(__name__)
 
 
 class StorageOwnershipError(RuntimeError):
@@ -24,6 +28,7 @@ class StorageOwnership:
 
     def __init__(self, resources: tuple[Path, ...]) -> None:
         self._descriptors: list[int] = []
+        self._retained = False
         identities = sorted({path.expanduser().resolve() for path in resources}, key=str)
         try:
             for identity in identities:
@@ -56,12 +61,20 @@ class StorageOwnership:
         self._descriptors.append(descriptor)
 
     def close(self) -> None:
+        """Release every lock, unless the process must keep them until it exits."""
+        if self._retained:
+            return
         while self._descriptors:
-            os.close(self._descriptors.pop())
+            try:
+                os.close(self._descriptors.pop())
+            except OSError:
+                logger.warning("A storage ownership lock did not close cleanly", exc_info=True)
 
     def retain_until_process_exit(self) -> None:
         """Keep locks held when shutdown cannot prove all storage writers have stopped."""
-        _process_lifetime_ownerships.append(self)
+        if not self._retained:
+            self._retained = True
+            _process_lifetime_ownerships.append(self)
 
     def __enter__(self) -> StorageOwnership:
         return self
