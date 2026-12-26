@@ -1,9 +1,10 @@
 # Release checklist
 
 This is the required evidence ledger for every Sangam release. A tag is a release
-request, not proof that the release is usable. Do not create the tag until all
-pre-tag items are checked, and do not deploy until the tag workflow and manual
-production gates pass.
+request, not proof that the release is usable. Complete the candidate identity
+checks before creating the tag. Complete the tag workflow checks, backup and
+upgrade proof, and manual production gates before deploying to the hosted
+instance.
 
 ## Candidate identity
 
@@ -24,24 +25,6 @@ fix. Unfixed findings remain visible in the job log and must be assessed as rele
 risk; they do not make the release gate impossible to satisfy. Python runtime and
 pnpm dependency audits use their blocking production-dependency policies before the
 container scan.
-
-## Backup and upgrade proof
-
-- [ ] A fresh paired database/workspace backup was created and verified on the
-  real deployment.
-- [ ] The verified set was copied to a separate failure domain and its checksum
-  was checked there.
-- [ ] The upgrade was rehearsed against a restored copy of production data.
-- [ ] The restore drill in [Backups, upgrades, and rollback](./backups.md)
-  passed, including PDFs, search, history, publications, imports, chat, and a clean
-  reconciliation scan.
-- [ ] The previous image digest and pre-upgrade backup ID are recorded in the
-  deployment log.
-
-Sangam's verification proves the local snapshot's database integrity, archive
-safety, checksums, and database/workspace agreement. It does not replicate or
-encrypt that set and cannot prove an off-host copy exists; the operator must attach
-separate copy and restore evidence.
 
 ## Tag workflow evidence
 
@@ -77,6 +60,27 @@ gh attestation verify oci://ghcr.io/jayshah5696/sangam@sha256:DIGEST \
   --repo jayshah5696/sangam
 sha256sum --check SHA256SUMS
 ```
+
+## Backup and upgrade proof (before hosted upgrade)
+
+Complete these checks before upgrading the hosted deployment; they do not block
+creating the release tag.
+
+- [ ] A fresh paired database/workspace backup was created and verified on the
+  real deployment.
+- [ ] The verified set was copied to a separate failure domain and its checksum
+  was checked there.
+- [ ] The upgrade was rehearsed against a restored copy of production data.
+- [ ] The restore drill in [Backups, upgrades, and rollback](./backups.md)
+  passed, including PDFs, search, history, publications, imports, chat, and a clean
+  reconciliation scan.
+- [ ] The previous image digest and pre-upgrade backup ID are recorded in the
+  deployment log.
+
+Sangam's verification proves the local snapshot's database integrity, archive
+safety, checksums, and database/workspace agreement. It does not replicate or
+encrypt that set and cannot prove an off-host copy exists; the operator must attach
+separate copy and restore evidence.
 
 ## Production acceptance
 
