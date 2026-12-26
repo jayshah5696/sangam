@@ -212,7 +212,6 @@ describe('FileExplorerPanel', () => {
         }),
       )
       expect(client.getQueryState(queryKeys.documents.tree)?.fetchStatus).toBe('fetching')
-      expect(client.getQueryData(queryKeys.document.detail('doc-2'))).toEqual(created)
       await act(async () => finish())
       expect((await screen.findByRole('treeitem', { name: 'plan.md' })).getAttribute('aria-selected')).toBe(
         'true',

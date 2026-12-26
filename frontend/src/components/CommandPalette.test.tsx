@@ -53,7 +53,6 @@ it('opens a new document while the document list refreshes, even when the refres
     }),
   )
   expect(state.openForWriting).toHaveBeenCalledExactlyOnceWith(created)
-  expect(client.getQueryData(queryKeys.document.detail('new'))).toEqual(created)
   expect(listDocuments).toHaveBeenCalledTimes(2)
   expect(client.isFetching()).toBe(1)
   await act(async () => fail(new Error('offline')))

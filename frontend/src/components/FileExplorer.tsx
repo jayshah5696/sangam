@@ -172,9 +172,9 @@ export function FileExplorerPanel() {
       setCreateMode(null)
       setCreatePath('')
       setError(null)
-      if (!result.document) await refresh()
+      const refreshed = refresh()
+      if (!result.document) await refreshed
       else {
-        adoptDocumentInCache(queryClient, result.document)
         sessions.openForWriting(result.document)
         workbench.ensureDocumentOpen(
           result.document.document_id,
