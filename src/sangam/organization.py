@@ -338,6 +338,22 @@ class WorkspaceOrganizationService:
                 self._sync_folder_manifests(folder_path)
                 return result
 
+    def find_folder(self, folder_id: str) -> Folder | None:
+        """Read one folder with its tags and live document count, or None if it is gone."""
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM folders WHERE folder_id = ?", (folder_id,)
+            ).fetchone()
+            return None if row is None else self._folder_from_row(connection, row)
+
+    def find_folder_id(self, path: str) -> str | None:
+        """Return the folder at exactly this normalized path, or None."""
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT folder_id FROM folders WHERE path = ?", (path,)
+            ).fetchone()
+        return None if row is None else row["folder_id"]
+
     def _folder_path(self, folder_id: str) -> str:
         """Read a folder's path inside a generation, where no other move can change it."""
         with self.database.connection() as connection:

@@ -545,37 +545,35 @@ class OrganizationAccess(FolderAccess):
         self, principal: Principal, plan: ApplyOrganizationPlan
     ) -> None:
         """Refuse a plan whose operations could not all start from the current state."""
-        stored = self.documents.list_documents(include_deleted=True)
-        documents = {item.document_id: item for item in stored if not item.deleted}
-        trashed_paths = {item.path: item.document_id for item in stored if item.deleted}
-        folders = {item.folder_id: item for item in self.organization.list_folders()}
         tag_ids = {item.tag_id for item in self.organization.list_tags()}
-        existing_document_paths = {
-            item.path: item.document_id for item in documents.values() if item.path
-        }
-        existing_folder_paths = {item.path: item.folder_id for item in folders.values()}
         planned_destinations: set[str] = set()
 
         def require_free(destination: str, document_id: str | None = None) -> None:
             """Refuse a path held by another document, even a trashed one, or by a folder."""
-            if existing_document_paths.get(destination, document_id) != document_id:
+            holder = self.documents.find_path_holder(destination)
+            if holder is not None and holder.document_id != document_id:
+                if holder.deleted:
+                    raise ConflictError(f"A document in Trash still holds that path: {destination}")
                 raise ConflictError(f"Destination document already exists: {destination}")
-            if trashed_paths.get(destination, document_id) != document_id:
-                raise ConflictError(f"A document in Trash still holds that path: {destination}")
-            if destination in existing_folder_paths:
+            if self.organization.find_folder_id(destination) is not None:
                 raise ConflictError(f"Destination folder already exists: {destination}")
+
+        def require_no_live_document(folder_path: str) -> None:
+            """Refuse a folder path held by a live document; Trash does not block folders."""
+            holder = self.documents.find_path_holder(folder_path)
+            if holder is not None and not holder.deleted:
+                raise ConflictError(f"Destination document already exists: {folder_path}")
 
         for operation in plan.operations:
             if isinstance(operation, OrganizationCreateFolder):
                 normalized_folder = self.organization.normalize_folder_path(operation.path)
                 self.policy.require(principal, Capability.CREATE, normalized_folder)
-                if normalized_folder in existing_folder_paths:
+                if self.organization.find_folder_id(normalized_folder) is not None:
                     raise ConflictError(f"Destination folder already exists: {normalized_folder}")
-                if normalized_folder in existing_document_paths:
-                    raise ConflictError(f"Destination document already exists: {normalized_folder}")
+                require_no_live_document(normalized_folder)
                 destination = normalized_folder
             elif isinstance(operation, OrganizationMoveDocument):
-                document = documents.get(operation.document_id)
+                document = self.documents.find_document_summary(operation.document_id)
                 if document is None or document.deleted:
                     raise ConflictError(f"Document no longer exists: {operation.document_id}")
                 if document.path != operation.expected_source_path:
@@ -605,7 +603,7 @@ class OrganizationAccess(FolderAccess):
                 require_free(normalized_destination, operation.document_id)
                 destination = normalized_destination
             elif isinstance(operation, OrganizationMaterializeDocument):
-                document = documents.get(operation.document_id)
+                document = self.documents.find_document_summary(operation.document_id)
                 if document is None or document.deleted:
                     raise ConflictError(f"Document no longer exists: {operation.document_id}")
                 if document.path is not None:
@@ -635,7 +633,7 @@ class OrganizationAccess(FolderAccess):
                 require_free(normalized_destination, operation.document_id)
                 destination = normalized_destination
             elif isinstance(operation, OrganizationTrashDocument):
-                document = documents.get(operation.document_id)
+                document = self.documents.find_document_summary(operation.document_id)
                 if document is None or document.deleted:
                     raise ConflictError(f"Document no longer exists: {operation.document_id}")
                 if document.path != operation.expected_source_path:
@@ -702,7 +700,7 @@ class OrganizationAccess(FolderAccess):
                     require_free(document.path, operation.document_id)
                     destination = document.path
             elif isinstance(operation, OrganizationDuplicateDocument):
-                document = documents.get(operation.document_id)
+                document = self.documents.find_document_summary(operation.document_id)
                 if document is None or document.deleted:
                     raise ConflictError(f"Document no longer exists: {operation.document_id}")
                 if document.current_revision_id != operation.expected_revision_id:
@@ -722,7 +720,7 @@ class OrganizationAccess(FolderAccess):
                     require_free(destination)
                 self.policy.require(principal, Capability.CREATE, destination or None)
             elif isinstance(operation, OrganizationMoveFolder):
-                folder = folders.get(operation.folder_id)
+                folder = self.organization.find_folder(operation.folder_id)
                 if folder is None:
                     raise ConflictError(f"Folder no longer exists: {operation.folder_id}")
                 if folder.path != operation.expected_source_path:
@@ -747,19 +745,16 @@ class OrganizationAccess(FolderAccess):
                     raise ValidationError("A folder cannot be moved inside itself")
                 self.policy.require(principal, Capability.MOVE, folder.path)
                 self.policy.require(principal, Capability.MOVE, normalized_destination)
-                owner = existing_folder_paths.get(normalized_destination)
+                owner = self.organization.find_folder_id(normalized_destination)
                 if owner is not None and owner != operation.folder_id:
                     raise ConflictError(
                         f"Destination folder already exists: {normalized_destination}"
                     )
-                if normalized_destination in existing_document_paths:
-                    raise ConflictError(
-                        f"Destination document already exists: {normalized_destination}"
-                    )
+                require_no_live_document(normalized_destination)
                 destination = normalized_destination
             elif isinstance(operation, OrganizationUpdateDocumentMetadata):
-                document = documents.get(operation.document_id)
-                if document is None:
+                document = self.documents.find_document_summary(operation.document_id)
+                if document is None or document.deleted:
                     raise ConflictError(f"Document no longer exists: {operation.document_id}")
                 if document.metadata_version != operation.expected_metadata_version:
                     raise ConflictError("Document metadata changed")
@@ -778,7 +773,7 @@ class OrganizationAccess(FolderAccess):
                 self.policy.require(principal, Capability.TAG, document.path)
                 destination = ""
             elif isinstance(operation, OrganizationUpdateFolderMetadata):
-                folder = folders.get(operation.folder_id)
+                folder = self.organization.find_folder(operation.folder_id)
                 if folder is None:
                     raise ConflictError(f"Folder no longer exists: {operation.folder_id}")
                 if folder.metadata_version != operation.expected_metadata_version:
