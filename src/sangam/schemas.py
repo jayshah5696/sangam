@@ -1140,6 +1140,9 @@ class ChatProposalSummary(BaseModel):
     created_at: str
 
 
+ChatProposalStatus = Literal["pending", "applied", "stale", "dismissed"]
+
+
 class ChatProposal(BaseModel):
     proposal_id: str
     thread_id: str | None
@@ -1147,7 +1150,7 @@ class ChatProposal(BaseModel):
     expected_revision_id: str
     content: str
     summary: str | None
-    status: Literal["pending", "applied", "stale", "dismissed"]
+    status: ChatProposalStatus
     applied_revision_id: str | None
     created_at: str
     applied_at: str | None

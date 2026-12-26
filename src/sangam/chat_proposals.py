@@ -36,6 +36,7 @@ from sangam.schemas import (
     ChatProposalCitation,
     ChatProposalEvidence,
     ChatProposalSource,
+    ChatProposalStatus,
     ChatProposalSummary,
     UpdateDocument,
 )
@@ -168,6 +169,7 @@ class ChatProposalRepository:
         limit: int | None = None,
         offset: int = 0,
         path_prefixes: tuple[str, ...] | None = None,
+        statuses: tuple[ChatProposalStatus, ...] = (),
     ) -> list[ChatProposal]:
         rows = self._list_rows(
             principal,
@@ -177,6 +179,7 @@ class ChatProposalRepository:
             offset=offset,
             path_prefixes=path_prefixes,
             metadata_only=False,
+            statuses=statuses,
         )
         return [_proposal_from_row(row) for row in rows]
 
@@ -211,6 +214,7 @@ class ChatProposalRepository:
         offset: int,
         path_prefixes: tuple[str, ...] | None,
         metadata_only: bool,
+        statuses: tuple[ChatProposalStatus, ...] = (),
     ) -> list[sqlite3.Row]:
         clauses = ["(proposal.owner_actor_id = ? OR ?)"]
         params: list[object] = [
@@ -223,6 +227,9 @@ class ChatProposalRepository:
         if document_id:
             clauses.append("proposal.document_id = ?")
             params.append(document_id)
+        if statuses:
+            clauses.append(f"proposal.status IN ({', '.join('?' for _ in statuses)})")
+            params.extend(statuses)
         add_document_path_filter(clauses, params, path_prefixes)
         pagination = ""
         if limit is not None:
@@ -844,19 +851,25 @@ class ChatProposalService:
         document_id: str | None,
         limit: int | None = None,
         offset: int = 0,
+        statuses: tuple[ChatProposalStatus, ...] = (),
     ) -> list[ChatProposal]:
-        principal = self.identity.reauthorize(principal)
-        return [
-            self._visible_evidence(principal, proposal)
-            for proposal in self.repository.list_owned(
-                principal,
-                thread_id=thread_id,
-                document_id=document_id,
-                limit=limit,
-                offset=offset,
-                path_prefixes=self.workspace.policy.allowed_prefixes(principal, Capability.READ),
-            )
-        ]
+        """List proposals with their evidence re-checked; no statuses means every status."""
+        with self.repository.database.session():
+            principal = self.identity.reauthorize(principal)
+            return [
+                self._visible_evidence(principal, proposal)
+                for proposal in self.repository.list_owned(
+                    principal,
+                    thread_id=thread_id,
+                    document_id=document_id,
+                    limit=limit,
+                    offset=offset,
+                    path_prefixes=self.workspace.policy.allowed_prefixes(
+                        principal, Capability.READ
+                    ),
+                    statuses=statuses,
+                )
+            ]
 
     def get(self, principal: Principal, proposal_id: str) -> ChatProposal:
         principal = self.identity.reauthorize(principal)

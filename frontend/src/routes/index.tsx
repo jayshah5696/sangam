@@ -83,7 +83,7 @@ function Welcome() {
   })
   const suggestions = useQuery({
     queryKey: queryKeys.chat.workspaceReviewProposals,
-    queryFn: () => api.listChatProposals(),
+    queryFn: () => api.listOpenChatProposals(),
   })
   const toReview = (suggestions.data ?? []).filter(
     (p) => p.status === 'pending' || p.status === 'stale',

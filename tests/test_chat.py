@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from types import SimpleNamespace
@@ -33,6 +34,7 @@ from sangam.chat import _AGENT_INSTRUCTIONS, _durable_effect_tool_behavior
 from sangam.chat_capabilities import CAPABILITIES, ProposeUpdateInput, WorkspaceSearchInput
 from sangam.chat_context import ChatRequestContext
 from sangam.config import Settings
+from sangam.db import Database
 from sangam.errors import ValidationError
 from sangam.security import Principal
 
@@ -1739,6 +1741,108 @@ def create_test_run(
         model_ref="openrouter::openai/gpt-5.4-nano",
         capability_manifest=manifest,
     )
+
+
+def _sourced_proposals(client: TestClient, count: int) -> tuple[str, list[str]]:
+    """Create proposals that each have their own run and one retrieved source."""
+    document = client.post(
+        "/api/v1/documents",
+        json={"title": "Target", "content": "Original", "path": "target.md"},
+        headers=headers("proposal-list-target"),
+    ).json()
+    source = client.post(
+        "/api/v1/documents",
+        json={"title": "Source", "content": "Evidence", "path": "source.md"},
+        headers=headers("proposal-list-source"),
+    ).json()
+    principal = _proposal_principal("proposal-list")
+    chat = client.app.state.services.chat
+    proposal_ids = []
+    for index in range(count):
+        thread_id = create_thread(client, document_id=document["document_id"])
+        run_id = create_test_run(
+            client, principal, thread_id=thread_id, document_id=document["document_id"]
+        )
+        chat.evidence.record_run_source(
+            run_id=run_id,
+            document_id=source["document_id"],
+            revision_id=source["current_revision_id"],
+            title=source["title"],
+            path=source["path"],
+        )
+        proposal = chat.proposals.create(
+            principal=principal,
+            document_id=document["document_id"],
+            expected_revision_id=document["current_revision_id"],
+            thread_id=thread_id,
+            content=f"Replacement {index}",
+            summary="Replace the text",
+            run_id=run_id,
+        )
+        proposal_ids.append(proposal.proposal_id)
+    return source["document_id"], proposal_ids
+
+
+def test_listing_proposals_shares_one_connection_and_takes_no_write_lock(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, proposal_ids = _sourced_proposals(client, 4)
+    proposals = client.app.state.services.chat.proposals
+    principal = _proposal_principal("proposal-list-read")
+    statements: list[str] = []
+    connections = []
+    connect = Database.connect
+
+    def traced(database: Database) -> sqlite3.Connection:
+        connection = connect(database)
+        connection.set_trace_callback(statements.append)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(Database, "connect", traced)
+    listed = proposals.list(principal, thread_id=None, document_id=None)
+
+    assert {item.proposal_id for item in listed} == set(proposal_ids)
+    assert all(len(item.sources_retrieved) == 1 for item in listed)
+    assert len(connections) == 1
+    assert not [statement for statement in statements if statement.startswith("BEGIN")]
+
+
+def test_proposal_list_filters_by_status_and_defaults_to_every_status(client: TestClient) -> None:
+    source_id, proposal_ids = _sourced_proposals(client, 4)
+    pending, stale, applied, dismissed = proposal_ids
+    with client.app.state.services.chat.proposals.repository.database.transaction() as connection:
+        for proposal_id, status in (
+            (stale, "stale"),
+            (applied, "applied"),
+            (dismissed, "dismissed"),
+        ):
+            connection.execute(
+                "UPDATE chat_proposals SET status = ? WHERE proposal_id = ?", (status, proposal_id)
+            )
+
+    def listed(*statuses: str) -> list[dict[str, Any]]:
+        response = client.get("/api/v1/chat/proposals", params={"status": list(statuses)})
+        assert response.status_code == 200
+        return response.json()
+
+    everything = listed()
+    assert {item["proposal_id"] for item in everything} == set(proposal_ids)
+    assert listed("pending", "stale") == [
+        item for item in everything if item["status"] in {"pending", "stale"}
+    ]
+    assert [item["proposal_id"] for item in listed("applied")] == [applied]
+    assert client.get("/api/v1/chat/proposals", params={"status": "open"}).status_code == 422
+
+    source = client.get(f"/api/v1/documents/{source_id}").json()
+    deleted = client.request(
+        "DELETE",
+        f"/api/v1/documents/{source_id}",
+        json={"expected_revision_id": source["current_revision_id"]},
+        headers=headers("proposal-list-delete-source"),
+    )
+    assert deleted.status_code == 200
+    assert [item["sources_retrieved"] for item in listed("pending", "stale")] == [[], []]
 
 
 def test_editorial_chat_proposal_lifecycle_and_edited_apply(client: TestClient) -> None:

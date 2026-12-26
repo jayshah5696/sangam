@@ -42,7 +42,7 @@ vi.mock('../api', async (original) => ({
       available_models: [],
       domain_key: 'local-dev',
     }),
-    listChatProposals: async () => [],
+    listOpenChatProposals: async () => [],
     createChatTurnContext: state.createChatTurnContext,
   },
 }))

@@ -783,8 +783,12 @@ export const api = {
       await request(`/chat/connections/${connectionId}/models/refresh`, { method: 'POST' }),
     )
   },
-  async listChatProposals(documentId?: string, threadId?: string): Promise<ChatProposal[]> {
-    const params = new URLSearchParams()
+  /** Lists only proposals that still need a decision: pending or stale. */
+  async listOpenChatProposals(documentId?: string, threadId?: string): Promise<ChatProposal[]> {
+    const params = new URLSearchParams([
+      ['status', 'pending'],
+      ['status', 'stale'],
+    ])
     if (documentId) params.set('document_id', documentId)
     if (threadId) params.set('thread_id', threadId)
     return z.array(chatProposalSchema).parse(await request(`/chat/proposals?${params.toString()}`))
