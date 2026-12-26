@@ -1,29 +1,55 @@
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
-/** Copies `value`. The visible label stays short, so `label` names what is copied. */
-export function CopyButton({ value, label }: { value: string; label: string }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
+const confirmationMs = 2000
+
+/** Copies `value`. The visible content can stay short, so `label` names what is copied. */
+export function CopyButton({
+  value,
+  label,
+  className = 'copy-button',
+  children = 'Copy',
+  copied = 'Copied',
+}: {
+  value: string
+  label: string
+  className?: string
+  children?: ReactNode
+  copied?: ReactNode
+}) {
+  const [result, setResult] = useState<{ value: string; ok: boolean } | null>(null)
+  const current = result?.value === value ? result : null
+  useEffect(() => {
+    if (!result?.ok) return
+    const timer = setTimeout(() => setResult(null), confirmationMs)
+    return () => clearTimeout(timer)
+  }, [result])
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value)
-      setState('copied')
+      setResult({ value, ok: true })
     } catch {
-      setState('failed')
+      setResult({ value, ok: false })
     }
   }
   return (
     <>
-      <button type="button" className="copy-button" aria-label={label} onClick={() => void copy()}>
-        {state === 'copied' ? 'Copied' : 'Copy'}
+      <button
+        type="button"
+        className={className}
+        title={label}
+        aria-label={label}
+        onClick={() => void copy()}
+      >
+        {current?.ok ? copied : children}
       </button>
-      {state === 'copied' && (
+      {current?.ok && (
         <span className="visually-hidden" role="status">
           Copied
         </span>
       )}
-      {state === 'failed' && (
+      {current && !current.ok && (
         <span className="error-text" role="alert">
-          Could not copy. Select the text and copy it.
+          Could not copy
         </span>
       )}
     </>

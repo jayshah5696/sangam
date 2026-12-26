@@ -501,8 +501,8 @@ function TabStrip({
 }) {
   const activeTab = tabs.find((tab) => tab.documentId === activeDocumentId)
   return (
-    <div className="editor-tabbar" role="tablist" aria-label="Open documents">
-      <div className="editor-tabs-scroll">
+    <div className="editor-tabbar">
+      <div className="editor-tabs-scroll" role="tablist" aria-label="Open documents">
         {tabs.map((tab) => (
           <DocumentTab
             key={tab.documentId}

@@ -168,6 +168,7 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .chat-effect-complete { flex-wrap: wrap; }
 .chat-effect-complete-copy { min-width: 0; flex: 1; display: grid; gap: var(--space-1); }
 .chat-effect-complete-copy strong { font-size: var(--text-control); }
+.chat-effect-complete.is-failed strong { color: var(--danger); }
 .chat-effect-complete-copy span { overflow-wrap: anywhere; color: var(--muted); font-size: var(--text-meta); }
 .chat-effect-complete-actions { flex: none; display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chat-effect-complete-actions .secondary-action { text-decoration: none; }
@@ -371,16 +372,6 @@ button:disabled { cursor: not-allowed; opacity: .56; }
   outline: 2px solid var(--accent);
   background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
   border-radius: var(--radius-control);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  animation: evidence-pulse-glow var(--motion-panel) var(--ease-ui-out);
-}
-@keyframes evidence-pulse-glow {
-  from {
-    opacity: 0.45;
-  }
-  to {
-    opacity: 1;
-  }
 }
 .chat-task-field {
   padding-block: var(--space-2);
@@ -567,9 +558,7 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .comment-card-author { font-size: var(--text-control); font-weight: 500; }
 .comment-card-changed { color: var(--warning); font-size: var(--text-label); }
 .comment-card-quote, .assumption-quote, .annotation-quote blockquote, .evidence-card-quote, .claim-modal-passage, .pdf-annotation-preview blockquote { margin: 0; padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-strong); color: var(--text-secondary); font-size: var(--text-control); line-height: var(--leading-body); overflow-wrap: anywhere; }
-.comment-card-quote.interactive {
-  cursor: pointer;
-}
+.comment-card-quote > button { min-height: 0; display: block; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; }
 .comment-card-quote p, .evidence-card-quote p { margin: 0; }
 .comment-card-body { margin: 0; font-size: var(--text-body); line-height: var(--leading-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .comment-card-actions { margin-inline-start: calc(-1 * var(--space-2)); }

@@ -26,7 +26,7 @@ Sangam is a single-user, self-hosted document workbench where a person and AI ag
 - Selected rows use a neutral fill, `var(--selected)` or `var(--sidebar-selected)`. Font weight does not change on selection.
 - Reserve space for loading, hover, and selected states so nothing shifts.
 - Use one filled primary button per view, and name its exact action. A row that leads somewhere is clickable across its width and shows a chevron.
-- Keep tabs and filters in the URL. Never open a modal from a modal.
+- Keep page tabs and filters in the URL. The document inspector remembers its tab as a preference. Never open a modal from a modal. On narrow screens, a dialog opened from the document inspector replaces it until it closes.
 - Animate only a state change the user caused, or real async work.
 - Core flows must reflow at 390px without horizontal page scroll. Coarse-pointer targets are at least `--control-touch`.
 

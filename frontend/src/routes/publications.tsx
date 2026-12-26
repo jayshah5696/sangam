@@ -365,7 +365,7 @@ function PublicationEditor({
         }}
       >
         <label className="project-modal-field">
-          <span>Page address</span>
+          <span>Link name</span>
           <input
             className="project-modal-input"
             ref={slugRef}

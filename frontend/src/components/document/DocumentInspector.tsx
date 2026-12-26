@@ -232,7 +232,7 @@ export function DocumentInspector({
         {tab === 'properties' && (
           <>
             <MetadataEditor
-              key={document.metadata_version}
+              key={`${documentId}:${document.metadata_version}`}
               document={document}
               tags={tagsQuery.data ?? []}
               onUpdated={onUpdated}
@@ -241,6 +241,7 @@ export function DocumentInspector({
             {pdf && <PdfReplacementControl document={document} />}
             {document.content_type !== 'application/pdf' && !publicationQuery.isLoading && (
               <PublicationEditor
+                key={documentId}
                 document={document}
                 publication={publicationQuery.data ?? null}
                 draftSaved={session.saveState === 'saved'}

@@ -327,10 +327,7 @@ export function ChatEffectTray({
         </div>
       )}
       {totalAttention > 0 && (
-        <section
-          className={`chat-effect-tray ${isOpen ? 'is-expanded' : 'is-collapsed'}`}
-          aria-labelledby={headingId}
-        >
+        <section className="chat-effect-tray" aria-labelledby={headingId}>
           <div className="chat-effect-tray-header">
             <button
               ref={disclosureRef}

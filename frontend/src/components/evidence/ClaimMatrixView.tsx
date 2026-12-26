@@ -114,7 +114,7 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
   const getBadgeClass = (status: ClaimClassification) => {
     switch (status) {
       case 'Supports':
-        return 'status-supports'
+        return ''
       case 'Challenges':
         return 'status-challenges'
       case 'Assumption':

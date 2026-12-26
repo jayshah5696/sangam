@@ -10,6 +10,7 @@ import { usePdfResearch } from '../pdfResearchState'
 import { annotationLink } from '../pdfAnnotationUi'
 import { useWorkbench } from '../workbench'
 import { annotationTypeLabel, type AnnotationDraft } from './pdfResearchTypes'
+import { CopyButton } from './ui/CopyButton'
 import { StateMessage } from './ui/StateMessage'
 import { useTheme } from '../theme'
 import { queryKeys } from '../queryKeys'
@@ -408,13 +409,13 @@ function AnnotationDetail({
         <button type="button" className="secondary-action" onClick={onKeep}>
           {kept ? 'Kept as evidence' : 'Keep as evidence'}
         </button>
-        <button
-          type="button"
+        <CopyButton
           className="secondary-action"
-          onClick={() => void navigator.clipboard.writeText(`[PDF p. ${annotation.page_number}](${link})`)}
+          label="Copy Markdown link"
+          value={`[PDF p. ${annotation.page_number}](${link})`}
         >
           Copy Markdown link
-        </button>
+        </CopyButton>
         <button
           type="button"
           className="danger-button"

@@ -15,6 +15,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Bookmark,
+  Check,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -50,6 +51,7 @@ import { PdfAnnotationPreview } from './PdfAnnotationPreview'
 import { PdfSelectionToolbar, type PdfTextSelection } from './PdfSelectionToolbar'
 import { annotationTypeLabel, type AnnotationDraft } from './pdfResearchTypes'
 import { queryKeys } from '../queryKeys'
+import { CopyButton } from './ui/CopyButton'
 import { StateMessage } from './ui/StateMessage'
 
 GlobalWorkerOptions.workerSrc = workerSource
@@ -306,19 +308,14 @@ function PdfReader({
           >
             <MapIcon size="var(--icon-control)" />
           </button>
-          <button
-            type="button"
+          <CopyButton
             className="icon-button"
-            title="Copy page link"
-            aria-label="Copy page link"
-            onClick={() =>
-              void navigator.clipboard.writeText(
-                `[${document.title}, p. ${pageNumber}](${citationLink({ documentId: document.document_id, pageNumber })})`,
-              )
-            }
+            label="Copy page link"
+            value={`[${document.title}, p. ${pageNumber}](${citationLink({ documentId: document.document_id, pageNumber })})`}
+            copied={<Check size="var(--icon-control)" />}
           >
             <Copy size="var(--icon-control)" />
-          </button>
+          </CopyButton>
         </div>
       </div>
       {document.pdf_extraction_status !== 'ready' && (

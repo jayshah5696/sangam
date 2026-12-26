@@ -5,6 +5,7 @@ import { announceCitationNavigation, type TextLocator } from '../../citationNavi
 import { remapEvidencePassage } from '../../evidenceCitation'
 import { StateMessage } from '../ui/StateMessage'
 import { queryKeys } from '../../queryKeys'
+import { activateTabFromKeyboard } from '../tabKeyboard'
 
 type CommentFilter = 'open' | 'resolved' | 'all'
 
@@ -57,6 +58,8 @@ export function DocumentCommentsRail({ document, content }: { document: Document
               type="button"
               role="tab"
               aria-selected={filter === value}
+              tabIndex={filter === value ? 0 : -1}
+              onKeyDown={activateTabFromKeyboard}
               className={`comments-filter-tab ${filter === value ? 'active' : ''}`}
               onClick={() => setFilter(value)}
             >
@@ -159,7 +162,7 @@ function CommentCard({
 
   return (
     <article
-      className={`comment-card ${comment.resolved_at ? 'resolved' : ''} ${isDetached ? 'detached' : ''}`}
+      className={`comment-card ${comment.resolved_at ? 'resolved' : ''}`}
       aria-label={`Comment by ${comment.created_by}`}
     >
       <header className="comment-card-header">
@@ -184,12 +187,14 @@ function CommentCard({
         )}
       </header>
 
-      <blockquote
-        className={`comment-card-quote ${isDetached ? 'detached' : 'interactive'}`}
-        onClick={handleJump}
-        title={isDetached ? undefined : 'Show in document'}
-      >
-        <p>{comment.exact}</p>
+      <blockquote className="comment-card-quote">
+        {isDetached ? (
+          <p>{comment.exact}</p>
+        ) : (
+          <button type="button" title="Show in document" onClick={handleJump}>
+            {comment.exact}
+          </button>
+        )}
       </blockquote>
 
       <p className="comment-card-body">{comment.body}</p>

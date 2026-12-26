@@ -138,6 +138,11 @@ export function AlternativeDraftsModal({
             ))}
           </div>
         )}
+        <div className="dialog-actions">
+          <button type="button" className="secondary-action" onClick={onClose}>
+            Close
+          </button>
+        </div>
       </div>
     </ModalDialog>
   )

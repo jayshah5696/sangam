@@ -1,4 +1,4 @@
-import { useMutation, type UseQueryResult } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { AlertTriangle, ChevronRight, EllipsisVertical } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -6,6 +6,7 @@ import { countLabel, outcomeLabel, actionLabel, typeLabel, words } from '../../a
 import type { ActivitySearch } from '../../activitySearch'
 import { api, type ActivitySummary } from '../../api'
 import { citationHref } from '../../citationNavigation'
+import { queryKeys } from '../../queryKeys'
 import { ActionMenu, ActionMenuItem } from '../ActionMenu'
 import { StateMessage } from '../ui/StateMessage'
 import { useOnlineStatus } from '../../useOnlineStatus'
@@ -22,6 +23,7 @@ export function ActivityInsights({
   onSearchChange: (patch: Partial<ActivitySearch>) => void
 }) {
   const data = summary.data
+  const queryClient = useQueryClient()
   const online = useOnlineStatus()
   const [showAllProblems, setShowAllProblems] = useState(false)
   const [showAcknowledged, setShowAcknowledged] = useState(false)
@@ -30,7 +32,11 @@ export function ActivityInsights({
       if (restore) await api.restoreActivityProblem(eventId)
       else await api.acknowledgeActivityProblem(eventId)
     },
-    onSuccess: () => summary.refetch(),
+    onSuccess: () =>
+      Promise.all([
+        summary.refetch(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.activity.accessHealth }),
+      ]),
   })
   return (
     <div id="activity-insights-panel" role="tabpanel" aria-label="Activity insights">
@@ -323,20 +329,36 @@ function ActivityProblem({
                 Show in history
               </ActionMenuItem>
               {openDocument && fix !== openDocument && documentHref && (
-                <ActionMenuItem onSelect={() => void navigate({ href: documentHref })}>
+                <ActionMenuItem
+                  onSelect={() => {
+                    close()
+                    void navigate({ href: documentHref })
+                  }}
+                >
                   Open document
                 </ActionMenuItem>
               )}
               {manageAccess && fix !== manageAccess && (
                 <ActionMenuItem
-                  onSelect={() =>
+                  onSelect={() => {
+                    close()
                     void navigate({
                       to: '/settings',
                       search: { category: 'agents', destination: problem.token_id ?? undefined },
                     })
-                  }
+                  }}
                 >
                   Manage access
+                </ActionMenuItem>
+              )}
+              {openPublications && fix !== openPublications && (
+                <ActionMenuItem
+                  onSelect={() => {
+                    close()
+                    void navigate({ to: '/publications' })
+                  }}
+                >
+                  Open publications
                 </ActionMenuItem>
               )}
             </>

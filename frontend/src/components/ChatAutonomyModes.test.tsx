@@ -118,12 +118,15 @@ describe('browser auto-approval by permission mode', () => {
 })
 
 describe('permission mode warning', () => {
-  it('warns only in the mode that never asks', async () => {
+  it('says what each mode does without asking', async () => {
     renderPanel(['workspace'], 'create_document')
     expect(await screen.findByText('The AI can change and publish documents without asking.')).toBeTruthy()
     cleanup()
     renderPanel(['private'], 'create_document')
     await screen.findByRole('button', { name: /cancel/i }, { timeout: 5000 })
     expect(screen.queryByText('The AI can change and publish documents without asking.')).toBeNull()
+    expect(
+      screen.getByText('The AI can change private documents without asking. It asks before publishing.'),
+    ).toBeTruthy()
   })
 })

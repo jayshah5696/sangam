@@ -7,6 +7,7 @@ import { groupActivityEvents } from '../../activityGrouping'
 import type { ActivitySearch } from '../../activitySearch'
 import { api, type ActivityFilters, type OperationEvent } from '../../api'
 import { citationHref } from '../../citationNavigation'
+import { CopyButton } from '../ui/CopyButton'
 import { StateMessage } from '../ui/StateMessage'
 import { useOnlineStatus } from '../../useOnlineStatus'
 import { ActivityFilters as FilterControls } from './ActivityFilters'
@@ -146,9 +147,9 @@ function OperationGroup({
             <button type="button" onClick={() => onSearchChange({ operation_id: first.operation_id })}>
               Show only this operation
             </button>
-            <button type="button" onClick={() => void navigator.clipboard.writeText(first.operation_id)}>
+            <CopyButton label="Copy operation ID" value={first.operation_id}>
               Copy operation ID
-            </button>
+            </CopyButton>
           </div>
         </div>
       )}

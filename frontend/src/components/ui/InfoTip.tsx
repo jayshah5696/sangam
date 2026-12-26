@@ -3,13 +3,17 @@ import { createPortal } from 'react-dom'
 import { Info } from 'lucide-react'
 import { overlayContainer } from './overlayContainer'
 
-/** Secondary explanation behind an info button. Children must be text, not controls. */
+/**
+ * Secondary explanation behind an info button. Children must be text, not controls.
+ * A click keeps it open after the pointer leaves. The next click closes it.
+ */
 export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   const tooltipId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
   const [container, setContainer] = useState<Element | null>(null)
   const [position, setPosition] = useState({ top: 0, left: 0 })
+  const pinned = useRef(false)
 
   const open = () => {
     if (triggerRef.current) setContainer(overlayContainer(triggerRef.current))
@@ -56,6 +60,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
     window.addEventListener('keydown', onEscape, true)
     document.addEventListener('pointerdown', onOutside, true)
     return () => {
+      pinned.current = false
       window.removeEventListener('keydown', onEscape, true)
       document.removeEventListener('pointerdown', onOutside, true)
     }
@@ -65,7 +70,10 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
     <span
       className="info-tip"
       onPointerEnter={(event) => event.pointerType === 'mouse' && open()}
-      onPointerLeave={(event) => event.pointerType === 'mouse' && close()}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== 'mouse' || pinned.current) return
+        if (document.activeElement !== triggerRef.current) close()
+      }}
     >
       <button
         ref={triggerRef}
@@ -75,7 +83,13 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
         aria-describedby={container ? tooltipId : undefined}
         onFocus={open}
         onBlur={close}
-        onClick={open}
+        onClick={() => {
+          if (pinned.current) close()
+          else {
+            open()
+            pinned.current = true
+          }
+        }}
       >
         <Info size="var(--icon-inline)" aria-hidden="true" />
       </button>

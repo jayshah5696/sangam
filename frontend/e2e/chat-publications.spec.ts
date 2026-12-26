@@ -887,7 +887,7 @@ test('publication dashboard filters and manages workspace publications', async (
   await page.getByRole('menuitem', { name: 'Edit publication' }).click()
   const dialog = page.getByRole('dialog', { name: /Edit publication of Publication evidence/ })
   await expect(dialog).toBeVisible()
-  const slug = dialog.getByRole('textbox', { name: 'Page address' })
+  const slug = dialog.getByRole('textbox', { name: 'Link name' })
   await slug.fill('invalid slug')
   await dialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(slug).toBeFocused()

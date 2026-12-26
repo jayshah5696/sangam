@@ -15,10 +15,19 @@ import {
 } from '../api'
 import { queryKeys } from '../queryKeys'
 
-const autonomyModes: { id: ChatModelSettingsData['autonomy_mode']; name: string }[] = [
+/** `warning` says what agents can do without a question, so it stays on the page. */
+const autonomyModes: { id: ChatModelSettingsData['autonomy_mode']; name: string; warning?: string }[] = [
   { id: 'review', name: 'Ask before every change' },
-  { id: 'private', name: 'Ask before publishing' },
-  { id: 'workspace', name: 'Never ask' },
+  {
+    id: 'private',
+    name: 'Ask before publishing',
+    warning: 'Agents can change and delete private documents without asking you.',
+  },
+  {
+    id: 'workspace',
+    name: 'Never ask',
+    warning: 'Agents can change, delete, and publish documents without asking you.',
+  },
 ]
 const shortCatalog = 8
 
@@ -213,6 +222,7 @@ export function ChatModelSettings() {
   })
   const dirty = settingsSignature(models.data) !== draftSignature
   const valid = enabled.size > 0 && enabled.has(defaultModel)
+  const autonomyWarning = autonomyModes.find((mode) => mode.id === autonomyMode)?.warning
 
   return (
     <>
@@ -234,7 +244,7 @@ export function ChatModelSettings() {
         <select
           id="autonomy-mode"
           value={autonomyMode}
-          aria-describedby={autonomyMode === 'workspace' ? 'never-ask-warning' : undefined}
+          aria-describedby={autonomyWarning ? 'autonomy-warning' : undefined}
           onChange={(event) =>
             setAutonomyMode(autonomyModes.find((mode) => mode.id === event.target.value)?.id ?? 'review')
           }
@@ -246,9 +256,9 @@ export function ChatModelSettings() {
           ))}
         </select>
       </SettingRow>
-      {autonomyMode === 'workspace' && (
-        <p className="settings-problem" id="never-ask-warning" role="status">
-          Agents can change, delete, and publish documents without asking you.
+      {autonomyWarning && (
+        <p className="settings-problem" id="autonomy-warning" role="status">
+          {autonomyWarning}
         </p>
       )}
       <WorkspaceAgentSettings />
@@ -480,7 +490,10 @@ function ConnectionSettings({
   const [draft, setDraft] = useState(saved)
   const save = useMutation({
     mutationFn: () => api.updateChatConnection(connection, draft),
-    onSuccess: onChanged,
+    onSuccess: ({ name, protocol, base_url, credential_env, enabled }) => {
+      setDraft({ name, protocol, base_url, credential_env, enabled })
+      return onChanged()
+    },
   })
   const test = useMutation({
     mutationFn: () => api.testChatConnection(connection.connection_id),

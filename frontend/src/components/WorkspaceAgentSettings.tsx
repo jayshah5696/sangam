@@ -79,6 +79,11 @@ export function WorkspaceAgentSettings() {
           The workspace agent starts after you choose Never ask and save.
         </p>
       )}
+      {current.workspace_agent_active && (
+        <p className="settings-problem" role="status">
+          AI chat can change projects, settings, and backups without asking you.
+        </p>
+      )}
       <SettingRow
         label="Reasoning effort"
         info="Higher effort is slower and costs more."

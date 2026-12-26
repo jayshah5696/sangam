@@ -27,7 +27,7 @@
   gap: 12px;
 }
 .sidebar-brand { min-width: 0; display: flex; align-items: center; gap: 10px; color: var(--sidebar-text); text-decoration: none; }
-.sidebar-brand > img { width: 1.5rem; height: 1.5rem; flex: none; filter: brightness(0) invert(1); }
+.sidebar-brand-mark { width: 1.5rem; height: 1.5rem; flex: none; background: currentColor; mask: url("/sangam-mark-monochrome.svg") center / contain no-repeat; }
 .sidebar-brand strong { font-family: var(--font-display); font-size: var(--text-title-sm); font-weight: 500; line-height: var(--leading-tight); }
 .sidebar-mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 0 var(--space-2); padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; }
 .sidebar-mode-switch button { min-height: var(--control-compact); display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--sidebar-muted); font-size: var(--text-control); font-weight: 500; transition: background var(--motion-control) var(--ease-ui-out), color var(--motion-control) var(--ease-ui-out), box-shadow var(--motion-control) var(--ease-ui-out); }
@@ -101,7 +101,6 @@
 .explorer-selection-actions > span { min-width: 0; flex: 1; padding-inline: var(--space-1); color: var(--sidebar-muted); font-size: var(--text-meta); }
 .explorer-selection-actions > button { min-width: var(--control-height); min-height: var(--control-height); padding: 0 var(--space-2); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); border: 0; border-radius: var(--radius-control); background: var(--sidebar-raised); color: var(--sidebar-text); font-size: var(--text-control); white-space: nowrap; }
 .explorer-selection-actions > button.danger { color: var(--danger); }
-.explorer-selection-actions .explorer-more-actions { width: var(--control-height); padding: 0; justify-content: center; }
 @container (max-width: 17rem) {
   .explorer-selection-actions > button { width: var(--control-height); padding: 0; }
   .explorer-selection-actions > button > span { display: none; }

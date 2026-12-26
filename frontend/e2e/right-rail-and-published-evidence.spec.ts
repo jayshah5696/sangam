@@ -126,6 +126,7 @@ test('right rail presets answer the user question across writing, research, and 
 
   await expect(page.getByRole('radio', { name: 'Split', exact: true })).toBeChecked()
   await expect(researchTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Workspace evidence' })).toBeVisible()
 
   await layoutsMenu.click()
   const reviewPreset = page.getByRole('menuitem', { name: /Review/i })
@@ -135,6 +136,7 @@ test('right rail presets answer the user question across writing, research, and 
   await expect(page.getByRole('radio', { name: 'Preview', exact: true })).toBeChecked()
   const historyTab = page.getByRole('tab', { name: 'History', exact: true })
   await expect(historyTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Versions' })).toBeVisible()
 })
 
 test('published evidence drawer allows readers to inspect citations and locate passages (#329)', async ({

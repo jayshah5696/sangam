@@ -547,6 +547,11 @@ export function ChatPanel({
               The AI can change and publish documents without asking.
             </p>
           )}
+          {configQuery.data.autonomy_mode === 'private' && (
+            <p className="chat-note" role="status">
+              The AI can change private documents without asking. It asks before publishing.
+            </p>
+          )}
           {!compact && <SelectionChip selectedText={activeSelectedText} />}
           {openedCitation && (
             <CitationNavigationStatus

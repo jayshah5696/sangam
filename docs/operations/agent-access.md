@@ -96,13 +96,14 @@ Path boundaries are checked on every request. An operation outside the token's
 prefix returns HTTP `403 forbidden` even when the capability is
 present.
 
-## Chat proposals
+## Suggested edits from chat
 
-Workspace chat creates revision-pinned **proposals** for edits to existing
-documents. Review mode leaves proposals pending. Private and YOLO modes attempt
-to apply them under the requester's current grants. Private mode leaves a
-proposal pending when it would change a file that a publication serves. The owner opens **Review**
-to apply, edit, request a revision for, or dismiss pending and stale proposals.
+AI chat creates **suggested edits** to existing documents. Each one is tied to
+the version it was based on. **Ask before every change** leaves them for you to
+apply. **Ask before publishing** and **Never ask** try to apply them under the
+requester's current grants. **Ask before publishing** still waits when an edit
+would change a file that a publication serves. The owner opens **Review** to
+apply, edit, request changes to, or dismiss suggested edits.
 Proposals survive server restarts.
 
 The review inbox displays cited supporting passages, retrieved sources, and

@@ -197,7 +197,7 @@ function PrimarySidebar({
     <>
       <header className="sidebar-brandbar ui-rail-header">
         <Link to="/" className="sidebar-brand">
-          <img src="/sangam-mark-monochrome.svg" alt="" />
+          <span className="sidebar-brand-mark" aria-hidden="true" />
           <strong>Sangam</strong>
         </Link>
         <button

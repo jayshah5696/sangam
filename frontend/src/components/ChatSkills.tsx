@@ -60,7 +60,7 @@ export function ChatSkills({ projectId }: { projectId?: string }) {
           compact
           kind="empty"
           title="No chat skills yet"
-          description="Open a Markdown document that starts with a name and description. Then register it in its properties."
+          description="Open a Markdown document that starts with a name and description. Then select Add chat skill in its properties."
         />
       ) : (
         <ul className="page-list">

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InfoTip } from './InfoTip'
 
@@ -9,6 +9,12 @@ afterEach(cleanup)
 const renderTip = () => {
   render(<InfoTip label="About backups">Backups include every version.</InfoTip>)
   return screen.getByRole('button', { name: 'About backups' })
+}
+
+const mouse = (type: 'pointerOver' | 'pointerOut', target: Element) => {
+  const event = createEvent[type](target)
+  Object.defineProperty(event, 'pointerType', { value: 'mouse' })
+  fireEvent(target, event)
 }
 
 describe('InfoTip', () => {
@@ -29,6 +35,31 @@ describe('InfoTip', () => {
     expect(screen.getByRole('tooltip')).toBeTruthy()
     fireEvent.pointerDown(document.body)
     expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('closes on a second tap', () => {
+    const button = renderTip()
+    fireEvent.focus(button)
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(button)
+    expect(screen.getByRole('tooltip')).toBeTruthy()
+  })
+
+  it('closes when the mouse leaves, unless the button was clicked or has focus', () => {
+    const button = renderTip()
+    mouse('pointerOver', button)
+    expect(screen.getByRole('tooltip')).toBeTruthy()
+    mouse('pointerOut', button)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(button)
+    mouse('pointerOut', button)
+    expect(screen.getByRole('tooltip')).toBeTruthy()
+    fireEvent.click(button)
+    act(() => button.focus())
+    mouse('pointerOut', button)
+    expect(screen.getByRole('tooltip')).toBeTruthy()
   })
 
   it('closes on Escape without passing the key to the page behind it', () => {

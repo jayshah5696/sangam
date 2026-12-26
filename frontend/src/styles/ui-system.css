@@ -10,15 +10,11 @@ body {
 
 :where(
   .search-results,
-  .sheet-content,
-  .inspector-sheet,
-  .drawer-content,
   .markdown-preview,
   .cm-scroller,
   .pdf-page-scroll,
   .project-modal-form,
   .action-menu-popover,
-  .dialog-body,
   .mobile-surface-switcher
 ) {
   overscroll-behavior: contain;
@@ -31,8 +27,7 @@ body {
   .tab,
   .chip,
   .mobile-surface-tab,
-  .mobile-companion-button,
-  .drag-handle
+  .mobile-companion-button
 ) {
   touch-action: manipulation;
   user-select: none;
@@ -80,24 +75,6 @@ kbd {
 
 .spin {
   animation: ui-spin 1s linear infinite;
-}
-
-@keyframes skeleton-shimmer {
-  0% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0.45;
-  }
-}
-
-.skeleton-shimmer {
-  background: color-mix(in srgb, var(--surface-soft) 85%, var(--line));
-  border-radius: var(--radius-control);
-  animation: skeleton-shimmer 1.8s var(--ease-ui-in-out) infinite;
 }
 
 small {
@@ -624,6 +601,9 @@ textarea::placeholder {
   color: var(--text);
   box-shadow: var(--shadow-popover);
 }
+
+dialog:has(dialog[open]) { visibility: hidden; }
+dialog dialog[open] { visibility: visible; }
 
 :where(dialog, .shared-dialog)::backdrop {
   background: var(--dialog-backdrop, color-mix(in srgb, var(--sidebar) 65%, transparent));

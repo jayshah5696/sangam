@@ -64,10 +64,9 @@ Paused, stopped, and exhausted assignments stay inactive. On restart, queued
 or interrupted work with `resume_after_restart=false` pauses. An interrupted
 attempt counts toward the elapsed-time budget.
 
-## Recover a stale proposal
+## Recover an outdated suggested edit
 
-When a suggested edit in **Review** becomes stale because the target document
-changed, its warning panel offers two steps:
+When the target document of a suggested edit in **Review** has changed, its warning panel offers two steps:
 
 1. **Show document changes:** Compares the version the edit was based on with the
    current document.
@@ -75,25 +74,24 @@ changed, its warning panel offers two steps:
    assignment using the current target revision, your exact reviewed wording,
    your feedback, and the original cited sources.
 
-The original proposal stays available, and the refresh assignment stays visible
-on it after page reload. The fresh candidate arrives as a separate proposal with
-standard exact-revision apply checks. If a human edits the document again before
-you apply it, the candidate becomes stale rather than overwriting human edits. A
-failed refresh can be resumed against the latest revision.
+The original suggested edit stays available, and the refresh assignment stays
+visible on it after page reload. The new one arrives as a separate suggested
+edit with the same exact-version checks when you apply it. If a person edits the
+document again before that, it cannot overwrite those edits. A failed refresh
+can be resumed against the latest version.
 
 ## Return to a project
 
-**Since your last visit** shows counts of pending and stale proposals and a
-list of sources with newer revisions. It also shows recorded document changes
-and applied proposals since your last marked visit. Change rows link to the
-pinned revision or review card. **Previous version** opens the revision
-recorded at your last visit.
+**Since your last visit** lists sources that have newer versions, document
+changes, and suggested edits that were applied since your last marked visit.
+Each change links to its exact version. **Previous version** opens the version
+recorded at your last visit. Suggested edits that wait for you have their own
+row on Home.
 
 - **Mark as seen:** Advances the briefing boundary. Simply viewing or refreshing
   the panel does not move the boundary.
 - **First visit:** Sets an automatic baseline because no prior boundary exists.
-- **Unresolved items:** Unresolved proposals and updated sources stay listed
-  until resolved.
+- **Updated sources:** They stay listed until you mark them as reviewed.
 - **Bounds and quiet state:** The API returns up to 100 briefing changes per
   request and flags truncation. The panel stays hidden when there is nothing
   to review.

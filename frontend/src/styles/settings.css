@@ -201,6 +201,7 @@
 .activity-section-actions:empty { display: none; }
 .activity-problem h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-body); font-weight: 500; }
 .activity-problem h3 svg { flex: none; color: var(--danger); }
+.activity-problem.acknowledged :is(h3, p) { color: var(--muted); }
 .activity-problem-label { color: var(--danger); }
 .activity-problem-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .activity-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); color: var(--muted); font-size: var(--text-label); }
