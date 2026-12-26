@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, Cpu, FolderTree, MonitorCog, Paintbrush, Search, ShieldCheck, Wrench } from 'lucide-react'
+import { accessHealthQuery } from '../accessHealthQuery'
 import { api } from '../api'
 import { queryKeys } from '../queryKeys'
 
@@ -189,10 +190,7 @@ export function SettingsSidebar({
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
-  const accessHealth = useQuery({
-    queryKey: queryKeys.activity.accessHealth,
-    queryFn: () => api.activitySummary(),
-  })
+  const accessHealth = useQuery(accessHealthQuery)
   const health = useQuery({
     queryKey: queryKeys.health.root,
     queryFn: () => api.health(),
@@ -302,12 +300,12 @@ export function SettingsSidebar({
               >
                 <Icon size="var(--icon-control)" />
                 <span>{label}</span>
-                {id === 'agents' && (accessHealth.data?.access_health.attention_count ?? 0) > 0 && (
+                {id === 'agents' && (accessHealth.data?.attention_count ?? 0) > 0 && (
                   <span
                     className="settings-attention-badge"
-                    aria-label={`${label}, ${accessHealth.data?.access_health.attention_count} ${accessHealth.data?.access_health.attention_count === 1 ? 'issue needs' : 'issues need'} attention`}
+                    aria-label={`${label}, ${accessHealth.data?.attention_count} ${accessHealth.data?.attention_count === 1 ? 'issue needs' : 'issues need'} attention`}
                   >
-                    {accessHealth.data?.access_health.attention_count}
+                    {accessHealth.data?.attention_count}
                   </span>
                 )}
               </button>

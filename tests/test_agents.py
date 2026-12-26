@@ -313,6 +313,12 @@ def test_activity_filters_and_server_summary_are_bounded_safe_and_enriched(
     assert reopened_summary["access_health"]["attention_count"] == 1
     assert reopened_summary["acknowledged_problems"] == []
 
+    empty_window = client.get(
+        "/api/v1/activity/summary", params={"since": datetime.now(UTC).isoformat()}
+    ).json()
+    assert empty_window["counts"]["total"] == 0
+    assert empty_window["access_health"] == reopened_summary["access_health"]
+
     client.post(f"/api/v1/activity/problems/{reopened_event_id}/acknowledgement").raise_for_status()
     restored = client.delete(f"/api/v1/activity/problems/{reopened_event_id}/acknowledgement")
     assert restored.status_code == 204

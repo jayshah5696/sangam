@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { AgentAccessSettings } from './AgentAccessSettings'
+import { SettingsSidebar } from './SettingsSidebar'
 
 const emptySummary = vi.hoisted(() => ({
   counts: { total: 0, operations: 0, accepted: 0, denied: 0, conflict: 0, failed: 0, active_actors: 0 },
@@ -45,6 +46,7 @@ vi.mock('../api', () => ({
     updateAgentToken: vi.fn(),
     rotateAgentToken: vi.fn(),
     revokeAgentToken: vi.fn(),
+    health: vi.fn().mockResolvedValue({}),
     activitySummary: vi.fn().mockResolvedValue(emptySummary),
   },
 }))
@@ -69,6 +71,50 @@ function openCreateDialog() {
 }
 
 describe('AgentAccessSettings', () => {
+  it('shares one empty-window health request with the sidebar and refreshes it after a revoke', async () => {
+    const token = {
+      token_id: 'agt_1',
+      actor_id: 'agent:reader',
+      actor_display_name: 'Reader',
+      label: 'Reader token',
+      scopes: [{ capability: 'read' as const, path_prefix: null }],
+      version: 1,
+      created_at: '2026-08-20T12:00:00Z',
+      expires_at: null,
+      revoked_at: null,
+      last_used_at: null,
+      rotated_from_token_id: null,
+      recent_denied_count: 0,
+    }
+    vi.mocked(api.listAgentTokens).mockResolvedValue([token])
+    vi.mocked(api.revokeAgentToken).mockResolvedValue({ ...token, revoked_at: '2026-08-21T12:00:00Z' })
+    vi.mocked(api.activitySummary).mockResolvedValueOnce({
+      ...emptySummary,
+      access_health: { ...emptySummary.access_health, attention_count: 2 },
+    })
+    const openedAt = Date.now()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <SettingsSidebar activeCategory="agents" onBack={vi.fn()} />
+        <AgentAccessSettings />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(tree())
+
+    expect(await screen.findByLabelText('Agent access, 2 issues need attention')).not.toBeNull()
+    expect(screen.getByText('2 access problems to review')).not.toBeNull()
+    rerender(tree())
+    expect(api.activitySummary).toHaveBeenCalledTimes(1)
+    const since = vi.mocked(api.activitySummary).mock.calls[0]![0]!.since!
+    expect(Date.parse(since)).toBeGreaterThanOrEqual(openedAt)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions for Reader token' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Revoke token' }))
+    await waitFor(() => expect(screen.queryByLabelText('Agent access, 2 issues need attention')).toBeNull())
+    expect(api.activitySummary).toHaveBeenCalledTimes(2)
+  })
+
   it('starts with an expiring, path-scoped read-only token', () => {
     renderSettings()
     openCreateDialog()

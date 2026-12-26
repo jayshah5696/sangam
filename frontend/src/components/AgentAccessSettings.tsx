@@ -8,6 +8,7 @@ import { InfoTip } from './ui/InfoTip'
 import { ModalDialog } from './ui/ModalDialog'
 import { SettingsSection } from './ui/SettingsSection'
 import { OneTimeSecret } from './OneTimeSecret'
+import { accessHealthQuery } from '../accessHealthQuery'
 import { mcpSettingsQuery, mcpSetup } from './McpAccessSettings'
 import { StateMessage } from './ui/StateMessage'
 import { queryKeys } from '../queryKeys'
@@ -224,11 +225,7 @@ export function AgentAccessSettings() {
   const queryClient = useQueryClient()
   const tokens = useQuery({ queryKey: queryKeys.agentTokens.root, queryFn: api.listAgentTokens })
   const mcp = useQuery(mcpSettingsQuery)
-  const health = useQuery({
-    queryKey: queryKeys.activity.accessHealth,
-    queryFn: () =>
-      api.activitySummary({ since: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString() }),
-  })
+  const health = useQuery(accessHealthQuery)
   const [creating, setCreating] = useState(false)
   const [issued, setIssued] = useState<IssuedAgentToken | null>(null)
   const [editing, setEditing] = useState<AgentToken | null>(null)
@@ -270,7 +267,7 @@ export function AgentAccessSettings() {
 
   const activeTokens = tokens.data?.filter((token) => !token.revoked_at) ?? []
   const revokedTokens = tokens.data?.filter((token) => token.revoked_at) ?? []
-  const attention = health.data?.access_health.attention_count ?? 0
+  const attention = health.data?.attention_count ?? 0
 
   return (
     <>
