@@ -769,18 +769,18 @@ test('large search remains bounded and exposes the next result page', async ({ p
   const search = page.getByRole('searchbox', { name: 'Search documents', exact: true })
   await search.fill(token)
   const matchingResults = page.locator('.search-result').filter({ hasText: token })
-  await expect(matchingResults).toHaveCount(200, { timeout: 15_000 })
+  await expect(matchingResults).toHaveCount(25, { timeout: 15_000 })
   await expect(page.getByRole('button', { name: 'Show more' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('search-first-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(1)
-  expect(searchRequests[0]).toContain('limit=200')
+  expect(searchRequests[0]).toContain('limit=25')
   expect(searchRequests[0]).toContain('offset=0')
 
   await page.getByRole('button', { name: 'Show more' }).click()
-  await expect(matchingResults).toHaveCount(400)
+  await expect(matchingResults).toHaveCount(50)
   await page.screenshot({ path: testInfo.outputPath('search-second-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(2)
-  expect(searchRequests[1]).toContain('offset=200')
+  expect(searchRequests[1]).toContain('offset=25')
 })
 
 test('internal link picker keeps documents beyond the first page', async ({
