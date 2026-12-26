@@ -174,7 +174,9 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
         self.workspace = workspace
         self.projects = projects
         self.profiles = ChatProfileService(database, workspace, projects)
-        self.continuity = ChatContinuityService(database, workspace, projects)
+        self.continuity = ChatContinuityService(
+            database, workspace, projects, lambda: self.config.max_context_messages
+        )
         self.skills = ChatSkillService(database, workspace, projects)
         self.config = config
         self.model_catalog = model_catalog
@@ -585,7 +587,9 @@ class SangamChatServer(ChatKitServer[ChatRequestContext]):
             task_state = await self.admission.run_sync(
                 self.continuity.get, context.principal, thread.id
             )
-            if page.has_more or task_state.version > 0:
+            if page.has_more and await self.admission.run_sync(
+                self.continuity.has_uncovered, thread.id, task_state, page.data[-1].id
+            ):
                 continuity_input_tokens, continuity_output_tokens = await self._compact_task(
                     thread.id, request_context, selected_model.model_id, connection.connection_id
                 )

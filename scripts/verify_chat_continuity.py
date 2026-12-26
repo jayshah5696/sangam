@@ -89,6 +89,7 @@ def main() -> None:
         "Change the language to English. Keep all other requirements. Reply in chat.",
         thread,
     )
+    turn("Reply only with acknowledged.", thread)
     steered = state(thread)
     assert any(re.search(r"english|anglais", note.text, re.I) for note in steered.notes), steered
     assert any("300" in note.text for note in steered.notes), steered

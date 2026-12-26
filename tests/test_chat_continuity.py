@@ -158,7 +158,9 @@ def test_task_context_never_reports_background_work_or_grants_authority(client):
     assert len(prompt.encode()) < 20000
 
     chat = client.app.state.services.chat
-    restored = ChatContinuityService(chat.evidence.database, chat.workspace, chat.projects)
+    restored = ChatContinuityService(
+        chat.evidence.database, chat.workspace, chat.projects, lambda: 20
+    )
     assert restored.get(owner(), thread).version == 1
 
 
@@ -234,3 +236,99 @@ def test_compaction_asks_for_a_retry_when_the_summary_invents_a_source(client):
     assert "unobserved source" in error["message"]
     assert error["allow_retry"] is True
     assert chat.continuity.get(owner(), thread).version == 0
+
+
+def cite(item, key="goal", text="Task"):
+    return TaskDraft(
+        notes=[TaskNote(key=key, kind="constraint", text=text, source_item_ids=[item])]
+    )
+
+
+def test_every_message_is_in_the_window_or_the_summary_and_most_turns_skip_the_summary(client):
+    """Drive a thread past several window edges and account for every message each turn."""
+    thread = create_thread(client)
+    chat = client.app.state.services.chat
+    chat.config = replace(chat.config, max_context_messages=6)
+    summarized = ""
+    summaries = 0
+    for index in range(12):
+        captured = install_fake_model(client, [TaskDraft(notes=[]).model_dump_json()])
+        before = chat.continuity.get(owner(), thread).version
+        with chat.evidence.database.connection() as connection:
+            earlier = [
+                row["text"]
+                for row in connection.execute(
+                    "SELECT text FROM chat_history_fts WHERE thread_id=? ORDER BY rowid", (thread,)
+                )
+            ]
+        events = send_user_message(client, thread, f"marker-{index}-end")
+        assert not [event for event in events if event["type"] == "error"]
+        *compactions, answer = [json.dumps(call) for call in captured]
+        summarized += "".join(compactions)
+        for text in [*earlier, f"marker-{index}-end"]:
+            if text.startswith("marker"):
+                assert text in answer or text in summarized, (index, text)
+        summaries += len(compactions)
+        assert chat.continuity.get(owner(), thread).version == before + len(compactions)
+    assert 0 < summaries <= 6
+
+
+@pytest.mark.parametrize(
+    ("messages", "through", "uncovered"),
+    [
+        (3, None, False),
+        (4, None, True),
+        (6, "m2", False),
+        (6, "m1", True),
+        (6, "m5", False),
+    ],
+)
+def test_only_an_unread_message_outside_the_window_needs_a_summary(
+    client, messages, through, uncovered
+):
+    thread = create_thread(client)
+    chat = client.app.state.services.chat
+    chat.config = replace(chat.config, max_context_messages=3)
+    with chat.evidence.database.transaction() as connection:
+        connection.execute("DELETE FROM chat_thread_items WHERE thread_id=?", (thread,))
+    for index in range(messages):
+        seed(client, thread, f"m{index}", f"Message {index}")
+    service = chat.continuity
+    if through:
+        service.save_generated(owner(), thread, 0, cite("m0"), through)
+    state = service.get(owner(), thread)
+    assert service.has_uncovered(thread, state, f"m{messages - 3}") is uncovered
+    assert state.coverage_incomplete is (uncovered and through is not None)
+
+
+def test_a_changed_source_or_a_lost_window_edge_needs_a_summary(client):
+    thread = create_thread(client)
+    for index in range(4):
+        seed(client, thread, f"m{index}", f"Message {index}")
+    service = client.app.state.services.chat.continuity
+    state = service.save_generated(owner(), thread, 0, cite("m0"), "m3")
+    assert not service.has_uncovered(thread, state, "m2")
+    assert service.has_uncovered(thread, state, "deleted")
+    seed(client, thread, "m0", "Edited")
+    assert service.has_uncovered(thread, service.get(owner(), thread), "m2")
+
+
+def test_a_correction_yields_only_to_a_message_sent_after_it(client):
+    thread = create_thread(client)
+    seed(client, thread, "old", "Use French")
+    service = client.app.state.services.chat.continuity
+    service.save_generated(owner(), thread, 0, cite("old", "language", "French"), "old")
+    seed(client, thread, "before", "Use German")
+    body = {"thread_id": thread, "expected_version": 1, "key": "language", "text": "English"}
+    assert client.put(f"/api/v1/chat/threads/{thread}/task", json=body).status_code == 200
+
+    late = service.save_generated(
+        owner(), thread, 2, cite("before", "language", "German"), "before"
+    )
+    assert [(note.text, note.corrected) for note in late.notes] == [("English", True)]
+
+    seed(client, thread, "after", "Use Hindi")
+    steered = service.save_generated(
+        owner(), thread, 3, cite("after", "language", "Hindi"), "after"
+    )
+    assert [(note.text, note.corrected) for note in steered.notes] == [("Hindi", False)]
