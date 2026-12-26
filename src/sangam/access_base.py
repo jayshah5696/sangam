@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 
 if TYPE_CHECKING:
@@ -60,6 +61,34 @@ def reads(name: str, resource_type: str) -> Action:
 def writes(name: str, resource_type: str) -> Action:
     """Declare an operation whose acceptance must reach the activity ledger."""
     return Action(name, resource_type, mutation=True)
+
+
+class AuditState(Enum):
+    """Where one operation's ledger row stands, and so who may still write it.
+
+    The admission ticket is single-use. Only ``ADMITTED`` may spend it, and every later
+    row is written without it. A commit hook that runs again while the state is
+    ``INSERTED`` proves the earlier transaction rolled back and took its row with it.
+    """
+
+    ADMITTED = auto()
+    """The ticket is unspent and no row exists."""
+
+    SETTLED = auto()
+    """The ticket is spent, but its row did not reach a transaction."""
+
+    INSERTED = auto()
+    """A row was written inside a transaction that has not reported a commit."""
+
+    COMMITTED = auto()
+    """The accepted row is durable, so any later failure happened after the commit."""
+
+
+def _failure_outcome(error: Exception) -> str:
+    """Name the ledger outcome of an operation that committed nothing."""
+    if isinstance(error, AuthorizationError):
+        return "denied"
+    return "conflict" if isinstance(error, ConflictError) else "failed"
 
 
 class Audited(Protocol):
@@ -136,9 +165,16 @@ class AccessBoundary:
         details: dict[str, object] | None = None,
         estimated_bytes: int | None = None,
     ) -> T:
+        """Authorize against a document the caller already read; a change reads it again."""
+
         def authorized() -> T:
-            self.policy.require(principal, capability, current.path)
-            return operation()
+            if not action.mutation:
+                self.policy.require(principal, capability, current.path)
+                return operation()
+            with self.documents.mutations.document(current.document_id):
+                latest = self.documents.get_document(current.document_id)
+                self.policy.require(principal, capability, latest.path)
+                return operation()
 
         return self.audited(
             principal,
@@ -148,6 +184,40 @@ class AccessBoundary:
             path=current.path,
             details=details,
             estimated_bytes=estimated_bytes,
+        )
+
+    def _change_document(
+        self,
+        principal: Principal,
+        *,
+        document_id: str,
+        capability: Capability,
+        action: Action,
+        operation: Callable[[Document], T],
+        details: dict[str, object],
+        resource_id: str | None = None,
+    ) -> T:
+        """Run a change attached to a live document while owning that document.
+
+        The document is read, authorized, and named in ``details`` only after its lock
+        is held, so a concurrent move cannot leave the change authorized for an old
+        path. A refused or missing document is a recorded failure.
+        """
+
+        def authorized() -> T:
+            with self.documents.mutations.document(document_id):
+                current = self.documents.get_document(document_id)
+                if current.path is not None:
+                    details["target_file"] = current.path
+                self.policy.require(principal, capability, current.path)
+                return operation(current)
+
+        return self.audited(
+            principal,
+            action,
+            authorized,
+            resource_id=resource_id or document_id,
+            details=details,
         )
 
     def _require_global_read(self, principal: Principal) -> None:
@@ -188,65 +258,75 @@ class AccessBoundary:
         name = action.name
         resource_type = action.resource_type
         is_mutation = action.mutation
-        if principal.via or principal.approved_by:
-            details = {
-                **(details or {}),
-                **({"via": principal.via} if principal.via else {}),
-                **({"approved_by": principal.approved_by} if principal.approved_by else {}),
-            }
+        provenance: dict[str, object] = {}
+        if principal.via:
+            provenance["via"] = principal.via
+        if principal.approved_by:
+            provenance["approved_by"] = principal.approved_by
+
+        def ledger_details(*extras: Mapping[str, object]) -> dict[str, object]:
+            """Read ``details`` when a row is written, because the operation may fill it in."""
+            merged = dict(details or {})
+            for extra in extras:
+                merged.update(extra)
+            return {**merged, **provenance}
+
         if estimated_bytes is None:
             estimated_bytes = 2048
-            if details:
-                with suppress(Exception):
-                    estimated_bytes = max(
-                        estimated_bytes,
-                        self.activity.estimate_payload_bytes(details),
-                    )
+            with suppress(Exception):
+                estimated_bytes = max(
+                    estimated_bytes,
+                    self.activity.estimate_payload_bytes(ledger_details()),
+                )
         with self.activity.admit(estimated_bytes=estimated_bytes) as reservation:
-            audit_inserted = False
-            audit_committed = False
+            state = AuditState.ADMITTED
             recorded_resource_id = resource_id
             recorded_path = path
             recorded_revision_id = None
-            recorded_details = dict(details or {})
+            recorded_details: dict[str, object] | None = None
 
             def audit_commit_hook(connection: sqlite3.Connection) -> None:
                 nonlocal \
-                    audit_inserted, \
+                    state, \
                     recorded_resource_id, \
                     recorded_path, \
                     recorded_revision_id, \
                     recorded_details
-                if not audit_inserted and is_mutation:
-                    target = self.documents.database.get_audit_target()
-                    hook_resource_id = target.get("resource_id") or resource_id
-                    hook_revision_id = target.get("revision_id")
-                    hook_path = target.get("path") if target.get("path") is not None else path
-                    hook_details = dict(details or {})
-                    if "details" in target and isinstance(target["details"], dict):
-                        hook_details.update(target["details"])
-
-                    reservation.record_with_connection(
-                        connection,
-                        principal=principal,
-                        action=name,
-                        resource_type=resource_type,
-                        resource_id=hook_resource_id,
-                        path=hook_path,
-                        outcome="accepted",
-                        revision_id=hook_revision_id,
-                        details=hook_details or None,
-                    )
-                    audit_inserted = True
-                    recorded_resource_id = hook_resource_id
-                    recorded_path = hook_path
-                    recorded_revision_id = hook_revision_id
-                    recorded_details = hook_details
+                if not is_mutation or state is AuditState.COMMITTED:
+                    return
+                target = self.documents.database.get_audit_target()
+                recorded_resource_id = target.get("resource_id") or resource_id
+                recorded_revision_id = target.get("revision_id")
+                target_path = target.get("path")
+                recorded_path = target_path if target_path is not None else path
+                recorded_details = ledger_details(target.get("details") or {})
+                record = (
+                    reservation.record_with_connection
+                    if state is AuditState.ADMITTED
+                    else self.activity.record_with_connection
+                )
+                state = AuditState.SETTLED
+                record(
+                    connection,
+                    principal=principal,
+                    action=name,
+                    resource_type=resource_type,
+                    resource_id=recorded_resource_id,
+                    path=recorded_path,
+                    outcome="accepted",
+                    revision_id=recorded_revision_id,
+                    details=recorded_details or None,
+                )
+                state = AuditState.INSERTED
 
             def audit_post_commit_hook() -> None:
-                nonlocal audit_committed
-                if audit_inserted:
-                    audit_committed = True
+                nonlocal state
+                if state is AuditState.INSERTED:
+                    state = AuditState.COMMITTED
+
+            def current_state() -> AuditState:
+                """Read the state the hooks left, which a type checker cannot follow."""
+                return state
 
             try:
                 with (
@@ -258,83 +338,50 @@ class AccessBoundary:
             except RetryHttpMutationError:
                 raise
             except Exception as error:
-                audit_err: Exception | None = None
-                if audit_committed:
-                    error_code = getattr(error, "code", "INTERNAL_ERROR")
-                    fail_details = dict(recorded_details)
-                    fail_details["stage"] = "materialization"
-                    fail_details["error"] = str(error)
-                    try:
-                        self.activity.record(
-                            principal=principal,
-                            action=name,
-                            resource_type=resource_type,
-                            resource_id=recorded_resource_id,
-                            path=recorded_path,
-                            outcome="failed",
-                            error_code=error_code,
-                            revision_id=recorded_revision_id,
-                            details=fail_details,
-                        )
-                    except Exception as ae:  # noqa: BLE001
-                        audit_err = ae
-                elif audit_inserted or reservation.spent:
-                    if isinstance(error, AuthorizationError):
-                        outcome = "denied"
-                    elif isinstance(error, ConflictError):
-                        outcome = "conflict"
-                    else:
-                        outcome = "failed"
-                    fail_details = dict(recorded_details)
-                    if isinstance(error, SangamError) and error.details:
-                        fail_details.update(error.details)
-                    fail_details["stage"] = "commit" if audit_inserted else "mutation"
-                    fail_details["error"] = str(error)
-                    try:
-                        self.activity.record(
-                            principal=principal,
-                            action=name,
-                            resource_type=resource_type,
-                            resource_id=recorded_resource_id or resource_id,
-                            path=recorded_path or path,
-                            outcome=outcome,
-                            error_code=getattr(error, "code", "INTERNAL_ERROR"),
-                            details=fail_details or None,
-                        )
-                    except Exception as ae:  # noqa: BLE001
-                        audit_err = ae
+                final = current_state()
+                record = (
+                    reservation.record if final is AuditState.ADMITTED else self.activity.record
+                )
+                error_details = error.details if isinstance(error, SangamError) else {}
+                failure: dict[str, object]
+                if final is AuditState.COMMITTED:
+                    outcome = "failed"
+                    failure = {
+                        **(recorded_details or {}),
+                        "stage": "materialization",
+                        "error": str(error),
+                    }
                 else:
-                    if isinstance(error, AuthorizationError):
-                        outcome = "denied"
-                    elif isinstance(error, ConflictError):
-                        outcome = "conflict"
-                    else:
-                        outcome = "failed"
-                    combined_details = dict(details or {})
-                    if isinstance(error, SangamError) and error.details:
-                        combined_details.update(error.details)
-                    try:
-                        reservation.record(
-                            principal=principal,
-                            action=name,
-                            resource_type=resource_type,
-                            resource_id=resource_id,
-                            path=path,
-                            outcome=outcome,
-                            error_code=getattr(error, "code", "INTERNAL_ERROR"),
-                            details=combined_details or None,
-                        )
-                    except Exception as ae:  # noqa: BLE001
-                        audit_err = ae
-
-                if audit_err is not None:
+                    outcome = _failure_outcome(error)
+                    failure = ledger_details(recorded_details or {}, error_details)
+                    if final is not AuditState.ADMITTED:
+                        failure["stage"] = "commit" if final is AuditState.INSERTED else "mutation"
+                        failure["error"] = str(error)
+                try:
+                    record(
+                        principal=principal,
+                        action=name,
+                        resource_type=resource_type,
+                        resource_id=recorded_resource_id or resource_id,
+                        path=recorded_path or path,
+                        outcome=outcome,
+                        error_code=getattr(error, "code", "INTERNAL_ERROR"),
+                        revision_id=(
+                            recorded_revision_id if final is AuditState.COMMITTED else None
+                        ),
+                        details=failure or None,
+                    )
+                except Exception as audit_error:
                     if isinstance(error, SangamError):
                         error.details["audit_persisted"] = False
-                        error.details["audit_error"] = str(audit_err)
-                    raise error from audit_err
+                        error.details["audit_error"] = str(audit_error)
+                    raise error from audit_error
                 raise
 
-            if not audit_committed and (is_mutation or principal.identity_kind != "human"):
+            final = current_state()
+            if final is not AuditState.COMMITTED and (
+                is_mutation or principal.identity_kind != "human"
+            ):
                 result_resource_id = resource_id
                 result_path = path
                 revision_id = None
@@ -349,7 +396,10 @@ class AccessBoundary:
                     result_resource_id = result.publication_id
                 elif subject is not None:
                     result_resource_id = subject(result)
-                reservation.record(
+                record = (
+                    reservation.record if final is AuditState.ADMITTED else self.activity.record
+                )
+                record(
                     principal=principal,
                     action=name,
                     resource_type=resource_type,
@@ -357,6 +407,6 @@ class AccessBoundary:
                     path=result_path,
                     outcome="accepted",
                     revision_id=revision_id,
-                    details=details,
+                    details=ledger_details() or None,
                 )
             return result

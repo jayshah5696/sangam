@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import TypeVar
 
 from sangam.access_base import (
     AccessBoundary,
+    Action,
     reads,
     writes,
 )
@@ -14,12 +16,15 @@ from sangam.errors import (
 )
 from sangam.schemas import (
     AppManifestReference,
+    Document,
     IssuedPublication,
     Publication,
     PublicationRevision,
     PublishedEvidenceItem,
 )
 from sangam.security import Principal
+
+T = TypeVar("T")
 
 
 class PublicationAccess(AccessBoundary):
@@ -49,10 +54,16 @@ class PublicationAccess(AccessBoundary):
         evidence: list[PublishedEvidenceItem] | None = None,
         app_manifest: AppManifestReference | None = None,
     ) -> IssuedPublication:
-        current = self.documents.get_document(document_id)
+        details: dict[str, object] = {
+            "action_type": "publish",
+            "slug": slug,
+            "access_policy": access_policy,
+            "revision_id": revision_id,
+            "app_manifest": app_manifest.model_dump() if app_manifest is not None else None,
+        }
 
-        def operation() -> IssuedPublication:
-            self.policy.require(principal, Capability.PUBLISH, current.path)
+        def operation(current: Document) -> IssuedPublication:
+            details["revision_id"] = revision_id or current.current_revision_id
             if app_manifest is not None:
                 self._require_app_manifest_authority(principal, app_manifest)
             return self.publications.create(
@@ -67,20 +78,12 @@ class PublicationAccess(AccessBoundary):
                 app_manifest=app_manifest,
             )
 
-        details: dict[str, object] = {
-            "action_type": "publish",
-            "target_file": current.path,
-            "slug": slug,
-            "access_policy": access_policy,
-            "revision_id": revision_id or current.current_revision_id,
-            "app_manifest": app_manifest.model_dump() if app_manifest is not None else None,
-        }
-        return self.audited(
+        return self._change_document(
             principal,
-            writes("publish", "publication"),
-            operation,
-            resource_id=document_id,
-            path=current.path,
+            document_id=document_id,
+            capability=Capability.PUBLISH,
+            action=writes("publish", "publication"),
+            operation=operation,
             details=details,
         )
 
@@ -94,8 +97,6 @@ class PublicationAccess(AccessBoundary):
         access_policy: str,
     ) -> None:
         current = self.documents.get_document(document_id)
-        if current.deleted:
-            raise ConflictError(f"Document no longer exists: {document_id}")
         self.policy.require(principal, Capability.PUBLISH, current.path)
         if current.content_type == "application/pdf":
             raise ValidationError("PDF documents cannot be published")
@@ -145,11 +146,20 @@ class PublicationAccess(AccessBoundary):
         app_manifest: AppManifestReference | None = None,
         app_manifest_set: bool = False,
     ) -> IssuedPublication:
-        publication = self.publications.get_publication(publication_id)
-        current = self.documents.get_document(publication.document_id)
+        details: dict[str, object] = {
+            "action_type": "publish",
+            "expected_metadata_version": expected_version,
+            "slug": slug,
+            "access_policy": access_policy,
+            "revision_id": revision_id,
+            "app_manifest_set": app_manifest_set,
+            "app_manifest": (
+                app_manifest.model_dump() if app_manifest_set and app_manifest is not None else None
+            ),
+        }
 
-        def operation() -> IssuedPublication:
-            self.policy.require(principal, Capability.PUBLISH, current.path)
+        def operation(publication: Publication) -> IssuedPublication:
+            details["revision_id"] = revision_id or publication.revision_id
             effective_manifest = app_manifest if app_manifest_set else publication.app_manifest
             if effective_manifest is not None:
                 self._require_app_manifest_authority(principal, effective_manifest)
@@ -167,24 +177,11 @@ class PublicationAccess(AccessBoundary):
                 app_manifest_set=app_manifest_set,
             )
 
-        details: dict[str, object] = {
-            "action_type": "publish",
-            "target_file": current.path,
-            "expected_metadata_version": expected_version,
-            "slug": slug,
-            "access_policy": access_policy,
-            "revision_id": revision_id or publication.revision_id,
-            "app_manifest_set": app_manifest_set,
-            "app_manifest": (
-                app_manifest.model_dump() if app_manifest_set and app_manifest is not None else None
-            ),
-        }
-        return self.audited(
+        return self._change_publication(
             principal,
-            writes("publish", "publication"),
-            operation,
-            resource_id=publication_id,
-            path=current.path,
+            publication_id=publication_id,
+            action=writes("publish", "publication"),
+            operation=operation,
             details=details,
         )
 
@@ -196,30 +193,20 @@ class PublicationAccess(AccessBoundary):
         expected_version: int,
         idempotency_key: str,
     ) -> Publication:
-        publication = self.publications.get_publication(publication_id)
-        current = self.documents.get_document(publication.document_id)
-
-        def operation() -> Publication:
-            self.policy.require(principal, Capability.PUBLISH, current.path)
-            return self.publications.unpublish(
+        return self._change_publication(
+            principal,
+            publication_id=publication_id,
+            action=writes("unpublish", "publication"),
+            operation=lambda _publication: self.publications.unpublish(
                 publication_id=publication_id,
                 expected_version=expected_version,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
-            )
-
-        details: dict[str, object] = {
-            "action_type": "unpublish",
-            "target_file": current.path,
-            "expected_metadata_version": expected_version,
-        }
-        return self.audited(
-            principal,
-            writes("unpublish", "publication"),
-            operation,
-            resource_id=publication_id,
-            path=current.path,
-            details=details,
+            ),
+            details={
+                "action_type": "unpublish",
+                "expected_metadata_version": expected_version,
+            },
         )
 
     def expose_publication_revision(
@@ -230,31 +217,18 @@ class PublicationAccess(AccessBoundary):
         revision_id: str,
         idempotency_key: str,
     ) -> PublicationRevision:
-        publication = self.publications.get_publication(publication_id)
-        current = self.documents.get_document(publication.document_id)
-
-        def operation() -> PublicationRevision:
-            self.policy.require(principal, Capability.PUBLISH, current.path)
-            return self.publications.expose_revision(
+        return self._change_publication(
+            principal,
+            publication_id=publication_id,
+            action=writes("expose_revision", "publication"),
+            operation=lambda _publication: self.publications.expose_revision(
                 publication_id=publication_id,
                 revision_id=revision_id,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
                 require_read=self._asset_reader(principal),
-            )
-
-        details: dict[str, object] = {
-            "action_type": "expose_revision",
-            "target_file": current.path,
-            "revision_id": revision_id,
-        }
-        return self.audited(
-            principal,
-            writes("expose_revision", "publication"),
-            operation,
-            resource_id=publication_id,
-            path=current.path,
-            details=details,
+            ),
+            details={"action_type": "expose_revision", "revision_id": revision_id},
         )
 
     def rotate_publication_token(
@@ -264,21 +238,35 @@ class PublicationAccess(AccessBoundary):
         publication_id: str,
         idempotency_key: str,
     ) -> IssuedPublication:
-        publication = self.publications.get_publication(publication_id)
-        current = self.documents.get_document(publication.document_id)
-
-        def operation() -> IssuedPublication:
-            self.policy.require(principal, Capability.PUBLISH, current.path)
-            return self.publications.rotate_token(
+        return self._change_publication(
+            principal,
+            publication_id=publication_id,
+            action=writes("rotate_token", "publication"),
+            operation=lambda _publication: self.publications.rotate_token(
                 publication_id=publication_id,
                 actor_id=principal.actor_id,
                 idempotency_key=idempotency_key,
-            )
+            ),
+            details={"action_type": "rotate_token"},
+        )
 
-        return self.audited(
+    def _change_publication(
+        self,
+        principal: Principal,
+        *,
+        publication_id: str,
+        action: Action,
+        operation: Callable[[Publication], T],
+        details: dict[str, object],
+    ) -> T:
+        """Change a publication while owning its document, reading both under that lock."""
+        document_id = self.publications.get_publication(publication_id).document_id
+        return self._change_document(
             principal,
-            writes("rotate_token", "publication"),
-            operation,
+            document_id=document_id,
+            capability=Capability.PUBLISH,
+            action=action,
+            operation=lambda _current: operation(self.publications.get_publication(publication_id)),
+            details=details,
             resource_id=publication_id,
-            path=current.path,
         )

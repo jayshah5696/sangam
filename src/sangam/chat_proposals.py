@@ -19,7 +19,7 @@ from sangam.authorization import add_document_path_filter
 from sangam.capabilities import Capability
 from sangam.chat_actions import ActionDigest, check_autonomy_allows, validate_action_ownership
 from sangam.chat_capabilities import EffectClass, ProposalCitationInput
-from sangam.chat_evidence import ChatEvidenceRepository
+from sangam.chat_evidence import ChatEvidenceRepository, require_run_not_cancelled
 from sangam.db import Database, utc_now
 from sangam.errors import (
     AuthenticationError,
@@ -89,6 +89,8 @@ class ChatProposalRepository:
     ) -> ChatProposal:
         owner = self.require_thread_owner(thread_id, principal) if thread_id else principal.actor_id
         with self.database.transaction() as connection:
+            if run_id:
+                require_run_not_cancelled(connection, run_id)
             existing = None
             if mutation:
                 existing = IdempotencyStore.mutation_record(
@@ -146,13 +148,13 @@ class ChatProposalRepository:
         return self.get_owned(principal, proposal_id)
 
     def cancel_pending(self, run_id: str) -> None:
-        """Cancel proposals belonging to a cancelled run that are still pending."""
+        """Dismiss a cancelled run's pending proposals, except one already being applied."""
         with self.database.transaction() as connection:
             connection.execute(
                 """
                 UPDATE chat_proposals
                 SET status = 'dismissed', summary = COALESCE(summary, 'Run cancelled')
-                WHERE run_id = ? AND status = 'pending'
+                WHERE run_id = ? AND status = 'pending' AND apply_idempotency_key IS NULL
                 """,
                 (run_id,),
             )
@@ -274,6 +276,8 @@ class ChatProposalRepository:
             if proposal.status not in {"pending", "applied"}:
                 raise ConflictError(f"The proposal is already {proposal.status}")
             recovering = row["apply_idempotency_key"] is not None
+            if proposal.status == "applied" and not recovering:
+                raise ConflictError("The proposal is already applied")
             reserved_key = row["apply_idempotency_key"] or idempotency_key
             if row["apply_idempotency_key"] is None:
                 connection.execute(
@@ -291,9 +295,10 @@ class ChatProposalRepository:
     def mark_applied(
         self, principal: Principal, proposal_id: str, applied_revision_id: str
     ) -> ChatProposal:
+        """Settle a pending proposal on its revision. Repeating the same result is allowed."""
         with self.database.transaction() as connection:
-            self._owned_row(connection, principal, proposal_id)
-            connection.execute(
+            row = self._owned_row(connection, principal, proposal_id)
+            updated = connection.execute(
                 """
                 UPDATE chat_proposals
                 SET status = 'applied', applied_revision_id = ?, applied_at = ?,
@@ -302,6 +307,15 @@ class ChatProposalRepository:
                 """,
                 (applied_revision_id, utc_now(), proposal_id),
             )
+            already_applied = (row["status"], row["applied_revision_id"]) == (
+                "applied",
+                applied_revision_id,
+            )
+            if updated.rowcount != 1 and not already_applied:
+                raise ConflictError(
+                    f"The proposal is already {row['status']}",
+                    details={"applied_revision_id": applied_revision_id},
+                )
         return self.get_owned(principal, proposal_id)
 
     def committed_revision(
@@ -623,7 +637,11 @@ class ChatProposalService:
             execution_key=execution_key,
         )
         visible = self._visible_evidence(principal, proposal)
-        if thread_id is not None and self._autonomy_applies(principal, document_id):
+        if (
+            thread_id is not None
+            and proposal.status == "pending"
+            and self._autonomy_applies(principal, document_id)
+        ):
             try:
                 return self.apply(
                     principal,
@@ -634,7 +652,9 @@ class ChatProposalService:
                 )
             except Exception:
                 logging.getLogger(__name__).exception("Automatic proposal application failed")
-                return visible
+                return self._visible_evidence(
+                    principal, self.repository.get_owned(principal, proposal.proposal_id)
+                )
         return visible
 
     def _autonomy_applies(self, principal: Principal, document_id: str) -> bool:

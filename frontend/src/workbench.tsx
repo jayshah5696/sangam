@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { DebouncedStorageWriter } from './browserState/debouncedStorage'
 import { workbenchStorageKey } from './browserState/legacyDraftMigration'
 import {
@@ -11,6 +20,8 @@ import {
   parseWorkbenchLayoutState,
   reopenClosedTab as reopenClosedTabInLayout,
   resetLayout as resetLayoutState,
+  restoreLayout as restoreLayoutState,
+  setActiveGroup as setActiveGroupInLayout,
   setSplitRatio as setSplitRatioInLayout,
   splitGroup as splitGroupInLayout,
   togglePinned as togglePinnedInLayout,
@@ -73,6 +84,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     () => new DebouncedStorageWriter<WorkbenchLayoutState>(localStorage, workbenchStorageKey),
   )
 
+  const latestState = useRef(initialState.state)
+  /** Apply one transition to the newest layout, so an action never depends on the last render. */
+  const update = useCallback((transition: (current: WorkbenchLayoutState) => WorkbenchLayoutState) => {
+    latestState.current = transition(latestState.current)
+    setState(latestState.current)
+  }, [])
+
   useEffect(() => storageWriter.schedule(state), [state, storageWriter])
   useEffect(() => {
     const flush = () => storageWriter.flush()
@@ -88,51 +106,84 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }
   }, [storageWriter])
 
-  const ensureDocumentOpen = useCallback((documentId: string, title?: string, groupId?: string) => {
-    setState((current) => ensureDocumentOpenInLayout(current, documentId, title, groupId))
-  }, [])
-  const activateTab = useCallback((groupId: string, documentId: string) => {
-    setState((current) => activateTabInLayout(current, groupId, documentId))
-  }, [])
-  const closeTab = useCallback((groupId: string, documentId: string) => {
-    setState((current) => closeTabInLayout(current, groupId, documentId))
-  }, [])
-  const closeOtherTabs = useCallback((groupId: string, documentId: string) => {
-    setState((current) => closeOtherTabsInLayout(current, groupId, documentId))
-  }, [])
+  const ensureDocumentOpen = useCallback(
+    (documentId: string, title?: string, groupId?: string) => {
+      update((current) => ensureDocumentOpenInLayout(current, documentId, title, groupId))
+    },
+    [update],
+  )
+  const activateTab = useCallback(
+    (groupId: string, documentId: string) => {
+      update((current) => activateTabInLayout(current, groupId, documentId))
+    },
+    [update],
+  )
+  const closeTab = useCallback(
+    (groupId: string, documentId: string) => {
+      update((current) => closeTabInLayout(current, groupId, documentId))
+    },
+    [update],
+  )
+  const closeOtherTabs = useCallback(
+    (groupId: string, documentId: string) => {
+      update((current) => closeOtherTabsInLayout(current, groupId, documentId))
+    },
+    [update],
+  )
   const reopenClosedTab = useCallback(() => {
-    const result = reopenClosedTabInLayout(state)
-    if (result.documentId) setState(result.state)
+    const result = reopenClosedTabInLayout(latestState.current)
+    update(() => result.state)
     return result.documentId
-  }, [state])
-  const togglePinned = useCallback((groupId: string, documentId: string) => {
-    setState((current) => togglePinnedInLayout(current, groupId, documentId))
-  }, [])
-  const setActiveGroup = useCallback((activeGroupId: string) => {
-    setState((current) => (current.activeGroupId === activeGroupId ? current : { ...current, activeGroupId }))
-  }, [])
-  const updateDocumentTitle = useCallback((documentId: string, title: string) => {
-    setState((current) => updateDocumentTitleInLayout(current, documentId, title))
-  }, [])
-  const splitGroup = useCallback((groupId: string, direction: SplitDirection, documentId?: string) => {
-    const newGroupId = crypto.randomUUID()
-    const splitId = crypto.randomUUID()
-    setState((current) => splitGroupInLayout(current, groupId, direction, splitId, newGroupId, documentId))
-    return newGroupId
-  }, [])
-  const closeGroup = useCallback((groupId: string) => {
-    setState((current) => closeGroupInLayout(current, groupId))
-  }, [])
-  const setSplitRatio = useCallback((splitId: string, ratio: number) => {
-    setState((current) => setSplitRatioInLayout(current, splitId, ratio))
-  }, [])
+  }, [update])
+  const togglePinned = useCallback(
+    (groupId: string, documentId: string) => {
+      update((current) => togglePinnedInLayout(current, groupId, documentId))
+    },
+    [update],
+  )
+  const setActiveGroup = useCallback(
+    (groupId: string) => {
+      update((current) => setActiveGroupInLayout(current, groupId))
+    },
+    [update],
+  )
+  const updateDocumentTitle = useCallback(
+    (documentId: string, title: string) => {
+      update((current) => updateDocumentTitleInLayout(current, documentId, title))
+    },
+    [update],
+  )
+  const splitGroup = useCallback(
+    (groupId: string, direction: SplitDirection, documentId?: string) => {
+      const newGroupId = crypto.randomUUID()
+      const splitId = crypto.randomUUID()
+      update((current) => splitGroupInLayout(current, groupId, direction, splitId, newGroupId, documentId))
+      return newGroupId
+    },
+    [update],
+  )
+  const closeGroup = useCallback(
+    (groupId: string) => {
+      update((current) => closeGroupInLayout(current, groupId))
+    },
+    [update],
+  )
+  const setSplitRatio = useCallback(
+    (splitId: string, ratio: number) => {
+      update((current) => setSplitRatioInLayout(current, splitId, ratio))
+    },
+    [update],
+  )
   const resetLayout = useCallback(() => {
     const groupId = crypto.randomUUID()
-    setState((current) => resetLayoutState(current, groupId))
-  }, [])
-  const restoreLayout = useCallback((nextState: WorkbenchLayoutState) => {
-    setState(nextState)
-  }, [])
+    update((current) => resetLayoutState(current, groupId))
+  }, [update])
+  const restoreLayout = useCallback(
+    (nextState: WorkbenchLayoutState) => {
+      update((current) => restoreLayoutState(current, nextState))
+    },
+    [update],
+  )
 
   const actions = useMemo<WorkbenchActions>(
     () => ({

@@ -205,6 +205,14 @@ export const assignmentControlSchema = z.object({
 
 export type AssignmentControl = z.infer<typeof assignmentControlSchema>
 
+export const assignmentUsageSchema = z.object({
+  consumed_budget_cents: z.int().optional().default(0),
+  input_tokens: z.int().optional().default(0),
+  output_tokens: z.int().optional().default(0),
+})
+
+export type AssignmentUsage = z.infer<typeof assignmentUsageSchema>
+
 export const backupArtifactSchema = z.object({
   name: z.string(),
   sha256: z.string(),
@@ -1604,6 +1612,7 @@ export const assignmentSchema = z.object({
   thread_id: z.string(),
   token_id: z.string().nullish(),
   updated_at: z.string(),
+  usage_reported_to_parent: assignmentUsageSchema.nullish(),
   working_on: z.string().nullish(),
 })
 

@@ -1609,6 +1609,16 @@
             "title": "Updated At",
             "type": "string"
           },
+          "usage_reported_to_parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssignmentUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "working_on": {
             "anyOf": [
               {
@@ -1662,6 +1672,29 @@
           "action"
         ],
         "title": "AssignmentControl",
+        "type": "object"
+      },
+      "AssignmentUsage": {
+        "additionalProperties": false,
+        "description": "Usage totals that a child assignment has already added to its parent.",
+        "properties": {
+          "consumed_budget_cents": {
+            "default": 0,
+            "title": "Consumed Budget Cents",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "default": 0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "default": 0,
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "AssignmentUsage",
         "type": "object"
       },
       "BackupArtifact": {
@@ -41013,6 +41046,6 @@
   },
   "x-sangam-baseline-review": {
     "date": "2026-12-25",
-    "reason": "Add deleted_only to GET /api/v1/documents so the Trash view no longer downloads every document"
+    "reason": "State machine hardening: assignments expose usage_reported_to_parent, so a child that completes again adds only new usage to its parent"
   }
 }

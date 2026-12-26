@@ -3,10 +3,12 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
 import sys
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
@@ -34,7 +36,9 @@ from sangam.errors import (
     AuthorizationError,
     ConflictError,
     IdempotencyError,
+    NotFoundError,
     SangamError,
+    ServiceUnavailableError,
     ValidationError,
 )
 from sangam.mcp_assistant_app import AssistantApp
@@ -119,7 +123,7 @@ from sangam.mcp_pdf import (
 from sangam.mcp_proposals import ProposalOperations, ProposalWriteResult
 from sangam.mcp_publications import PublicationOperations
 from sangam.mcp_skills import SkillCatalog, SkillEntry, SkillExports, SkillPassage, SkillsExtension
-from sangam.mcp_state import McpState
+from sangam.mcp_state import Blocking, McpState
 from sangam.schemas import RevisionPage
 from sangam.schemas import UpdateDocument as DocumentUpdate
 from sangam.security import Principal
@@ -411,9 +415,10 @@ def failure(error: SangamError) -> CallToolResult:
 class PrivateMcp:
     """Authenticate the mounted ASGI transport, including discovery and resources."""
 
-    def __init__(self, app: ASGIApp, services: ApplicationServices) -> None:
+    def __init__(self, app: ASGIApp, services: ApplicationServices, blocking: Blocking) -> None:
         self.app = app
         self.services = services
+        self.blocking = blocking
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -422,10 +427,12 @@ class PrivateMcp:
             try:
                 if scheme.lower() != "bearer" or not token.strip():
                     raise AuthenticationError("An explicit Sangam bearer key is required for MCP.")
-                await asyncio.to_thread(
-                    self.services.identity.authenticate,
-                    token.strip(),
-                    operation_id=f"mcp:{uuid4().hex}",
+                await self.blocking(
+                    partial(
+                        self.services.identity.authenticate,
+                        token.strip(),
+                        operation_id=f"mcp:{uuid4().hex}",
+                    )
                 )
             except AuthenticationError:
                 response = JSONResponse(
@@ -437,6 +444,14 @@ class PrivateMcp:
                     },
                 )
                 await response(scope, receive, send)
+                return
+            except ServiceUnavailableError as error:
+                unavailable = JSONResponse(
+                    {"error": error.code},
+                    status_code=503,
+                    headers={"Cache-Control": "no-store"},
+                )
+                await unavailable(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
@@ -457,7 +472,23 @@ class McpEndpointPath:
         await self.app(scope, receive, send)
 
 
+class McpLifecycle(StrEnum):
+    """Admit work only while running; draining still records how running work ended."""
+
+    INIT = "init"
+    RUNNING = "running"
+    DRAINING = "draining"
+    CLOSED = "closed"
+
+
 class SangamMcp:
+    """Own the MCP server, its admission bound, and every storage thread it starts.
+
+    ``pending`` holds each storage thread until it finishes, so ``close`` can prove
+    storage is idle. ``execution_threads`` is the subset started by executions; it
+    counts against execution admission after a host stops waiting.
+    """
+
     def __init__(self, services: ApplicationServices, settings: Settings) -> None:
         self.services = services
         self.settings = settings
@@ -467,12 +498,13 @@ class SangamMcp:
         self.inspection = InspectionReads(services, self.state)
         self.document_creates = DocumentCreates(services, self.state)
         self.publications = PublicationOperations(services, self.state)
-        self.assistant_app = AssistantApp(services, self.state)
+        self.assistant_app = AssistantApp(services, self.state, self.blocking)
         self.proposals = ProposalOperations(services, self.state, self.inspection)
-        skills_extension = SkillsExtension(self.skills, self.principal)
+        skills_extension = SkillsExtension(self.skills, self.principal, self.blocking)
         self.active = 0
-        self.closing = False
+        self.lifecycle = McpLifecycle.INIT
         self.pending: set[asyncio.Task[Any]] = set()
+        self.execution_threads: set[asyncio.Task[Any]] = set()
         self.stack = AsyncExitStack()
         self.pool = AsyncMonty(
             binary_path=Path(sys.executable).parent / "sangam-monty-worker",
@@ -486,7 +518,7 @@ class SangamMcp:
             "Sangam",
             extensions=[Apps(), skills_extension],
             middleware=[
-                ResourceSubscriptions(self.read_resource, self.state.database),
+                ResourceSubscriptions(self.read_resource, self.state.database, self.blocking),
                 skills_extension,
             ],
             version="0.1.0",
@@ -515,29 +547,67 @@ class SangamMcp:
                 allowed_origins=allowed_origins,
             ),
         )
-        self.app = PrivateMcp(transport, services)
+        self.app = PrivateMcp(transport, services, self.blocking)
 
     async def start(self) -> None:
+        if self.lifecycle is not McpLifecycle.INIT:
+            raise RuntimeError(f"MCP cannot start while {self.lifecycle}")
         self.state.interrupt_previous_runs()
         self.state.cleanup()
         await self.stack.enter_async_context(self.pool)
         await self.stack.enter_async_context(self.server.session_manager.run())
+        self.lifecycle = McpLifecycle.RUNNING
 
     async def close(self) -> None:
-        self.closing = True
-        await self.stack.aclose()
-        if self.pending:
-            await asyncio.wait_for(
-                asyncio.gather(*self.pending, return_exceptions=True), timeout=10
-            )
+        """Refuse new work, end open requests, then wait until storage threads finish."""
+        if self.lifecycle is McpLifecycle.CLOSED:
+            return
+        self.lifecycle = McpLifecycle.DRAINING
+        try:
+            await self.stack.aclose()
+        finally:
+            await self._drain(timeout=10)
+        self.lifecycle = McpLifecycle.CLOSED
 
-    async def blocking[T](self, operation: Callable[[], T]) -> T:
-        if self.closing:
-            raise ValidationError("MCP is shutting down. Reconnect and inspect the original keys.")
+    async def _drain(self, *, timeout: float) -> None:  # noqa: ASYNC109
+        """Wait for tracked threads, including settlements that start while waiting.
+
+        Assistant requests own their storage threads, because a run can outlive the MCP
+        request that started it. Its reads still begin here, so both sets must be idle.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while unfinished := self.pending | self.services.assistant_requests.unfinished():
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError("MCP shutdown timed out with active storage threads")
+            await asyncio.wait(unfinished, timeout=remaining)
+
+    def submit[T](
+        self, operation: Callable[[], T], *, execution: bool = False, settlement: bool = False
+    ) -> asyncio.Task[T]:
+        """Start one tracked storage thread, or refuse it for the current lifecycle.
+
+        Registration is synchronous, so a caller cancelled before its next await
+        still leaves the thread visible to ``close``. ``settlement`` marks work that
+        records an ended execution and stays allowed while draining.
+        """
+        if self.lifecycle is not McpLifecycle.RUNNING and not (
+            settlement and self.lifecycle is McpLifecycle.DRAINING
+        ):
+            raise ServiceUnavailableError(
+                "MCP is shutting down. Reconnect and inspect the original keys."
+            )
         task = asyncio.create_task(asyncio.to_thread(operation))
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
-        return await asyncio.shield(task)
+        if execution:
+            self.execution_threads.add(task)
+            task.add_done_callback(self.execution_threads.discard)
+        return task
+
+    async def blocking[T](self, operation: Callable[[], T], /) -> T:
+        return await asyncio.shield(self.submit(operation))
 
     @staticmethod
     def credential(ctx: Context) -> str:
@@ -707,17 +777,21 @@ class SangamMcp:
                 ):
                     return result(await self.blocking(partial(self.pdf.invoke, principal, action)))
                 if isinstance(action, SearchApp):
-                    response = await asyncio.to_thread(
-                        self.search_documents,
-                        principal,
-                        SearchDocuments(
-                            query=action.query, limit=action.limit, offset=action.offset
-                        ),
+                    response = await self.blocking(
+                        partial(
+                            self.search_documents,
+                            principal,
+                            SearchDocuments(
+                                query=action.query, limit=action.limit, offset=action.offset
+                            ),
+                        )
                     )
                     return result(response.model_dump(mode="json"))
                 if isinstance(action, RefreshWorkspace):
                     return result(
-                        await asyncio.to_thread(self.state.read, principal, action.workspace_id)
+                        await self.blocking(
+                            partial(self.state.read, principal, action.workspace_id)
+                        )
                     )
                 if isinstance(
                     action, (OpenDocument, ActivateDocument, CloseDocument, CompareDocument)
@@ -865,7 +939,9 @@ class SangamMcp:
             principal,
             execution_key,
             hashlib.sha256(code.encode()).hexdigest(),
-            capacity=not self.closing and self.active < 2 and len(self.pending) < 2,
+            capacity=self.lifecycle is McpLifecycle.RUNNING
+            and self.active < 2
+            and len(self.execution_threads) < 2,
         ):
             cached = self.state.status(principal, execution_key)
             return result(
@@ -873,6 +949,42 @@ class SangamMcp:
                 failed=cached.get("status") in {"failed", "interrupted"} or "error" in cached,
             )
         self.active += 1
+        settled: asyncio.Task[None] | None = None
+
+        def settle(value: dict[str, JsonValue], *, failed: bool) -> asyncio.Task[None]:
+            """Record the outcome and free the execution slot once it is stored."""
+            nonlocal settled
+            settled = self.submit(
+                partial(self.state.finish, principal, execution_key, value, failed=failed),
+                execution=True,
+                settlement=True,
+            )
+            settled.add_done_callback(self._release_execution)
+            return settled
+
+        try:
+            value, failed = await self._run(principal, token, code, execution_key, settle)
+            await asyncio.shield(settle(value, failed=failed))
+        finally:
+            if settled is None:
+                self._release_execution()
+        await self.blocking(
+            partial(self.state.authorize_dependencies, self.principal(token), execution_key)
+        )
+        return result(value, failed=failed)
+
+    def _release_execution(self, _settled: asyncio.Task[None] | None = None) -> None:
+        self.active -= 1
+
+    async def _run(
+        self,
+        principal: Principal,
+        token: str,
+        code: str,
+        execution_key: str,
+        settle: Callable[..., asyncio.Task[None]],
+    ) -> tuple[dict[str, JsonValue], bool]:
+        """Run one admitted program; an interrupted program settles before it propagates."""
         callback_errors: dict[str, SangamError] = {}
         pending_jobs: dict[str, JsonValue] = {}
         callbacks = 0
@@ -905,8 +1017,10 @@ class SangamMcp:
                         else:
                             pending_jobs.pop("assistant:" + parsed.request_key, None)
                 else:
-                    value = await self.blocking(
-                        partial(self.dispatch, current, execution_key, parsed)
+                    value = await asyncio.shield(
+                        self.submit(
+                            partial(self.dispatch, current, execution_key, parsed), execution=True
+                        )
                     )
                 if isinstance(parsed, PdfStatus) and isinstance(value, dict) and "status" in value:
                     if value["status"] in {"pending", "processing"}:
@@ -980,7 +1094,7 @@ class SangamMcp:
                     "Do not replay this program."
                 ),
             }
-        except asyncio.CancelledError:
+        except BaseException:
             value = {
                 "execution_key": execution_key,
                 "status": "interrupted",
@@ -991,23 +1105,11 @@ class SangamMcp:
             }
             if pending_jobs:
                 value["pending_jobs"] = list(pending_jobs.values())
-            await asyncio.shield(
-                self.blocking(
-                    partial(self.state.finish, principal, execution_key, value, failed=True)
-                )
-            )
+            await asyncio.shield(settle(value, failed=True))
             raise
-        finally:
-            self.active -= 1
         if pending_jobs:
             value["pending_jobs"] = list(pending_jobs.values())
-        await self.blocking(
-            partial(self.state.finish, principal, execution_key, value, failed=failed)
-        )
-        await self.blocking(
-            partial(self.state.authorize_dependencies, self.principal(token), execution_key)
-        )
-        return result(value, failed=failed)
+        return value, failed
 
     def dispatch(
         self,
@@ -1042,23 +1144,54 @@ class SangamMcp:
         self.services.authorization.require(principal, Capability.UPDATE, document.path)
         self.state.require_text(document)
         self.state.dependency(principal, execution_key, document.document_id, Capability.UPDATE)
+
+        def record_commit(connection: sqlite3.Connection) -> None:
+            if self.state.committed_update(
+                connection,
+                principal,
+                document_id=document.document_id,
+                expected_revision_id=operation.expected_revision_id,
+                content=operation.content,
+                operation_key=operation.operation_key,
+            ):
+                connection.execute(
+                    "UPDATE mcp_execution_writes SET outcome='committed', resource_id=? "
+                    "WHERE actor_id=? AND execution_key=? AND operation_key=?",
+                    (
+                        document.document_id,
+                        principal.actor_id,
+                        execution_key,
+                        operation.operation_key,
+                    ),
+                )
+
         with self.state.reserved_write(
             principal,
             execution_key,
             operation.operation_key,
             document.document_id,
-            release_on=(ValidationError, AuthorizationError, ConflictError, IdempotencyError),
-            confirm=True,
+            release_on=(
+                AuthenticationError,
+                AuthorizationError,
+                ConflictError,
+                IdempotencyError,
+                NotFoundError,
+                ValidationError,
+            ),
         ):
-            saved = self.services.workspace_access.write_document(
-                principal,
-                document_id=document.document_id,
-                action="update",
-                body=DocumentUpdate(
-                    expected_revision_id=operation.expected_revision_id, content=operation.content
-                ),
-                idempotency_key=operation.operation_key,
-            )
+            with self.state.database.commit_hook(record_commit):
+                saved = self.services.workspace_access.write_document(
+                    principal,
+                    document_id=document.document_id,
+                    action="update",
+                    body=DocumentUpdate(
+                        expected_revision_id=operation.expected_revision_id,
+                        content=operation.content,
+                    ),
+                    idempotency_key=operation.operation_key,
+                )
+            with self.state.database.transaction() as connection:
+                record_commit(connection)
         return {
             "document_id": saved.document_id,
             "current_revision_id": saved.current_revision_id,

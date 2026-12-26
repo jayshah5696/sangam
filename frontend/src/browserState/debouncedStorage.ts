@@ -1,3 +1,4 @@
+/** Writes the latest value after a short pause. A refused write is reported and kept for the next flush. */
 export class DebouncedStorageWriter<T> {
   private pending: string | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -19,10 +20,17 @@ export class DebouncedStorageWriter<T> {
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
     const pending = this.pending
+    if (pending === undefined) return
+    if (pending !== this.lastWritten) {
+      try {
+        this.storage.setItem(this.key, pending)
+      } catch (error) {
+        console.warn(`Browser storage refused "${this.key}".`, error)
+        return
+      }
+      this.lastWritten = pending
+    }
     this.pending = undefined
-    if (pending === undefined || pending === this.lastWritten) return
-    this.storage.setItem(this.key, pending)
-    this.lastWritten = pending
   }
 
   dispose() {

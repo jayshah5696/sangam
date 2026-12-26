@@ -24,7 +24,7 @@ Sangam exposes a local MCP server and a self-contained single-file MCP App HTML 
    - `markdown-highlighter.ts` builds a fine-grained Markdown-only Shiki highlighter for the self-contained MCP bundle (reusing Pierre's shared themes) so `mcp-app.html` stays compact while the main web app keeps the complete Shiki bundle.
    - `appearance.ts` translates Sangam semantic CSS tokens into the standard MCP host-style CSS custom properties.
    - `app.tsx` applies its read-only navigation guard synchronously via `flushSync` before taking the final checkpoint (because the host may tear down the frame right after acknowledgement) and drains any queued keystrokes against the outgoing document before replacing the active view.
-   - `ProposalReview.tsx` clears a retry attempt only after a server-confirmed rejection (`outcome === 'rejected'`); ambiguous transport outcomes retain exact arguments and idempotency keys for safe retry.
+   - `ProposalReview.tsx` and `AssistantPane.tsx` keep the exact arguments and idempotency key of an attempt with an ambiguous outcome, so a retry cannot record it twice. The attempt ends when the server confirms success or rejection (`outcome === 'rejected'`), or when the user explicitly discards it. Discarding stops the retry but does not undo a change or cancel a request that Sangam already accepted, and the pane says so.
 
 ## Consequences
 

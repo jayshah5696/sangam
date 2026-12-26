@@ -1,6 +1,7 @@
 """Typed App actions over the existing assistant request and conversation service."""
 
 import asyncio
+from functools import partial
 from typing import Literal
 
 from pydantic import JsonValue
@@ -23,13 +24,18 @@ from sangam.mcp_models import (
     SubmitAssistant,
     WorkspaceLayout,
 )
-from sangam.mcp_state import McpState
+from sangam.mcp_state import Blocking, McpState
 from sangam.security import Principal
 
 
 class AssistantApp:
-    def __init__(self, services: ApplicationServices, state: McpState):
-        self.services, self.state = services, state
+    def __init__(
+        self,
+        services: ApplicationServices,
+        state: McpState,
+        blocking: Blocking = asyncio.to_thread,
+    ):
+        self.services, self.state, self.blocking = services, state, blocking
 
     def prepare(self, principal: Principal, action: AssistantSubmitApp) -> SubmitAssistant:
         workspace = self.state.read(principal, action.workspace_id)
@@ -58,15 +64,16 @@ class AssistantApp:
                     )
         return SubmitAssistant.model_validate(action.model_dump(exclude={"type", "workspace_id"}))
 
-    def accepted(self, principal: Principal, request_key: str) -> bool:
+    def accepted(self, principal: Principal, request_key: str, workspace_id: str) -> str | None:
+        """Return the request hash this workspace already submitted under the key."""
         with self.state.database.connection() as connection:
-            return (
-                connection.execute(
-                    "SELECT 1 FROM assistant_requests WHERE actor_id=? AND request_key=?",
-                    (principal.actor_id, request_key),
-                ).fetchone()
-                is not None
-            )
+            row = connection.execute(
+                "SELECT request_hash FROM assistant_requests "
+                "WHERE actor_id=? AND request_key=? AND workspace_id=?",
+                (principal.actor_id, request_key, workspace_id),
+            ).fetchone()
+        request_hash: str | None = row["request_hash"] if row else None
+        return request_hash
 
     def authorize_reference(self, principal: Principal, action: AssistantAppAction) -> None:
         self.state.read(principal, action.workspace_id)
@@ -97,8 +104,10 @@ class AssistantApp:
                 action.model_dump(exclude={"type", "workspace_id"})
             )
             try:
-                if not await asyncio.to_thread(self.accepted, principal, query.request_key):
-                    query = await asyncio.to_thread(self.prepare, principal, action)
+                if not await self.blocking(
+                    partial(self.accepted, principal, query.request_key, action.workspace_id)
+                ):
+                    query = await self.blocking(partial(self.prepare, principal, action))
                 value = await requests.submit(
                     principal, query, None, workspace_id=action.workspace_id
                 )
@@ -106,22 +115,21 @@ class AssistantApp:
             except SangamError as error:
                 outcome: Literal["rejected", "committed", "unknown"] = "unknown"
                 try:
-                    current = await asyncio.to_thread(self.services.identity.reauthorize, principal)
-                    with self.state.database.connection() as connection:
-                        row = connection.execute(
-                            "SELECT request_hash FROM assistant_requests "
-                            "WHERE actor_id=? AND request_key=?",
-                            (current.actor_id, query.request_key),
-                        ).fetchone()
-                    if row and row["request_hash"] == submission_fingerprint(query):
-                        await asyncio.to_thread(requests.authorize, current, query.request_key)
+                    current = await self.blocking(
+                        partial(self.services.identity.reauthorize, principal)
+                    )
+                    accepted = await self.blocking(
+                        partial(self.accepted, current, query.request_key, action.workspace_id)
+                    )
+                    if accepted == submission_fingerprint(query):
+                        await self.blocking(partial(requests.authorize, current, query.request_key))
                         outcome = "committed"
                     else:
                         outcome = "rejected"
                 except SangamError:
                     pass
                 raise McpMutationError(error, query.request_key, outcome) from error
-        await asyncio.to_thread(self.authorize_reference, principal, action)
+        await self.blocking(partial(self.authorize_reference, principal, action))
         payload = action.model_dump(exclude={"type", "workspace_id"})
         operation: AssistantOperation
         if isinstance(action, AssistantGetApp):

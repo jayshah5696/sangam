@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  activateTab,
   closeGroup,
+  closeOtherTabs,
   closeTab,
   collectGroups,
   createDefaultLayoutState,
@@ -8,6 +10,8 @@ import {
   parseWorkbenchLayoutState,
   reopenClosedTab,
   resetLayout,
+  restoreLayout,
+  setActiveGroup,
   setSplitRatio,
   splitGroup,
 } from './workbenchLayout'
@@ -74,5 +78,30 @@ describe('workbench layout', () => {
         },
       }),
     ).toBeNull()
+  })
+
+  it('ignores a tab or group that is not open, so the layout always stays loadable', () => {
+    const state = ensureDocumentOpen(createDefaultLayoutState('group-1'), 'doc-1', 'First')
+    expect(activateTab(state, 'group-1', 'gone')).toBe(state)
+    expect(activateTab(state, 'gone', 'doc-1')).toBe(state)
+    expect(closeOtherTabs(state, 'group-1', 'gone')).toBe(state)
+    expect(closeOtherTabs(state, 'gone', 'doc-1')).toBe(state)
+    expect(setActiveGroup(state, 'gone')).toBe(state)
+  })
+
+  it('opens a document in the active group when the requested group is gone', () => {
+    const state = ensureDocumentOpen(createDefaultLayoutState('group-1'), 'doc-1', 'First', 'gone')
+    expect(state.activeGroupId).toBe('group-1')
+    expect(parseWorkbenchLayoutState(state)).toEqual(state)
+    expect(collectGroups(state.root)[0]?.activeTabId).toBe('doc-1')
+  })
+
+  it('refuses to restore an invalid layout', () => {
+    const state = ensureDocumentOpen(createDefaultLayoutState('group-1'), 'doc-1', 'First')
+    const root = { kind: 'group' as const, id: 'group-2', tabs: [], activeTabId: 'missing' }
+    expect(restoreLayout(state, { ...state, root, activeGroupId: 'group-2' })).toBe(state)
+    const stored = createDefaultLayoutState('group-3')
+    expect(restoreLayout(state, stored)).toEqual(stored)
+    expect(restoreLayout(state, { ...stored, activeGroupId: 'gone' }).activeGroupId).toBe('group-3')
   })
 })

@@ -54,37 +54,42 @@ export function ensureDocumentOpen(
 ): WorkbenchLayoutState {
   const existing = findGroupWithDocument(state.root, documentId)
   const active = findGroup(state.root, state.activeGroupId)
-  const groupId =
-    requestedGroupId ??
-    (active?.tabs.some((tab) => tab.documentId === documentId) ? active.id : existing?.id) ??
-    state.activeGroupId
-  const target = findGroup(state.root, groupId)
-  if (
-    target?.activeTabId === documentId &&
-    target.tabs.some((tab) => tab.documentId === documentId) &&
-    state.activeGroupId === groupId
-  ) {
+  const requested = requestedGroupId === undefined ? null : findGroup(state.root, requestedGroupId)
+  const target =
+    requested ??
+    (active && hasTab(active, documentId) ? active : existing) ??
+    active ??
+    collectGroups(state.root)[0]!
+  const groupId = target.id
+  if (target.activeTabId === documentId && hasTab(target, documentId) && state.activeGroupId === groupId) {
     return state
   }
   return {
     ...state,
-    root: updateGroup(state.root, groupId, (group) => {
-      const hasTab = group.tabs.some((tab) => tab.documentId === documentId)
-      return {
-        ...group,
-        tabs: hasTab ? group.tabs : [...group.tabs, { documentId, title, pinned: false }],
-        activeTabId: documentId,
-      }
-    }),
+    root: updateGroup(state.root, groupId, (group) => ({
+      ...group,
+      tabs: hasTab(group, documentId) ? group.tabs : [...group.tabs, { documentId, title, pinned: false }],
+      activeTabId: documentId,
+    })),
     activeGroupId: groupId,
   }
 }
 
+/** Focus a group. An unknown group leaves the layout unchanged. */
+export function setActiveGroup(state: WorkbenchLayoutState, groupId: string): WorkbenchLayoutState {
+  if (state.activeGroupId === groupId || !findGroup(state.root, groupId)) return state
+  return { ...state, activeGroupId: groupId }
+}
+
+/** Show a tab. A tab or group that is no longer open leaves the layout unchanged. */
 export function activateTab(
   state: WorkbenchLayoutState,
   groupId: string,
   documentId: string,
 ): WorkbenchLayoutState {
+  const target = findGroup(state.root, groupId)
+  if (!target || !hasTab(target, documentId)) return state
+  if (target.activeTabId === documentId && state.activeGroupId === groupId) return state
   return {
     ...state,
     root: updateGroup(state.root, groupId, (group) => ({ ...group, activeTabId: documentId })),
@@ -117,11 +122,14 @@ export function closeTab(
   }
 }
 
+/** Keep one tab and the pinned tabs. A tab or group that is no longer open leaves the layout unchanged. */
 export function closeOtherTabs(
   state: WorkbenchLayoutState,
   groupId: string,
   documentId: string,
 ): WorkbenchLayoutState {
+  const target = findGroup(state.root, groupId)
+  if (!target || !hasTab(target, documentId)) return state
   return {
     ...state,
     root: updateGroup(state.root, groupId, (group) => ({
@@ -140,17 +148,17 @@ export interface ReopenedTabResult {
 export function reopenClosedTab(state: WorkbenchLayoutState): ReopenedTabResult {
   const closed = state.recentlyClosed[0]
   if (!closed) return { state, documentId: null }
-  const targetGroupId = collectGroups(state.root).some((group) => group.id === closed.groupId)
-    ? closed.groupId
-    : state.activeGroupId
+  const target =
+    findGroup(state.root, closed.groupId) ??
+    findGroup(state.root, state.activeGroupId) ??
+    collectGroups(state.root)[0]!
+  const targetGroupId = target.id
   return {
     state: {
       ...state,
       root: updateGroup(state.root, targetGroupId, (group) => ({
         ...group,
-        tabs: group.tabs.some((tab) => tab.documentId === closed.tab.documentId)
-          ? group.tabs
-          : [...group.tabs, closed.tab],
+        tabs: hasTab(group, closed.tab.documentId) ? group.tabs : [...group.tabs, closed.tab],
         activeTabId: closed.tab.documentId,
       })),
       activeGroupId: targetGroupId,
@@ -264,8 +272,12 @@ export function collectGroups(root: LayoutNode): GroupNode[] {
   return root.kind === 'group' ? [root] : [...collectGroups(root.first), ...collectGroups(root.second)]
 }
 
+function hasTab(group: GroupNode, documentId: string) {
+  return group.tabs.some((tab) => tab.documentId === documentId)
+}
+
 function findGroupWithDocument(root: LayoutNode, documentId: string) {
-  return collectGroups(root).find((group) => group.tabs.some((tab) => tab.documentId === documentId))
+  return collectGroups(root).find((group) => hasTab(group, documentId))
 }
 
 function updateGroup(root: LayoutNode, id: string, update: (group: GroupNode) => GroupNode): LayoutNode {
@@ -385,6 +397,14 @@ export function isLayoutNode(value: LayoutNodeCandidate): value is LayoutNode {
   const result = layoutNodeSchema.safeParse(value)
   if (!result.success) return false
   return hasUniqueIds(result.data, new Set())
+}
+
+/** Replace the layout with a stored one. An invalid layout is refused, so it can never be persisted. */
+export function restoreLayout(
+  state: WorkbenchLayoutState,
+  stored: WorkbenchLayoutStateCandidate,
+): WorkbenchLayoutState {
+  return parseWorkbenchLayoutState(stored) ?? state
 }
 
 export function parseWorkbenchLayoutState(value: WorkbenchLayoutStateCandidate): WorkbenchLayoutState | null {

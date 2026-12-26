@@ -134,11 +134,20 @@ export function DocumentWorkspace({
     error: null,
   })
   const imageInputRef = useRef<HTMLInputElement>(null)
+  const openDocumentId = useRef<string | null>(null)
+  useEffect(() => {
+    openDocumentId.current = documentId
+    return () => {
+      openDocumentId.current = null
+      setImageUpload({ pending: 0, error: null })
+    }
+  }, [documentId])
   const resolveAsset = useCallback(
     async (reference: string) => api.documentAssetUrl(documentId, reference),
     [documentId],
   )
 
+  /** Upload images one by one. The rest are skipped once another document takes this workspace. */
   const uploadImages = async (files: File[]) => {
     const images = files.filter((file) => SUPPORTED_IMAGE_TYPES.includes(file.type))
     if (!images.length) {
@@ -147,6 +156,7 @@ export function DocumentWorkspace({
     }
     setImageUpload((state) => ({ pending: state.pending + images.length, error: null }))
     for (const file of images) {
+      if (openDocumentId.current !== documentId) return
       try {
         const extension = file.type.split('/')[1] ?? 'png'
         const asset = await api.attachDocumentAsset(
@@ -154,15 +164,17 @@ export function DocumentWorkspace({
           file,
           file.name || `pasted-image.${extension}`,
         )
-        editorRef.current?.insertText(`${asset.markdown}\n`)
+        if (openDocumentId.current !== documentId) return
+        if (!editorRef.current?.insertText(`${asset.markdown}\n`))
+          throw new Error('The image was uploaded, but the editor closed before it could be inserted.')
       } catch (error) {
+        if (openDocumentId.current !== documentId) return
         setImageUpload((state) => ({
           ...state,
           error: error instanceof Error ? error.message : 'The image could not be added.',
         }))
-      } finally {
-        setImageUpload((state) => ({ ...state, pending: Math.max(0, state.pending - 1) }))
       }
+      setImageUpload((state) => ({ ...state, pending: Math.max(0, state.pending - 1) }))
     }
   }
 
@@ -371,6 +383,7 @@ export function DocumentWorkspace({
     queryKey: queryKeys.document.conflictHead(documentId),
     queryFn: () => api.getDocument(documentId),
     enabled: saveState === 'conflict',
+    staleTime: 0,
     retry: false,
   })
   const citedHistoryQuery = useQuery({
@@ -382,17 +395,15 @@ export function DocumentWorkspace({
   const rebaseAndRetry = () => {
     const serverHead = conflictHeadQuery.data
     if (!serverHead) return
-    updateCachedDocument(serverHead)
-    sessions.updateSession(documentId, {
-      content,
-      baseRevisionId: serverHead.current_revision_id,
-      saveState: 'dirty',
-    })
+    sessions.rebaseOntoServerHead(serverHead)
+    updateDocumentTitle(documentId, serverHead.title)
   }
   const discardLocalDraft = () => {
     const serverHead = conflictHeadQuery.data
     if (serverHead) updateCachedDocument(serverHead, true)
   }
+  const conflictRetrying =
+    session.conflictRetrying === true && (saveState === 'dirty' || saveState === 'saving')
   const handleEditorChange = (nextContent: string) => {
     sessions.updateSession(documentId, {
       content: nextContent,
@@ -494,7 +505,7 @@ export function DocumentWorkspace({
       </header>
       <MobileCompanionBar currentDocument={document} />
       {document.content_type === 'application/pdf' && <MobileInspectorToggle />}
-      {document.content_type !== 'application/pdf' && saveState === 'conflict' && (
+      {document.content_type !== 'application/pdf' && (saveState === 'conflict' || conflictRetrying) && (
         <ConflictRecoveryNotice
           document={document}
           localContent={content}
@@ -502,7 +513,7 @@ export function DocumentWorkspace({
           serverHead={conflictHeadQuery.data}
           loading={conflictHeadQuery.isLoading || conflictHeadQuery.isFetching}
           error={conflictHeadQuery.isError}
-          retrying={false}
+          retrying={conflictRetrying}
           onRefresh={() => void conflictHeadQuery.refetch()}
           onRebaseAndRetry={rebaseAndRetry}
           onDiscard={discardLocalDraft}
@@ -521,17 +532,18 @@ export function DocumentWorkspace({
           {offlineRecoveryMessage(session.draftPersistenceState)}
         </div>
       )}
-      {document.content_type !== 'application/pdf' && session.draftPersistenceState === 'failed' && (
-        <DraftRecoveryNotice
-          title={document.title}
-          contentType={document.content_type}
-          content={content}
-          operation={session.draftPersistenceOperation}
-          error={session.draftPersistenceError}
-          retrying={false}
-          onRetry={() => sessions.retryDraftPersistence(documentId)}
-        />
-      )}
+      {document.content_type !== 'application/pdf' &&
+        (session.draftPersistenceState === 'failed' || session.draftRetrying) && (
+          <DraftRecoveryNotice
+            title={document.title}
+            contentType={document.content_type}
+            content={content}
+            operation={session.draftPersistenceOperation}
+            error={session.draftPersistenceError}
+            retrying={session.draftRetrying === true}
+            onRetry={() => sessions.retryDraftPersistence(documentId)}
+          />
+        )}
       {source.captureError && (
         <StateMessage
           compact
@@ -988,6 +1000,58 @@ function MobileInspectorToggle() {
   )
 }
 
+type DocumentDetails = { title: string; path: string }
+
+/**
+ * The title and path inputs. They mount with the dialog, and a field the person has not
+ * edited follows the document, so saving a path never restores an older title.
+ */
+function DocumentDetailsFields({
+  document,
+  busy,
+  onSave,
+}: {
+  document: Document
+  busy: boolean
+  onSave: (details: DocumentDetails) => void
+}) {
+  const [edited, setEdited] = useState<Partial<DocumentDetails>>({})
+  const title = edited.title ?? document.title
+  const path = edited.path ?? document.path ?? ''
+  return (
+    <>
+      <label>
+        Title
+        <input
+          value={title}
+          onChange={(event) => {
+            const { value } = event.target
+            setEdited((current) => ({ ...current, title: value }))
+          }}
+        />
+      </label>
+      <label>
+        Workspace path
+        <input
+          value={path}
+          onChange={(event) => {
+            const { value } = event.target
+            setEdited((current) => ({ ...current, path: value }))
+          }}
+        />
+      </label>
+      <button
+        type="button"
+        className="secondary-action"
+        disabled={busy}
+        onClick={() => onSave({ title, path })}
+      >
+        Save details
+      </button>
+    </>
+  )
+}
+
 function DocumentToolbar({
   document,
   saveState,
@@ -1011,10 +1075,8 @@ function DocumentToolbar({
 }) {
   const navigate = useNavigate()
   const sessions = useDocumentSessions()
-  const [title, setTitle] = useState(document.title)
-  const [path, setPath] = useState(document.path ?? '')
   const saveDetails = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ title, path }: DocumentDetails) => {
       let current = document
       if (title !== document.title) current = await sessions.rename(document.document_id, title)
       if (path !== (document.path ?? '')) {
@@ -1120,22 +1182,11 @@ function DocumentToolbar({
                 )}
               </div>
               <hr />
-              <label>
-                Title
-                <input value={title} onChange={(event) => setTitle(event.target.value)} />
-              </label>
-              <label>
-                Workspace path
-                <input value={path} onChange={(event) => setPath(event.target.value)} />
-              </label>
-              <button
-                type="button"
-                className="secondary-action"
-                disabled={busy}
-                onClick={() => saveDetails.mutate(undefined, { onSuccess: close })}
-              >
-                Save details
-              </button>
+              <DocumentDetailsFields
+                document={document}
+                busy={busy}
+                onSave={(details) => saveDetails.mutate(details, { onSuccess: close })}
+              />
               <button
                 type="button"
                 className="secondary-action"

@@ -12,6 +12,10 @@ class MutationCoordinator:
     mutation for one document owns its complete database/materialization/search
     pipeline. Backups take an exclusive generation barrier and therefore observe
     neither half of an in-flight mutation.
+
+    A thread holds at most one generation role. Mutations nest inside mutations,
+    but any nesting that involves ``exclusive`` would wait on its own thread, so
+    it raises ``RuntimeError`` instead.
     """
 
     def __init__(self) -> None:
@@ -20,6 +24,7 @@ class MutationCoordinator:
         self._active_mutations = 0
         self._backup_active = False
         self._waiting_backups = 0
+        self._exclusive_owner_tid: int | None = None
         self._document_locks: dict[str, threading.RLock] = {}
         self._document_lock_users: dict[str, int] = {}
         self._keyed_creation_locks: dict[tuple[str, str], threading.RLock] = {}
@@ -48,6 +53,19 @@ class MutationCoordinator:
         else:
             with self._creation_lock:
                 yield
+
+    @contextmanager
+    def organization_plan(self, actor_id: str, idempotency_key: str) -> Iterator[None]:
+        """Let one thread run a keyed plan; a concurrent retry waits for its result.
+
+        Enter this before any generation or document lock, because the plan takes
+        both. Its key space is separate from ``creation``, so a document created with
+        the same idempotency key never waits on a plan.
+        """
+        with self.creation(
+            actor_id=f"organization-plan:{actor_id}", idempotency_key=idempotency_key
+        ):
+            yield
 
     @contextmanager
     def document(self, document_id: str) -> Iterator[None]:
@@ -81,6 +99,8 @@ class MutationCoordinator:
             yield
             return
         with self._condition:
+            if self._exclusive_owner_tid == threading.get_ident():
+                raise RuntimeError("A mutation cannot start inside its own exclusive generation")
             while self._backup_active or self._waiting_backups:
                 self._condition.wait()
             self._active_mutations += 1
@@ -101,19 +121,28 @@ class MutationCoordinator:
         Backups and multi-document filesystem operations use this barrier so no
         document mutation can observe or create a half-applied generation.
         """
+        owner_tid = threading.get_ident()
+        if getattr(self._local, "mutating", False):
+            raise RuntimeError("An exclusive generation cannot start inside a mutation")
         with self._condition:
+            if self._exclusive_owner_tid == owner_tid:
+                raise RuntimeError("An exclusive generation cannot be nested")
             self._waiting_backups += 1
             try:
                 while self._backup_active or self._active_mutations:
                     self._condition.wait()
+                self._backup_active = True
+                self._exclusive_owner_tid = owner_tid
             finally:
                 self._waiting_backups -= 1
-            self._backup_active = True
+                if self._waiting_backups == 0 and not self._backup_active:
+                    self._condition.notify_all()
         try:
             yield
         finally:
             with self._condition:
                 self._backup_active = False
+                self._exclusive_owner_tid = None
                 self._condition.notify_all()
 
     @contextmanager

@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -337,6 +338,11 @@ class PdfResearchService:
         return [row["document_id"] for row in rows]
 
     def extract_text(self, document_id: str, cancel_event: threading.Event | None = None) -> bool:
+        """Claim one pending PDF and settle it as ready, failed, or pending again.
+
+        A document trashed while its text is parsed returns to the queue, so a
+        later restore extracts it.
+        """
         self._require_pdf(document_id)
         with self.database.transaction() as connection:
             claimed = connection.execute(
@@ -345,6 +351,10 @@ class PdfResearchService:
                 SET extraction_status = 'processing', extraction_error = NULL,
                     extraction_attempts = extraction_attempts + 1
                 WHERE document_id = ? AND extraction_status = 'pending'
+                    AND EXISTS (
+                        SELECT 1 FROM documents d
+                        WHERE d.document_id = pdf_documents.document_id AND d.deleted = 0
+                    )
                 """,
                 (document_id,),
             )
@@ -357,19 +367,25 @@ class PdfResearchService:
             if cancel_event is not None and cancel_event.is_set():
                 raise _ExtractionCancelledError
             with self.database.transaction() as connection:
-                connection.execute("DELETE FROM pdf_pages WHERE document_id = ?", (document_id,))
-                connection.executemany(
-                    "INSERT INTO pdf_pages(document_id, page_number, text) VALUES (?, ?, ?)",
-                    [(document_id, index, text) for index, text in enumerate(pages, start=1)],
-                )
-                connection.execute(
+                ready = connection.execute(
                     """
                     UPDATE pdf_documents
                     SET page_count = ?, extraction_status = 'ready', extraction_error = NULL,
                         extracted_at = ?
                     WHERE document_id = ? AND extraction_status = 'processing'
+                        AND EXISTS (
+                            SELECT 1 FROM documents d
+                            WHERE d.document_id = pdf_documents.document_id AND d.deleted = 0
+                        )
                     """,
                     (len(pages), utc_now(), document_id),
+                )
+                if ready.rowcount != 1:
+                    raise _ExtractionCancelledError
+                connection.execute("DELETE FROM pdf_pages WHERE document_id = ?", (document_id,))
+                connection.executemany(
+                    "INSERT INTO pdf_pages(document_id, page_number, text) VALUES (?, ?, ?)",
+                    [(document_id, index, text) for index, text in enumerate(pages, start=1)],
                 )
         except _ExtractionCancelledError:
             with self.database.transaction() as connection:
@@ -388,11 +404,23 @@ class PdfResearchService:
                     UPDATE pdf_documents
                     SET extraction_status = 'failed', extraction_error = ?
                     WHERE document_id = ? AND extraction_status = 'processing'
+                        AND EXISTS (
+                            SELECT 1 FROM documents d
+                            WHERE d.document_id = pdf_documents.document_id AND d.deleted = 0
+                        )
                     """,
                     (str(error)[:1000], document_id),
                 )
+                connection.execute(
+                    """
+                    UPDATE pdf_documents SET extraction_status = 'pending'
+                    WHERE document_id = ? AND extraction_status = 'processing'
+                    """,
+                    (document_id,),
+                )
             return False
-        self.search_index.sync(self.documents.get_document(document_id))
+        with suppress(NotFoundError):
+            self.search_index.sync(self.documents.get_document(document_id))
         return True
 
     def _parse_pages(self, document_id: str, cancel_event: threading.Event | None) -> list[str]:
@@ -476,6 +504,7 @@ class PdfResearchService:
             return TypeAdapter(list[str]).validate_json(output.read_bytes())
 
     def retry_extraction(self, document_id: str) -> Document:
+        """Queue a failed extraction again, without the pages of any earlier result."""
         self._require_pdf(document_id)
         with self.database.transaction() as connection:
             row = connection.execute(
@@ -486,21 +515,33 @@ class PdfResearchService:
                 raise NotFoundError(f"PDF document not found: {document_id}")
             if row["extraction_status"] == "processing":
                 raise ConflictError("PDF text extraction is already running")
-            connection.execute(
+            if row["extraction_status"] == "ready":
+                raise ConflictError("PDF text extraction is already complete")
+            queued = connection.execute(
                 """
                 UPDATE pdf_documents
-                SET extraction_status = 'pending', extraction_error = NULL
-                WHERE document_id = ?
+                SET extraction_status = 'pending', extraction_error = NULL,
+                    page_count = NULL, extracted_at = NULL
+                WHERE document_id = ? AND extraction_status = 'failed'
                 """,
                 (document_id,),
             )
+            if queued.rowcount:
+                connection.execute("DELETE FROM pdf_pages WHERE document_id = ?", (document_id,))
+                self.search_index.replace(connection, document_id)
         return self.documents.get_document(document_id)
 
     def pages(self, document_id: str) -> list[PdfPage]:
+        """Return extracted pages only while the extraction that wrote them is current."""
         self._require_pdf(document_id)
         with self.database.connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM pdf_pages WHERE document_id = ? ORDER BY page_number",
+                """
+                SELECT pages.* FROM pdf_pages pages
+                JOIN pdf_documents p ON p.document_id = pages.document_id
+                WHERE pages.document_id = ? AND p.extraction_status = 'ready'
+                ORDER BY pages.page_number
+                """,
                 (document_id,),
             ).fetchall()
         return [PdfPage.model_validate(dict(row)) for row in rows]
@@ -669,7 +710,7 @@ class PdfResearchService:
                     resource_id=annotation_id,
                 )
         self.search_index.sync(document)
-        return self.get_annotation(annotation_id)
+        return self.get_annotation(annotation_id, include_deleted=True)
 
     def update_annotation(
         self,
@@ -684,7 +725,7 @@ class PdfResearchService:
         actor_id: str,
         idempotency_key: str,
     ) -> Annotation:
-        current = self.get_annotation(annotation_id)
+        current = self.get_annotation(annotation_id, include_deleted=True)
         normalized = self._normalize_annotation_fields(
             annotation_type=current.annotation_type,
             selected_text=selected_text,
@@ -711,7 +752,7 @@ class PdfResearchService:
         actor_id: str,
         idempotency_key: str,
     ) -> Annotation:
-        current = self.get_annotation(annotation_id)
+        current = self.get_annotation(annotation_id, include_deleted=True)
         normalized = AnnotationFields(
             selected_text=current.selected_text,
             note=current.note,
@@ -843,7 +884,7 @@ class PdfResearchService:
                     resource_id=current.annotation_id,
                 )
         self.search_index.sync(self.documents.get_document(current.document_id))
-        return self.get_annotation(current.annotation_id, include_deleted=deleted)
+        return self.get_annotation(current.annotation_id, include_deleted=True)
 
     def _require_pdf(self, document_id: str) -> Document:
         document = self.documents.get_document(document_id)

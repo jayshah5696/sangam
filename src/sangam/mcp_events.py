@@ -24,6 +24,7 @@ from starlette.requests import Request
 
 from sangam.db import Database
 from sangam.errors import SangamError
+from sangam.mcp_state import Blocking
 
 COALESCE_SECONDS = 0.05
 READ_SPACING_SECONDS = 0.25
@@ -34,10 +35,14 @@ class ResourceSubscriptions:
     """Bounded listeners with independent authority and SDK-owned wire framing."""
 
     def __init__(
-        self, read: Callable[[str, str], dict[str, JsonValue]], database: Database
+        self,
+        read: Callable[[str, str], dict[str, JsonValue]],
+        database: Database,
+        blocking: Blocking = asyncio.to_thread,
     ) -> None:
         self.read = read
         self.database = database
+        self.blocking = blocking
         self.active = 0
 
     def snapshot(self, token: str, uris: list[str]) -> dict[str, str]:
@@ -78,7 +83,7 @@ class ResourceSubscriptions:
             raise MCPError(INVALID_PARAMS, "An authenticated HTTP connection is required")
         token = ctx.request.headers.get("authorization", "").partition(" ")[2].strip()
         try:
-            previous = await asyncio.to_thread(self.snapshot, token, uris)
+            previous = await self.blocking(partial(self.snapshot, token, uris))
         except SangamError as error:
             raise MCPError(INVALID_PARAMS, error.message) from error
         params.notifications = SubscriptionFilter(resource_subscriptions=uris or None)
@@ -97,7 +102,7 @@ class ResourceSubscriptions:
                 changed.clear()
                 read_at = loop.time()
                 try:
-                    current = await asyncio.to_thread(self.snapshot, token, uris)
+                    current = await self.blocking(partial(self.snapshot, token, uris))
                 except SangamError:
                     handler.close()
                     return

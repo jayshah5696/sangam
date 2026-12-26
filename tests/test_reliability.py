@@ -79,12 +79,12 @@ def test_readiness_reports_all_release_checks_and_degrades_on_pending_state(
 
 
 def test_readiness_exposes_startup_reconciliation_and_schema_failures(client: TestClient) -> None:
-    client.app.state.startup_reconciliation_error = RuntimeError("injected")
+    client.app.state.startup_reconciliation = "failed"
     startup = client.get("/api/v1/readiness")
     assert startup.status_code == 503
     assert startup.json()["checks"]["startup_reconciliation"]["detail"] == "failed"
 
-    client.app.state.startup_reconciliation_error = None
+    client.app.state.startup_reconciliation = "complete"
     database = client.app.state.services.documents.database
     with database.transaction() as connection:
         connection.execute(

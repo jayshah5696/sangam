@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { TypographyOption } from '@openai/chatkit'
 import { ChatKit, useChatKit } from '@openai/chatkit-react'
@@ -35,7 +35,8 @@ import { queryKeys } from '../queryKeys'
 import { planScreenChange, type ScreenRequest, type ScreenState } from '../screenControl'
 
 import { CompletionRow } from './chat/CompletionRow'
-import { PendingReviewCard, reviewViewFor, type PendingReview } from './chat/PendingReviewCard'
+import { EffectReviewController, type EffectReviewResult } from './chat/effectReviewController'
+import { PendingReviewCard } from './chat/PendingReviewCard'
 import { ProposalReviewList } from './chat/ProposalReview'
 import { PublishedFromChat } from './chat/PublishedFromChat'
 import {
@@ -56,6 +57,9 @@ export {
 }
 
 const SELECTION_LIMIT = 20_000
+/** What a thread's approved effects produced. Kept per thread, so a late result lands in its own thread. */
+type ThreadOutcome = { published?: IssuedPublication | null; createdDocument?: Document | null }
+type TrayError = { title: string; retry: () => void }
 const THREAD_STORAGE_KEY = 'sangam.chat-thread.workspace'
 
 export function ChatPanel({
@@ -94,23 +98,20 @@ export function ChatPanel({
   )
   const [chatEpoch, setChatEpoch] = useState(0)
   const [instructionsOverride, setInstructionsOverride] = useState('')
-  const [review, setReview] = useState<PendingReview | null>(null)
-  const [decisionError, setDecisionError] = useState(false)
-  const [deciding, setDeciding] = useState(false)
-  const [published, setPublished] = useState<IssuedPublication | null>(null)
-  const [createdDocument, setCreatedDocument] = useState<Document | null>(null)
-  const pendingEffect = review?.effect ?? null
+  const [outcomes, setOutcomes] = useState<ReadonlyMap<string, ThreadOutcome>>(() => new Map())
+  const recordOutcome = useCallback((outcomeThreadId: string, outcome: ThreadOutcome) => {
+    setOutcomes((current) =>
+      new Map(current).set(outcomeThreadId, { ...current.get(outcomeThreadId), ...outcome }),
+    )
+  }, [])
+  const outcome = threadId ? outcomes.get(threadId) : undefined
+  const published = outcome?.published
+  const createdDocument = outcome?.createdDocument
   const [openedCitation, setOpenedCitation] = useState<CitationTarget | null>(null)
   const [resumingEffectId, setResumingEffectId] = useState<string | null>(null)
   const [resumeErrorIds, setResumeErrorIds] = useState<Set<string>>(() => new Set())
-  const reviewResolver = useRef<((result: Record<string, JsonPayload>) => void) | null>(null)
-  const [settledEffectIds, setSettledEffectIds] = useState<Set<string>>(() => new Set())
   const threadIdRef = useRef(threadId)
   const configQuery = useQuery({ queryKey: queryKeys.chat.config, queryFn: api.chatConfig })
-  const autonomyModeRef = useRef(configQuery.data?.autonomy_mode ?? 'review')
-  useEffect(() => {
-    autonomyModeRef.current = configQuery.data?.autonomy_mode ?? 'review'
-  }, [configQuery.data?.autonomy_mode])
   const script = useChatKitScript(configQuery.isSuccess)
   const proposalsQuery = useQuery({
     queryKey: queryKeys.chat.proposals(activeDocument?.document_id ?? null, threadId),
@@ -147,86 +148,97 @@ export function ChatPanel({
   const [historyOpened, setHistoryOpened] = useState(false)
   const [dismissingEffectId, setDismissingEffectId] = useState<string | null>(null)
   const [clearingResolved, setClearingResolved] = useState(false)
+  const [trayError, setTrayError] = useState<TrayError | null>(null)
+  const historyRequest = useRef(0)
 
   const [historyThreadId, setHistoryThreadId] = useState(threadId)
   if (historyThreadId !== threadId) {
     setHistoryThreadId(threadId)
+    setLoadingHistory(false)
+    setTrayError(null)
+    setDismissingEffectId(null)
+    setClearingResolved(false)
+    setResumingEffectId(null)
     setHistoryEffects([])
     setHistoryCursor(undefined)
     setHasMoreHistory(false)
     setHistoryOpened(false)
   }
 
-  const loadHistory = useCallback(
-    async (reset = false) => {
-      if (!threadId) return
-      try {
-        setLoadingHistory(true)
-        const cursor = reset ? undefined : historyCursor
-        const items = await api.listChatEffects(threadId, undefined, {
-          view: 'history',
-          limit: 20,
-          cursor,
+  const loadHistory = async (reset = false) => {
+    if (!threadId) return
+    historyRequest.current += 1
+    const request = historyRequest.current
+    const isCurrent = () => request === historyRequest.current && threadIdRef.current === threadId
+    setTrayError(null)
+    setLoadingHistory(true)
+    try {
+      const items = await api.listChatEffects(threadId, undefined, {
+        view: 'history',
+        limit: 20,
+        cursor: reset ? undefined : historyCursor,
+      })
+      if (!isCurrent()) return
+      setHistoryEffects((previous) => (reset ? items : [...previous, ...items]))
+      const lastItem = items.at(-1)
+      const mayHaveMore = items.length === 20 && lastItem !== undefined
+      if (mayHaveMore) setHistoryCursor(lastItem.effect_id)
+      setHasMoreHistory(mayHaveMore)
+      setLoadingHistory(false)
+    } catch {
+      if (!isCurrent()) return
+      setLoadingHistory(false)
+      setTrayError({ title: 'Effect history could not be loaded', retry: () => void loadHistory(reset) })
+    }
+  }
+
+  const refreshEffects = useCallback(
+    (effectThreadId: string | null) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(effectThreadId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(effectThreadId) }),
+      ]),
+    [queryClient],
+  )
+
+  const dismissEffect = async (effect: ChatEffect) => {
+    setTrayError(null)
+    setDismissingEffectId(effect.effect_id)
+    try {
+      await api.acknowledgeChatEffects([effect.effect_id])
+      await refreshEffects(threadId)
+    } catch {
+      if (threadIdRef.current === threadId)
+        setTrayError({
+          title: 'The failed effect could not be dismissed',
+          retry: () => void dismissEffect(effect),
         })
-        if (reset) {
-          setHistoryEffects(items)
-        } else {
-          setHistoryEffects((prev) => [...prev, ...items])
-        }
-        const lastItem = items[items.length - 1]
-        if (items.length === 20 && lastItem) {
-          setHistoryCursor(lastItem.effect_id)
-          setHasMoreHistory(true)
-        } else {
-          setHasMoreHistory(false)
-        }
-      } finally {
-        setLoadingHistory(false)
-      }
-    },
-    [threadId, historyCursor],
-  )
+    } finally {
+      setDismissingEffectId((current) => (current === effect.effect_id ? null : current))
+    }
+  }
 
-  const dismissEffect = useCallback(
-    async (effect: ChatEffect) => {
-      try {
-        setDismissingEffectId(effect.effect_id)
-        await api.acknowledgeChatEffects([effect.effect_id])
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(threadId) }),
-        ])
-      } finally {
-        setDismissingEffectId(null)
-      }
-    },
-    [queryClient, threadId],
-  )
-
-  const clearResolvedFailures = useCallback(async () => {
+  const clearResolvedFailures = async () => {
     const failedIds = (effectsQuery.data ?? [])
       .filter((e) => e.status === 'failed' && !e.acknowledged_at)
       .map((e) => e.effect_id)
     if (!failedIds.length) return
+    const isCurrent = () => threadIdRef.current === threadId
+    setTrayError(null)
+    setClearingResolved(true)
     try {
-      setClearingResolved(true)
       await api.acknowledgeChatEffects(failedIds)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(threadId) }),
-      ])
+      await refreshEffects(threadId)
+    } catch {
+      if (isCurrent())
+        setTrayError({
+          title: 'The failed effects could not be cleared',
+          retry: () => void clearResolvedFailures(),
+        })
     } finally {
-      setClearingResolved(false)
+      if (isCurrent()) setClearingResolved(false)
     }
-  }, [effectsQuery.data, queryClient, threadId])
-  const removeEffectFromPendingCache = useCallback(
-    (effectId: string) => {
-      queryClient.setQueryData<ChatEffect[]>(queryKeys.chat.effects(threadId), (effects) =>
-        effects?.filter((effect) => effect.effect_id !== effectId),
-      )
-    },
-    [queryClient, threadId],
-  )
+  }
   const refreshProposals = useCallback(
     () =>
       Promise.all([
@@ -240,86 +252,62 @@ export function ChatPanel({
       ]),
     [activeDocument?.document_id, queryClient, threadId],
   )
-  const showPendingEffect = useCallback((effect: ChatEffect) => {
-    if (effect.status !== 'pending_approval') return false
-    const view = reviewViewFor(effect)
-    if (!view) return false
-    if (view.kind === 'publish') setPublished(null)
-    if (view.kind === 'create') setCreatedDocument(null)
-    setDecisionError(false)
-    setReview({ effect, view })
-    return true
-  }, [])
-  const clearPendingReview = useCallback(
-    (result: Record<string, JsonPayload> = { approved: false, status: 'cancelled' }) => {
-      reviewResolver.current?.(result)
-      reviewResolver.current = null
-      setReview(null)
-      setDecisionError(false)
-      setDeciding(false)
+  const announceApplied = useCallback(
+    async (effect: ChatEffect, result: EffectReviewResult) => {
+      if (effect.capability_id === 'create_document') {
+        const created = documentSchema.safeParse(result)
+        if (created.success) recordOutcome(effect.thread_id, { createdDocument: created.data })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
+        return
+      }
+      if (effect.capability_id === 'publish_document' || effect.capability_id === 'update_publication') {
+        const issued = issuedPublicationSchema.safeParse(result)
+        if (issued.success && (effect.capability_id === 'publish_document' || issued.data.token))
+          recordOutcome(effect.thread_id, { published: issued.data })
+      }
+      await Promise.all(
+        appliedChatEffectQueryKeys().map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      )
     },
-    [],
+    [queryClient, recordOutcome],
   )
+  const [reviews] = useState(
+    () =>
+      new EffectReviewController({
+        getEffect: api.getChatEffect,
+        decide: api.decideChatEffect,
+        mayAutoApprove: (effect) => browserMayApprove(queryClient, effect),
+        onPresent: (effect, { view }) => {
+          if (view.kind === 'publish') recordOutcome(effect.thread_id, { published: null })
+          if (view.kind === 'create') recordOutcome(effect.thread_id, { createdDocument: null })
+        },
+        onApplied: (effect, result) => void announceApplied(effect, result),
+        onSettled: (effect) => {
+          queryClient.setQueryData<ChatEffect[]>(queryKeys.chat.effects(effect.thread_id), (effects) =>
+            effects?.filter(({ effect_id: id }) => id !== effect.effect_id),
+          )
+          void refreshEffects(effect.thread_id)
+        },
+      }),
+  )
+  const reviewState = useSyncExternalStore(reviews.subscribe, reviews.getState)
+  useEffect(() => () => reviews.leaveThread(), [reviews])
+  useEffect(() => {
+    if (reviewState.phase === 'idle' && effectsQuery.data) void reviews.offer(effectsQuery.data)
+  }, [effectsQuery.data, reviewState.phase, reviews])
   const discardThreadReviews = useCallback(
     (discardedThreadId: string | null) => {
-      if (discardedThreadId) {
-        const queryKey = queryKeys.chat.effects(discardedThreadId)
-        const effects = queryClient.getQueryData<ChatEffect[]>(queryKey) ?? []
-        const discardedIds = effects
-          .filter((effect) => effect.status === 'pending_approval')
-          .map((effect) => effect.effect_id)
-        if (discardedIds.length > 0) {
-          setSettledEffectIds((effectIds) => new Set([...effectIds, ...discardedIds]))
-          queryClient.setQueryData<ChatEffect[]>(
-            queryKey,
-            effects.filter((effect) => effect.status !== 'pending_approval'),
-          )
-        }
-      }
-      clearPendingReview()
-    },
-    [clearPendingReview, queryClient],
-  )
-  /** A cached YOLO mode is confirmed with the server before the browser approves a publication. */
-  const browserMayApprove = useCallback(
-    async (effect: ChatEffect) => {
-      if (autonomyModeRef.current !== 'workspace') return false
-      if (effect.effect_class !== 'external') return true
-      return queryClient
-        .fetchQuery({ queryKey: queryKeys.chat.config, queryFn: api.chatConfig, staleTime: 0 })
-        .then(
-          (latest) => latest.autonomy_mode === 'workspace',
-          () => false,
+      const queryKey = queryKeys.chat.effects(discardedThreadId)
+      const effects = queryClient.getQueryData<ChatEffect[]>(queryKey) ?? []
+      const pending = effects.filter((effect) => effect.status === 'pending_approval')
+      reviews.leaveThread(pending.map((effect) => effect.effect_id))
+      if (pending.length > 0)
+        queryClient.setQueryData<ChatEffect[]>(
+          queryKey,
+          effects.filter((effect) => effect.status !== 'pending_approval'),
         )
     },
-    [queryClient],
-  )
-  const requestEffectReview = useCallback(
-    async (params: { effect_id?: string; argument_digest?: string }) => {
-      const effectId = params.effect_id ?? ''
-      const digest = params.argument_digest ?? ''
-      if (!effectId || !digest) return { approved: false, error: 'Invalid effect review request' }
-      const effect = await api.getChatEffect(effectId)
-      if (effect.argument_digest !== digest) {
-        return { approved: false, error: 'Effect review request no longer matches' }
-      }
-      if (effect.status === 'completed') return { ...effect.result, approved: true }
-      if (effect.status === 'pending_approval' && (await browserMayApprove(effect))) {
-        const decision = await api.decideChatEffect(effect, 'approve', 'YOLO autonomy mode')
-        return decision.client_result
-      }
-      if (!showPendingEffect(effect)) return { approved: false, error: `Effect is ${effect.status}` }
-      return new Promise<Record<string, JsonPayload>>((resolve) => {
-        reviewResolver.current = resolve
-      })
-    },
-    [browserMayApprove, showPendingEffect],
-  )
-  useEffect(
-    () => () => {
-      reviewResolver.current = null
-    },
-    [],
+    [queryClient, reviews],
   )
   const pendingPageRef = useRef<{ path: string; answering: boolean } | null>(null)
   /** Appearance changes at once. A page opens after the answer, because it may close this chat. */
@@ -344,7 +332,7 @@ export function ChatPanel({
     selectedText: activeSelectedText,
     refreshProposals,
     navigate,
-    requestEffectReview,
+    requestEffectReview: reviews.request,
     controlScreen,
     workspaceAgent: false,
   })
@@ -360,49 +348,19 @@ export function ChatPanel({
       selectedText: activeSelectedText,
       refreshProposals,
       navigate,
-      requestEffectReview,
+      requestEffectReview: reviews.request,
       controlScreen,
       workspaceAgent: configQuery.data?.workspace_agent ?? false,
     }
   })
-  useEffect(() => {
-    const pending = effectsQuery.data?.find(
-      (effect) => effect.status === 'pending_approval' && !settledEffectIds.has(effect.effect_id),
-    )
-    if (pendingEffect || !pending) return
-    let active = true
-    void browserMayApprove(pending).then(async (approve) => {
-      if (!active) return
-      if (!approve) {
-        if (!settledEffectIds.has(pending.effect_id)) showPendingEffect(pending)
-        return
-      }
-      await api.decideChatEffect(pending, 'approve', 'YOLO autonomy mode').catch(() => undefined)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
-    })
-    return () => {
-      active = false
-    }
-  }, [
-    browserMayApprove,
-    effectsQuery.data,
-    pendingEffect,
-    queryClient,
-    settledEffectIds,
-    showPendingEffect,
-    threadId,
-  ])
   const handleThreadChange = useCallback(
     ({ threadId: nextThreadId }: { threadId: string | null }) => {
       const previousThreadId = threadIdRef.current
       if (previousThreadId !== nextThreadId) {
         discardThreadReviews(previousThreadId)
         if (previousThreadId) {
-          void api
-            .cancelChatRun(previousThreadId)
-            .finally(() =>
-              queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(previousThreadId) }),
-            )
+          const refresh = () => refreshEffects(previousThreadId)
+          void api.cancelChatRun(previousThreadId).then(refresh, refresh)
         }
       }
       threadIdRef.current = nextThreadId
@@ -410,7 +368,7 @@ export function ChatPanel({
       if (nextThreadId) localStorage.setItem(threadStorageKey, nextThreadId)
       else localStorage.removeItem(threadStorageKey)
     },
-    [discardThreadReviews, queryClient, threadStorageKey],
+    [discardThreadReviews, refreshEffects, threadStorageKey],
   )
   const handleResponseEnd = useCallback(() => {
     const { workspaceAgent, navigate: go, refreshProposals: refresh } = liveRef.current
@@ -489,77 +447,6 @@ export function ChatPanel({
           : 'normal',
     [preferences.uiDensity],
   )
-  const reconcileEffectAfterDecisionFailure = useCallback(
-    async (effect: ChatEffect) => {
-      try {
-        const current = await api.getChatEffect(effect.effect_id)
-        if (current.status === 'pending_approval') return false
-        setSettledEffectIds((effectIds) => new Set(effectIds).add(effect.effect_id))
-        const payload = {
-          ...current.result,
-          approved: current.status === 'completed',
-          status: current.status,
-          failure:
-            current.failure ??
-            (current.status === 'failed'
-              ? {
-                  code: 'effect_failed',
-                  message: 'The effect could not be completed.',
-                  retry_safe: false,
-                }
-              : null),
-        } satisfies Record<string, JsonPayload>
-        clearPendingReview(payload)
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(current.thread_id) }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.chat.effectsSummary(current.thread_id) }),
-        ])
-        return true
-      } catch {
-        return false
-      }
-    },
-    [clearPendingReview, queryClient],
-  )
-  const announceApplied = useCallback(
-    async (effect: ChatEffect, result: Record<string, JsonPayload>) => {
-      if (effect.capability_id === 'create_document') {
-        setCreatedDocument(documentSchema.parse(result))
-        await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
-        return
-      }
-      if (effect.capability_id === 'publish_document') {
-        setPublished(issuedPublicationSchema.parse(result))
-      } else if (effect.capability_id === 'update_publication') {
-        const issued = issuedPublicationSchema.safeParse(result)
-        if (issued.success && issued.data.token) setPublished(issued.data)
-      }
-      await Promise.all(
-        appliedChatEffectQueryKeys().map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      )
-    },
-    [queryClient],
-  )
-  const decide = async (verdict: 'approve' | 'deny') => {
-    if (!review || deciding) return
-    const { effect } = review
-    setDeciding(true)
-    setDecisionError(false)
-    try {
-      const decision = await api.decideChatEffect(effect, verdict)
-      setSettledEffectIds((effectIds) => new Set(effectIds).add(effect.effect_id))
-      if (verdict === 'approve') await announceApplied(effect, decision.client_result)
-      reviewResolver.current?.(decision.client_result)
-      reviewResolver.current = null
-      removeEffectFromPendingCache(effect.effect_id)
-      setReview(null)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
-    } catch {
-      if (!(await reconcileEffectAfterDecisionFailure(effect))) setDecisionError(true)
-    } finally {
-      setDeciding(false)
-    }
-  }
   const resumeEffect = async (effect: ChatEffect) => {
     if (resumingEffectId) return
     setResumingEffectId(effect.effect_id)
@@ -571,12 +458,11 @@ export function ChatPanel({
     try {
       const decision = await api.decideChatEffect(effect, 'approve')
       await announceApplied(effect, decision.client_result)
-      removeEffectFromPendingCache(effect.effect_id)
     } catch {
       setResumeErrorIds((effectIds) => new Set(effectIds).add(effect.effect_id))
     } finally {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.chat.effects(threadId) })
-      setResumingEffectId(null)
+      await refreshEffects(effect.thread_id)
+      setResumingEffectId((current) => (current === effect.effect_id ? null : current))
     }
   }
 
@@ -692,20 +578,41 @@ export function ChatPanel({
               onClose={() => setOpenedCitation(null)}
             />
           )}
-          {review && !settledEffectIds.has(review.effect.effect_id) && (
+          {reviewState.phase !== 'idle' && reviewState.phase !== 'autoApproving' && (
             <PendingReviewCard
-              review={review}
-              deciding={deciding}
-              error={decisionError}
-              onApprove={() => void decide('approve')}
-              onCancel={() => void decide('deny')}
+              review={reviewState.review}
+              deciding={reviewState.phase !== 'reviewing'}
+              error={reviewState.phase === 'reviewing' && reviewState.failed}
+              onApprove={() => void reviews.decide('approve')}
+              onCancel={() => void reviews.decide('deny')}
             />
           )}
-          {createdDocument && (
-            <CreatedFromChat document={createdDocument} onDismiss={() => setCreatedDocument(null)} />
+          {threadId && createdDocument && (
+            <CreatedFromChat
+              document={createdDocument}
+              onDismiss={() => recordOutcome(threadId, { createdDocument: null })}
+            />
           )}
-          {published && <PublishedFromChat result={published} onDismiss={() => setPublished(null)} />}
+          {threadId && published && (
+            <PublishedFromChat
+              result={published}
+              onDismiss={() => recordOutcome(threadId, { published: null })}
+            />
+          )}
+          {trayError && (
+            <StateMessage
+              compact
+              kind="error"
+              title={trayError.title}
+              action={
+                <button type="button" className="secondary-action" onClick={trayError.retry}>
+                  Retry
+                </button>
+              }
+            />
+          )}
           <ChatEffectTray
+            threadId={threadId}
             attentionEffects={(effectsQuery.data ?? []).filter(
               (effect) =>
                 effect.status !== 'pending_approval' &&
@@ -791,6 +698,20 @@ export function ChatPanel({
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * Whether the permission mode lets the browser approve an effect without asking. A cached
+ * YOLO mode is confirmed with the server before the browser approves a publication.
+ */
+async function browserMayApprove(queryClient: QueryClient, effect: ChatEffect) {
+  const queryKey = queryKeys.chat.config
+  if (queryClient.getQueryData<ChatRuntimeConfig>(queryKey)?.autonomy_mode !== 'workspace') return false
+  if (effect.effect_class !== 'external') return true
+  return queryClient.fetchQuery({ queryKey, queryFn: api.chatConfig, staleTime: 0 }).then(
+    (latest) => latest.autonomy_mode === 'workspace',
+    () => false,
   )
 }
 
@@ -944,6 +865,8 @@ export function SelectionChip({ selectedText }: { selectedText: string }) {
 }
 
 type ChatFramePhase = 'connecting' | 'ready' | 'error'
+/** `preparingContext` until the server accepts the turn, then `streaming` until the answer ends. */
+type ChatTurnState = 'idle' | 'preparingContext' | 'streaming'
 
 const CHAT_FRAME_TIMEOUT_MS = 15_000
 
@@ -1094,9 +1017,14 @@ function WorkspaceChatSurface({
   initialPrompt?: string
 }) {
   const [phase, setPhase] = useState<ChatFramePhase>('connecting')
-  const [isResponding, setIsResponding] = useState(false)
+  const [turn, setTurn] = useState<ChatTurnState>('idle')
+  const turnRef = useRef<ChatTurnState>('idle')
+  /** The only writer of the turn state. ChatKit callbacks read the ref, and the view reads the state. */
+  const moveTurn = useCallback((next: ChatTurnState) => {
+    turnRef.current = next
+    setTurn(next)
+  }, [])
   const responseAbortRef = useRef<AbortController | null>(null)
-  const respondingRef = useRef(false)
   const hydratedPrompt = useRef<string | null>(null)
   const [promptError, setPromptError] = useState(false)
   const [promptAttempt, setPromptAttempt] = useState(0)
@@ -1111,8 +1039,20 @@ function WorkspaceChatSurface({
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers)
       applyChatContextHeaders(headers, liveRef.current)
-      const startsTurn = chatRequestNeedsTurnContext(init?.body)
-      if (startsTurn) {
+      if (!chatRequestNeedsTurnContext(init?.body)) {
+        headers.delete('X-Sangam-Context-ID')
+        if (chatRequestReturnsClientResult(init?.body)) onClientResult()
+        return fetch(input, { ...init, headers })
+      }
+      const controller = new AbortController()
+      responseAbortRef.current = controller
+      moveTurn('preparingContext')
+      if (init?.signal?.aborted) controller.abort()
+      else init?.signal?.addEventListener('abort', () => controller.abort(), { once: true })
+      const moveOwnTurn = (next: ChatTurnState) => {
+        if (responseAbortRef.current === controller) moveTurn(next)
+      }
+      try {
         const snapshot = await api.createChatTurnContext({
           entry_point: liveRef.current.documentId ? 'document' : 'workspace',
           document_id: liveRef.current.documentId,
@@ -1125,23 +1065,25 @@ function WorkspaceChatSurface({
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         })
         headers.set('X-Sangam-Context-ID', snapshot.context_id)
-      } else {
-        headers.delete('X-Sangam-Context-ID')
-        if (chatRequestReturnsClientResult(init?.body)) onClientResult()
+        const response = await fetch(input, { ...init, headers, signal: controller.signal })
+        if (response.ok) liveRef.current.clearInstructionsOverride()
+        moveOwnTurn(response.ok ? 'streaming' : 'idle')
+        return response
+      } catch (error) {
+        moveOwnTurn('idle')
+        throw error
       }
-      const controller = startsTurn ? new AbortController() : null
-      if (controller) {
-        responseAbortRef.current = controller
-        setIsResponding(true)
-        if (init?.signal?.aborted) controller.abort()
-        else init?.signal?.addEventListener('abort', () => controller.abort(), { once: true })
-      }
-      const response = await fetch(input, { ...init, headers, signal: controller?.signal ?? init?.signal })
-      if (startsTurn && response.ok) liveRef.current.clearInstructionsOverride()
-      return response
     },
-    [liveRef, onClientResult],
+    [liveRef, moveTurn, onClientResult],
   )
+  /** Leaving a thread ends its turn here. A first message names its thread mid-turn, which ends nothing. */
+  const handleThreadChange = (thread: { threadId: string | null }) => {
+    if (activeThreadId && thread.threadId !== activeThreadId) {
+      responseAbortRef.current = null
+      moveTurn('idle')
+    }
+    onThreadChange(thread)
+  }
   const chatkitTheme = useMemo(
     () => ({ colorScheme: theme, typography, density }),
     [theme, typography, density],
@@ -1196,7 +1138,11 @@ function WorkspaceChatSurface({
     threadItemActions: { retry: true, feedback: false },
     thread: { autoScroll: true },
     onReady: () => {},
-    onError: () => setPhase('error'),
+    onError: () => {
+      responseAbortRef.current = null
+      moveTurn('idle')
+      setPhase('error')
+    },
     onClientTool: ({ name, params }) => {
       if (name === 'review_chat_effect') return liveRef.current.requestEffectReview(params)
       if (name === 'control_screen') return liveRef.current.controlScreen(params)
@@ -1205,19 +1151,16 @@ function WorkspaceChatSurface({
     widgets: {
       onAction: async (action) => {
         const answer = answerActionSchema.safeParse(action)
-        if (answer.success && !respondingRef.current) {
+        if (answer.success && turnRef.current === 'idle') {
           await chatkit.sendUserMessage({ text: answer.data.payload.text })
         }
       },
     },
-    onThreadChange,
-    onResponseStart: () => {
-      respondingRef.current = true
-    },
+    onThreadChange: handleThreadChange,
+    onResponseStart: () => moveTurn('streaming'),
     onResponseEnd: () => {
-      respondingRef.current = false
       responseAbortRef.current = null
-      setIsResponding(false)
+      moveTurn('idle')
       onResponseEnd()
     },
     onDeeplink: onCitationDeeplink,
@@ -1238,12 +1181,12 @@ function WorkspaceChatSurface({
       })
   }, [phase, initialPrompt, chatkit, promptAttempt])
   useEffect(() => {
-    let stopped = false
+    if (phase !== 'connecting') return
     let observedRoot: ShadowRoot | null = null
     const observer = new MutationObserver(() => check())
     const check = () => {
       const host = chatkitHostRef.current
-      if (!host || stopped) return
+      if (!host) return
       if (host.shadowRoot && host.shadowRoot !== observedRoot) {
         observer.disconnect()
         observedRoot = host.shadowRoot
@@ -1256,11 +1199,10 @@ function WorkspaceChatSurface({
     check()
     const interval = window.setInterval(check, 250)
     return () => {
-      stopped = true
       observer.disconnect()
       window.clearInterval(interval)
     }
-  }, [])
+  }, [phase])
   return (
     <>
       {promptError && (
@@ -1285,13 +1227,13 @@ function WorkspaceChatSurface({
       {compact && (
         <CompactChatControls
           onNewChat={() => {
-            onThreadChange({ threadId: null })
+            handleThreadChange({ threadId: null })
             void chatkit.setThreadId(null).then(() => chatkit.focusComposer())
           }}
           onShowHistory={() => void chatkit.showHistory()}
         />
       )}
-      {isResponding && (
+      {turn !== 'idle' && (
         <div className="chat-run-control" role="status">
           <span>Agent is working</span>
           <button
@@ -1300,8 +1242,7 @@ function WorkspaceChatSurface({
             onClick={() => {
               responseAbortRef.current?.abort()
               responseAbortRef.current = null
-              respondingRef.current = false
-              setIsResponding(false)
+              moveTurn('idle')
               if (activeThreadId) void api.cancelChatRun(activeThreadId)
             }}
           >

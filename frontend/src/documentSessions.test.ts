@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, type Document } from './api'
-import { deriveSaveState, DocumentSessionStore, type DraftStorage } from './documentSessions'
+import { ApiError, api, type Document } from './api'
+import {
+  deriveSaveState,
+  DocumentSessionStore,
+  saveStateAfterFailure,
+  type DraftStorage,
+} from './documentSessions'
 
 function documentAt(revision: string, content: string): Document {
   return {
@@ -53,7 +58,10 @@ function memoryStorage() {
   return { drafts, storage }
 }
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe('document session renames', () => {
   it('renames on top of an in-flight autosave instead of its stale base revision', async () => {
@@ -332,5 +340,282 @@ describe('document session autosave', () => {
     )
     expect(store.insertText('unopened', 'evidence')).toBe(false)
     store.dispose()
+  })
+})
+
+type PendingSave = {
+  base: string
+  content: string
+  title?: string
+  resolve: (document: Document) => void
+  reject: (error: Error) => void
+}
+
+const conflictError = () => new ApiError(409, 'conflict', 'The document changed since it was read', {})
+
+/** A store whose saves stay open until the test answers them. */
+async function openStore(online = true) {
+  vi.useFakeTimers()
+  const { drafts, storage } = memoryStorage()
+  const saves: PendingSave[] = []
+  const onServerDocument = vi.fn()
+  const store = new DocumentSessionStore({
+    storage,
+    onServerDocument,
+    isOnline: () => online,
+    saveDelay: 20,
+    persistDelay: 5,
+    insertionTimeout: 1_000,
+    saveDocument: (base, content, title) =>
+      new Promise((resolve, reject) => {
+        saves.push({ base: base.current_revision_id, content, title, resolve, reject })
+      }),
+  })
+  await store.initializeDocument(documentAt('rev-1', 'original'))
+  const session = () => store.getSession('doc-1')
+  const saveAt = (index: number) => {
+    const save = saves[index]
+    if (!save) throw new Error(`Save ${index} was not sent`)
+    return save
+  }
+  const edit = (content: string) => store.updateSession('doc-1', { content })
+  const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+  return { drafts, storage, store, saves, saveAt, session, edit, settle, onServerDocument }
+}
+
+describe('a server head adopted while a save is open', () => {
+  it('is not replaced by the late response of the older save', async () => {
+    const { store, saves, saveAt, session, edit, settle, onServerDocument } = await openStore()
+    edit('first edit')
+    await settle(20)
+    store.acceptServerDocument(documentAt('rev-3', 'first edit, with the proposal'))
+    expect(session().saveState).toBe('saving')
+
+    saveAt(0).resolve(documentAt('rev-2', 'first edit'))
+    await settle()
+
+    expect(session()).toMatchObject({
+      content: 'first edit, with the proposal',
+      baseRevisionId: 'rev-3',
+      saveState: 'saved',
+    })
+    expect(onServerDocument.mock.calls.map(([document]) => document.current_revision_id)).toEqual(['rev-3'])
+    await settle(5_000)
+    expect(saves).toHaveLength(1)
+  })
+
+  it('becomes the base of edits typed after the save was sent', async () => {
+    const { store, saveAt, session, edit, settle } = await openStore()
+    edit('first edit')
+    await settle(20)
+    edit('second edit')
+    store.acceptServerDocument(documentAt('rev-3', 'applied'))
+    saveAt(0).resolve(documentAt('rev-2', 'first edit'))
+    await settle(20)
+
+    expect(session().content).toBe('second edit')
+    expect(saveAt(1)).toMatchObject({ base: 'rev-3', content: 'second edit' })
+  })
+
+  it('still accepts the save when the adopted head is the revision it was based on', async () => {
+    const { store, saveAt, session, edit, settle } = await openStore()
+    edit('first edit')
+    await settle(20)
+    store.acceptServerDocument(documentAt('rev-1', 'original'))
+    saveAt(0).resolve(documentAt('rev-2', 'first edit'))
+    await settle()
+    expect(session()).toMatchObject({ content: 'first edit', baseRevisionId: 'rev-2', saveState: 'saved' })
+  })
+
+  it('cancels an autosave that it makes unnecessary', async () => {
+    const { store, saves, edit, settle } = await openStore()
+    edit('same text')
+    store.acceptServerDocument(documentAt('rev-2', 'same text'))
+    await settle(5_000)
+    expect(saves).toHaveLength(0)
+  })
+
+  it('keeps a real conflict visible instead of silently overwriting the new head', async () => {
+    const { store, saveAt, session, edit, settle } = await openStore()
+    edit('local')
+    await settle(20)
+    store.acceptServerDocument(documentAt('rev-2', 'remote'))
+    saveAt(0).reject(conflictError())
+    await settle(5_000)
+    expect(session()).toMatchObject({ content: 'local', baseRevisionId: 'rev-2', saveState: 'conflict' })
+  })
+})
+
+describe('save state while a write is open', () => {
+  it('stays saving when the person types, even back to the last saved text', async () => {
+    const { saveAt, session, edit, settle } = await openStore()
+    edit('first edit')
+    await settle(20)
+    edit('second edit')
+    expect(session().saveState).toBe('saving')
+    edit('original')
+    expect(session().saveState).toBe('saving')
+
+    saveAt(0).resolve(documentAt('rev-2', 'first edit'))
+    await settle()
+    expect(session()).toMatchObject({ content: 'original', saveState: 'dirty' })
+    await settle(20)
+    expect(saveAt(1)).toMatchObject({ base: 'rev-2', content: 'original' })
+  })
+
+  it('does not change on connectivity events, and settles by the latest one', async () => {
+    const { store, saves, saveAt, session, edit, settle } = await openStore()
+    edit('first edit')
+    await settle(20)
+    store.setOnline(false)
+    expect(session().saveState).toBe('saving')
+    saveAt(0).reject(new Error('network lost'))
+    await settle()
+    expect(session().saveState).toBe('offline')
+
+    store.setOnline(true)
+    await settle()
+    expect(saves).toHaveLength(2)
+  })
+})
+
+describe('failed saves', () => {
+  it.each([
+    ['local', 'conflict', true, 'conflict'],
+    ['saved', 'conflict', true, 'conflict'],
+    ['saved', 'superseded-conflict', true, 'saved'],
+    ['local', 'superseded-conflict', true, 'conflict'],
+    ['saved', 'error', false, 'saved'],
+    ['local', 'error', true, 'failed'],
+    ['local', 'error', false, 'offline'],
+  ] as const)('derives %s after %s (online: %s) as %s', (content, failure, online, expected) => {
+    expect(saveStateAfterFailure(content, 'saved', failure, online)).toBe(expected)
+  })
+
+  it('waits for an explicit retry across an offline and online cycle', async () => {
+    const { store, saves, saveAt, session, edit, settle } = await openStore()
+    edit('edited')
+    await settle(20)
+    saveAt(0).reject(new Error('server unavailable'))
+    await settle()
+    store.setOnline(false)
+    store.setOnline(true)
+    await settle(5_000)
+    expect(session().saveState).toBe('failed')
+    expect(saves).toHaveLength(1)
+
+    store.retrySave('doc-1')
+    await settle()
+    expect(saves).toHaveLength(2)
+  })
+})
+
+describe('rename guards', () => {
+  it('returns a clean document to saved when a rename fails offline', async () => {
+    const { store, saveAt, session } = await openStore(false)
+    const renamed = store.rename('doc-1', 'Renamed')
+    const failure = expect(renamed).rejects.toThrow('network lost')
+    await vi.advanceTimersByTimeAsync(0)
+    saveAt(0).reject(new Error('network lost'))
+    await failure
+    expect(session().saveState).toBe('saved')
+  })
+
+  it('leaves an unresolved conflict in place and sends nothing', async () => {
+    const { store, saves, saveAt, session, edit, settle } = await openStore()
+    edit('local')
+    await settle(20)
+    saveAt(0).reject(conflictError())
+    await settle()
+    await expect(store.rename('doc-1', 'Renamed')).rejects.toThrow('Resolve the save conflict')
+    expect(session().saveState).toBe('conflict')
+    expect(saves).toHaveLength(1)
+  })
+
+  it('serializes two renames that wait for the same save', async () => {
+    const { store, saveAt, edit, settle } = await openStore()
+    edit('edited')
+    await settle(20)
+    const renames = Promise.all([store.rename('doc-1', 'One'), store.rename('doc-1', 'Two')])
+    saveAt(0).resolve(documentAt('rev-2', 'edited'))
+    await settle()
+    saveAt(1).resolve(documentAt('rev-3', 'edited'))
+    await settle()
+    expect(saveAt(2)).toMatchObject({ base: 'rev-3', title: 'Two' })
+    saveAt(2).resolve(documentAt('rev-4', 'edited'))
+    await expect(renames).resolves.toHaveLength(2)
+  })
+})
+
+describe('conflict and draft retries', () => {
+  async function conflicted() {
+    const opened = await openStore()
+    opened.edit('local')
+    await opened.settle(20)
+    opened.saveAt(0).reject(conflictError())
+    await opened.settle()
+    return opened
+  }
+
+  it('reports the retry of a conflict until its save settles', async () => {
+    const { store, saveAt, session, settle } = await conflicted()
+    store.rebaseOntoServerHead(documentAt('rev-2', 'remote'))
+    expect(session()).toMatchObject({ content: 'local', saveState: 'dirty', conflictRetrying: true })
+    await settle()
+    expect(saveAt(1)).toMatchObject({ base: 'rev-2', content: 'local' })
+    expect(session()).toMatchObject({ saveState: 'saving', conflictRetrying: true })
+    saveAt(1).resolve(documentAt('rev-3', 'local'))
+    await settle()
+    expect(session()).toMatchObject({ saveState: 'saved', conflictRetrying: false })
+  })
+
+  it('waits for the connection when the conflict is resolved offline', async () => {
+    const { store, saves, session, settle } = await conflicted()
+    store.setOnline(false)
+    store.rebaseOntoServerHead(documentAt('rev-2', 'remote'))
+    expect(session()).toMatchObject({ saveState: 'offline', conflictRetrying: false })
+    await settle(5_000)
+    expect(saves).toHaveLength(1)
+    store.setOnline(true)
+    await settle()
+    expect(saves).toHaveLength(2)
+  })
+
+  it('marks a draft write that follows a failed one as a retry', async () => {
+    const { storage, store, session, edit, settle } = await openStore()
+    vi.mocked(storage.set).mockRejectedValueOnce(new Error('quota exceeded'))
+    edit('edited')
+    expect(session().draftRetrying).toBe(false)
+    await settle(5)
+    expect(session().draftPersistenceState).toBe('failed')
+    store.retryDraftPersistence('doc-1')
+    expect(session()).toMatchObject({ draftPersistenceState: 'pending', draftRetrying: true })
+    await settle(5)
+    expect(session()).toMatchObject({ draftPersistenceState: 'persisted', draftRetrying: false })
+  })
+})
+
+describe('insertion into a document whose editor is not mounted', () => {
+  it('reports failure after a while, and a later editor receives nothing', async () => {
+    vi.spyOn(api, 'getDocument').mockResolvedValue(documentAt('rev-1', 'original'))
+    const { store, settle } = await openStore()
+    const inserted = store.insertIntoDocument('doc-1', 'evidence')
+    await settle(1_000)
+    await expect(inserted).resolves.toBe(false)
+    const insertText = vi.fn(() => true)
+    store.registerEditor('doc-1', () => {}, undefined, insertText)
+    expect(insertText).not.toHaveBeenCalled()
+  })
+
+  it('is delivered once when the editor mounts in time', async () => {
+    vi.spyOn(api, 'getDocument').mockResolvedValue(documentAt('rev-1', 'original'))
+    const { store, settle } = await openStore()
+    const inserted = store.insertIntoDocument('doc-1', 'evidence')
+    await settle()
+    const insertText = vi.fn(() => true)
+    store.registerEditor('doc-1', () => {}, undefined, insertText)
+    await expect(inserted).resolves.toBe(true)
+    await settle(5_000)
+    expect(insertText).toHaveBeenCalledOnce()
   })
 })

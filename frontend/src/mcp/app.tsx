@@ -2,7 +2,7 @@ import { isComposingKey } from '../keyboard'
 import { App } from '@modelcontextprotocol/ext-apps'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { MarkdownEditor } from '../components/MarkdownEditor'
 import { HtmlPreview } from '../components/HtmlPreview'
 import { PublicationPanel } from './PublicationPanel'
@@ -11,6 +11,7 @@ import { PdfPane } from './PdfPane'
 import { ProposalReview } from './ProposalReview'
 import { NewDocument } from './NewDocument'
 import { AssistantPane } from './AssistantPane'
+import { AppActionError } from './tool-client'
 import { applyHostAppearance } from './appearance'
 import {
   errorSchema,
@@ -42,25 +43,43 @@ type WorkspaceAction = Exclude<
 >
 type NavigationAction = Extract<AppAction, { type: 'open' | 'activate' | 'close' | 'compare' }>
 
+/** The one panel that owns the document area. */
+type ActivePanel =
+  | { kind: 'editor' }
+  | { kind: 'creation'; creationKey: string }
+  | { kind: 'assistant'; selection: AssistantSelection }
+  | { kind: 'review'; proposalId: string | null }
+
+/**
+ * Who started an operation. `action` and `save` come from the user and block the controls. The
+ * others run on their own, so their failures never replace a failure the user still has to resolve.
+ */
+type OperationSource = 'action' | 'save' | 'backup' | 'host' | 'refresh' | 'view' | 'search'
+type OperationFailure = { message: string; retry: () => Promise<void> }
+type OperationFailures = Partial<Record<OperationSource, OperationFailure>>
+
+const failurePriority = ['action', 'save', 'backup', 'host', 'refresh', 'view'] as const
+const noSelection: AssistantSelection = { text: '', pdf_page_number: null }
+const maxDrainCheckpoints = 5
+
+function withoutFailure(failures: OperationFailures, source: OperationSource) {
+  if (!failures[source]) return failures
+  const remaining = { ...failures }
+  delete remaining[source]
+  return remaining
+}
+
 function DocumentApp() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [text, setText] = useState('')
-  const [error, setError] = useState('')
+  const [failures, setFailures] = useState<OperationFailures>({})
   const [busy, setBusy] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   const [sharedConflict, setSharedConflict] = useState(false)
   const [navigating, setNavigating] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [reviewOpen, setReviewOpen] = useState(false)
+  const [panel, setPanel] = useState<ActivePanel>({ kind: 'editor' })
   const [htmlView, setHtmlView] = useState<'source' | 'preview' | 'publication'>('source')
-  const [reviewProposalId, setReviewProposalId] = useState<string | null>(null)
-  const [creationOpen, setCreationOpen] = useState(false)
-  const [creationGeneration, setCreationGeneration] = useState(0)
-  const [assistantOpen, setAssistantOpen] = useState(false)
-  const [assistantSelection, setAssistantSelection] = useState<AssistantSelection>({
-    text: '',
-    pdf_page_number: null,
-  })
   const [locationChanged, setLocationChanged] = useState(0)
   const [query, setQuery] = useState('')
   const [searchedQuery, setSearchedQuery] = useState<string | null>(null)
@@ -76,13 +95,15 @@ function DocumentApp() {
   const unsavedReview = useRef(false)
   const unsavedCreation = useRef(false)
   const unsavedMessage = useRef(false)
-  const pdfSelection = useRef<AssistantSelection>({ text: '', pdf_page_number: null })
+  const pdfSelection = useRef<AssistantSelection>(noSelection)
   const reviewTrigger = useRef<HTMLButtonElement>(null)
   const creationTrigger = useRef<HTMLButtonElement>(null)
   const assistantTrigger = useRef<HTMLButtonElement>(null)
-  const retryAction = useRef<(() => Promise<void>) | null>(null)
   const tabButtons = useRef(new Map<string, HTMLButtonElement>())
   const pendingTabFocus = useRef<string | null>(null)
+  const reportUnsavedCreation = useCallback((dirty: boolean) => {
+    unsavedCreation.current = dirty
+  }, [])
 
   useLayoutEffect(() => {
     const target = pendingTabFocus.current
@@ -122,8 +143,9 @@ function DocumentApp() {
         checkpointBlocked.current = true
         setSharedConflict(true)
       }
-      throw new Error(
+      throw new AppActionError(
         parsed.success ? parsed.data.error.message : 'The operation failed. Your local edits are preserved.',
+        parsed.success ? parsed.data.error.code : 'unknown',
       )
     }
     return workspaceSchema.parse(reply.structuredContent)
@@ -138,6 +160,24 @@ function DocumentApp() {
     return next
   }
 
+  /**
+   * Recognizes this view's own Save in a snapshot that arrived before, or instead of, its reply.
+   */
+  function settleConfirmedSave(next: Workspace) {
+    const attempt = saveAttempt.current
+    if (
+      !attempt ||
+      attempt.request.workspace_id !== next.workspace_id ||
+      next.version !== attempt.request.expected_version + 1 ||
+      next.draft !== null ||
+      next.document.content !== attempt.content
+    )
+      return false
+    saveAttempt.current = null
+    setFailures((previous) => withoutFailure(previous, 'save'))
+    return true
+  }
+
   function applyRefresh(
     next: Workspace,
     previous: Workspace | null,
@@ -145,11 +185,14 @@ function DocumentApp() {
     replaceText: boolean,
   ) {
     if (previous && next.version < previous.version) return
+    const ownSave = settleConfirmedSave(next)
     if (
       previous &&
+      !ownSave &&
       next.version !== previous.version &&
       next.draft !== previous.draft &&
-      content.current !== previous.document.content
+      content.current !== previous.document.content &&
+      content.current !== (next.draft ?? next.document.content)
     ) {
       checkpointBlocked.current = true
       setSharedConflict(true)
@@ -185,7 +228,7 @@ function DocumentApp() {
   }
 
   const backupView = useEffectEvent(() => {
-    if (!navigating) void enqueue(checkpointView, { blocking: false })
+    if (!navigating) void enqueue(checkpointView, 'view')
   })
   useEffect(() => {
     if (!locationChanged) return
@@ -194,29 +237,29 @@ function DocumentApp() {
   }, [locationChanged])
 
   /**
-   * Serializes workspace operations. `blocking` disables the controls while the operation runs;
-   * `settles` clears a previous error once it succeeds. Automatic work must not block, because a
-   * click that lands while a control is briefly disabled is silently dropped.
+   * Serializes workspace operations. User operations disable the controls while they run. Automatic
+   * work must not, because a click that lands while a control is briefly disabled is silently
+   * dropped. Each source clears only its own failure; a successful user operation clears every
+   * failure except a Save whose outcome is still unknown.
    */
-  function enqueue(
-    operation: () => Promise<void>,
-    { blocking = true, settles = blocking }: { blocking?: boolean; settles?: boolean } = {},
-  ) {
+  function enqueue(operation: () => Promise<void>, source: OperationSource = 'action') {
+    const blocking = source === 'action' || source === 'save'
     queue.current = queue.current.then(async () => {
       if (blocking) setBusy(true)
       try {
         await operation()
-        if (settles) {
-          setError('')
-          retryAction.current = null
-        }
+        const savePending = saveAttempt.current !== null
+        setFailures((previous) => {
+          if (!blocking) return withoutFailure(previous, source)
+          return savePending && previous.save ? { save: previous.save } : {}
+        })
       } catch (failure) {
-        retryAction.current = operation
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'The operation failed. Your local edits are preserved.',
-        )
+        const message =
+          failure instanceof Error ? failure.message : 'The operation failed. Your local edits are preserved.'
+        setFailures((previous) => ({
+          ...(source === 'save' ? withoutFailure(previous, 'action') : previous),
+          [source]: { message, retry: operation },
+        }))
       } finally {
         if (blocking) setBusy(false)
       }
@@ -226,19 +269,16 @@ function DocumentApp() {
 
   const backupAfterEdit = useEffectEvent(() => {
     if (navigating) return
-    void enqueue(checkpoint, { blocking: false, settles: true })
+    void enqueue(checkpoint, 'backup')
   })
   const refreshVisibleWorkspace = useEffectEvent(() => {
     if (document.visibilityState !== 'visible' || navigating) return
-    void enqueue(
-      async () => {
-        const state = current.current
-        if (!state) return
-        const clean = state.draft === null && content.current === state.document.content
-        await action({ type: 'refresh', workspace_id: state.workspace_id }, clean)
-      },
-      { blocking: false },
-    )
+    void enqueue(async () => {
+      const state = current.current
+      if (!state) return
+      const clean = state.draft === null && content.current === state.document.content
+      await action({ type: 'refresh', workspace_id: state.workspace_id }, clean)
+    }, 'refresh')
   })
 
   const prepareTeardown = useEffectEvent(async () => {
@@ -261,34 +301,40 @@ function DocumentApp() {
     }
   })
 
+  /**
+   * Queues host pushes behind in-flight operations, so a push that reports this view's own Save is
+   * compared with the state that Save produced. A push for a document the user has since left is
+   * dropped, because applying it would navigate back.
+   */
   const receiveToolResult = useEffectEvent((event: { isError?: boolean; structuredContent?: unknown }) => {
-    if (event.isError) {
-      setError('The workspace could not be opened with this connection.')
-      return
-    }
-    const next = workspaceSchema.parse(event.structuredContent)
-    if (current.current?.workspace_id === next.workspace_id) {
-      const clean = current.current.draft === null && content.current === current.current.document.content
-      applyRefresh(next, current.current, content.current, clean)
-      return
-    }
-    if (current.current && content.current !== (current.current.draft ?? current.current.document.content)) {
-      setError('Local edits are waiting for backup. Finish or discard them before navigating.')
-      return
-    }
-    apply(next, true)
+    const observedWorkspace = current.current?.workspace_id
+    void enqueue(async () => {
+      if (event.isError) throw new Error('The workspace could not be opened with this connection.')
+      const next = workspaceSchema.parse(event.structuredContent)
+      const state = current.current
+      if (state?.workspace_id === next.workspace_id) {
+        const clean = state.draft === null && content.current === state.document.content
+        applyRefresh(next, state, content.current, clean)
+        return
+      }
+      if (observedWorkspace === next.workspace_id) return
+      if (state && content.current !== (state.draft ?? state.document.content))
+        throw new Error('Local edits are waiting for backup. Finish or discard them before navigating.')
+      apply(next, true)
+    }, 'host')
+  })
+  const connectToHost = useEffectEvent(() => {
+    void enqueue(async () => {
+      await app.connect()
+      applyHostAppearance(app.getHostContext())
+    }, 'host')
   })
 
   useEffect(() => {
     app.onhostcontextchanged = () => applyHostAppearance(app.getHostContext())
     app.onteardown = prepareTeardown
     app.addEventListener('toolresult', (event) => receiveToolResult(event))
-    void app
-      .connect()
-      .then(() => applyHostAppearance(app.getHostContext()))
-      .catch((failure) =>
-        setError(failure instanceof Error ? failure.message : 'The MCP host could not connect.'),
-      )
+    connectToHost()
     return () => {
       void app.close()
     }
@@ -307,6 +353,10 @@ function DocumentApp() {
     return () => window.clearInterval(timer)
   }, [])
 
+  /**
+   * Saves with one operation key until the outcome is known. The server looks up that key before it
+   * compares versions, so a conflict proves the Save was not recorded and the next one starts fresh.
+   */
   async function save() {
     if (!saveAttempt.current) {
       await checkpoint()
@@ -323,10 +373,22 @@ function DocumentApp() {
       }
     }
     const attempt = saveAttempt.current
-    const next = await action(attempt.request)
+    let next: Workspace
+    try {
+      next = await action(attempt.request)
+    } catch (failure) {
+      if (failure instanceof AppActionError && failure.code === 'revision_conflict')
+        saveAttempt.current = null
+      throw failure
+    }
     saveAttempt.current = null
     if (content.current === attempt.content) apply(next, true)
     else await checkpoint()
+  }
+
+  function isBackedUp() {
+    const state = current.current
+    return !state || content.current === (state.draft ?? state.document.content)
   }
 
   async function navigate(makeRequest: (state: Workspace) => NavigationAction) {
@@ -348,8 +410,13 @@ function DocumentApp() {
       const state = current.current
       if (!state) return
       const next = await requestWorkspace(makeRequest(state))
-      while (content.current !== (current.current?.draft ?? current.current?.document.content))
+      for (let attempt = 0; !isBackedUp(); attempt += 1) {
+        if (attempt === maxDrainCheckpoints)
+          throw new Error(
+            'Your latest edits could not be backed up, so this document stays open. Copy them or discard the draft, then try again.',
+          )
         await checkpoint()
+      }
       const latest = current.current
       if (latest?.layout.layout_id === next.layout.layout_id && latest.layout.version >= next.layout.version)
         next.layout = latest.layout
@@ -357,10 +424,8 @@ function DocumentApp() {
       setSharedConflict(false)
       setDiscarding(false)
       setSearchOpen(false)
-      setReviewOpen(false)
-      setCreationOpen(false)
-      setAssistantOpen(false)
-      pdfSelection.current = { text: '', pdf_page_number: null }
+      setPanel({ kind: 'editor' })
+      pdfSelection.current = noSelection
       pendingTabFocus.current = next.workspace_id
       apply(next, true)
       tabButtons.current.get(next.workspace_id)?.focus()
@@ -411,33 +476,72 @@ function DocumentApp() {
     if (unsavedPdfNote.current) throw new Error('Save or discard the page note first.')
   }
 
-  async function openAssistantProposal(proposal: AssistantResult['proposals'][number]) {
-    const state = current.current
-    if (!state) return
-    if (state.document.document_id !== proposal.document_id) {
-      await enqueue(() =>
-        navigate((latest) => ({
+  /** Opens the review as part of the navigation, so a failed navigation leaves the assistant open. */
+  function openAssistantProposal(proposal: AssistantResult['proposals'][number]) {
+    return enqueue(async () => {
+      if (current.current?.document.document_id !== proposal.document_id)
+        await navigate((latest) => ({
           type: 'open',
           workspace_id: latest.workspace_id,
           expected_layout_version: latest.layout.version,
           document_id: proposal.document_id,
-        })),
-      )
-    }
-    setAssistantOpen(false)
-    setReviewProposalId(proposal.proposal_id)
-    setReviewOpen(true)
+        }))
+      setPanel({ kind: 'review', proposalId: proposal.proposal_id })
+    })
   }
 
+  /** Releases the creation guard only for the navigation it would block, and restores it on failure. */
+  function openCreatedDocument(documentId: string) {
+    return enqueue(async () => {
+      unsavedCreation.current = false
+      try {
+        await navigate((state) => ({
+          type: 'open',
+          workspace_id: state.workspace_id,
+          document_id: documentId,
+          expected_layout_version: state.layout.version,
+        }))
+      } catch (failure) {
+        unsavedCreation.current = true
+        throw failure
+      }
+    })
+  }
+
+  /**
+   * Replaces the local text with server state on the user's explicit request. The editor text is
+   * replaced even if it changed during the request, so the conflict never clears around stale text.
+   */
+  async function discardLocalDraft() {
+    const state = current.current
+    if (!state) return
+    const next = await requestWorkspace(
+      checkpointBlocked.current || !state.can_update
+        ? { type: 'refresh', workspace_id: state.workspace_id }
+        : { type: 'discard', workspace_id: state.workspace_id, expected_version: state.version },
+    )
+    apply(next, true)
+    checkpointBlocked.current = false
+    setSharedConflict(false)
+    saveAttempt.current = null
+    setDiscarding(false)
+  }
+
+  const failureSource = failurePriority.find((source) => failures[source])
+  const failure = failureSource && failures[failureSource]
   if (!workspace)
     return (
       <main className="mcp-app">
-        <StateMessage kind={error ? 'error' : 'loading'} title={error || 'Opening document workspace'} />
+        <StateMessage
+          kind={failure ? 'error' : 'loading'}
+          title={failure?.message ?? 'Opening document workspace'}
+        />
       </main>
     )
   const backedUp = text === (workspace.draft ?? workspace.document.content)
   const dirty = workspace.draft !== null || !backedUp
   const controlsDisabled = busy || navigating
+  const draftControlsVisible = panel.kind === 'editor' || panel.kind === 'review'
 
   return (
     <main className="mcp-app">
@@ -458,7 +562,7 @@ function DocumentApp() {
                 if (isComposingKey(event.nativeEvent)) return
                 if (event.key === 'Enter' && query.trim() && !controlsDisabled) {
                   event.preventDefault()
-                  void enqueue(() => searchDocuments(query), { blocking: false })
+                  void enqueue(() => searchDocuments(query), 'search')
                 }
               }}
             />
@@ -468,7 +572,7 @@ function DocumentApp() {
             disabled={controlsDisabled || !query.trim()}
             type="button"
             onClick={() => {
-              void enqueue(() => searchDocuments(query), { blocking: false })
+              void enqueue(() => searchDocuments(query), 'search')
             }}
           >
             Search workspace
@@ -513,7 +617,7 @@ function DocumentApp() {
                 onClick={() => {
                   const offset = searchResults.next_offset
                   if (offset !== null && searchedQuery !== null)
-                    void enqueue(() => searchDocuments(searchedQuery, offset), { blocking: false })
+                    void enqueue(() => searchDocuments(searchedQuery, offset), 'search')
                 }}
               >
                 More results
@@ -638,10 +742,7 @@ function DocumentApp() {
                   requireResolvedPanel()
                   await checkpoint()
                   await checkpointView()
-                  setReviewOpen(false)
-                  setAssistantOpen(false)
-                  setCreationGeneration((value) => value + 1)
-                  setCreationOpen(true)
+                  setPanel({ kind: 'creation', creationKey: crypto.randomUUID() })
                 })
               }}
             >
@@ -672,10 +773,10 @@ function DocumentApp() {
                   requireResolvedPanel()
                   await checkpoint()
                   await checkpointView()
-                  setAssistantSelection({ ...selected, revision_id: state.document.current_revision_id })
-                  setReviewOpen(false)
-                  setCreationOpen(false)
-                  setAssistantOpen(true)
+                  setPanel({
+                    kind: 'assistant',
+                    selection: { ...selected, revision_id: state.document.current_revision_id },
+                  })
                 })
               }}
             >
@@ -685,17 +786,14 @@ function DocumentApp() {
               <button
                 className="secondary-action"
                 ref={reviewTrigger}
-                aria-expanded={reviewOpen}
+                aria-expanded={panel.kind === 'review'}
                 disabled={controlsDisabled}
                 onClick={() => {
                   void enqueue(async () => {
                     requireResolvedPanel()
                     await checkpoint()
                     await checkpointView()
-                    setAssistantOpen(false)
-                    setCreationOpen(false)
-                    setReviewProposalId(null)
-                    setReviewOpen(true)
+                    setPanel({ kind: 'review', proposalId: null })
                   })
                 }}
               >
@@ -719,9 +817,9 @@ function DocumentApp() {
             {workspace.document.content_type !== 'application/pdf' && (
               <button
                 className="primary-button"
-                disabled={controlsDisabled || creationOpen || !dirty || !workspace.can_update}
+                disabled={controlsDisabled || !draftControlsVisible || !dirty || !workspace.can_update}
                 onClick={() => {
-                  void enqueue(save)
+                  void enqueue(save, 'save')
                 }}
               >
                 Save
@@ -729,7 +827,7 @@ function DocumentApp() {
             )}
           </div>
         </header>
-        <div className="mcp-status" role="status" hidden={creationOpen || assistantOpen}>
+        <div className="mcp-status" role="status" hidden={!draftControlsVisible}>
           {navigating
             ? 'Changing view'
             : workspace.document.content_type === 'application/pdf'
@@ -742,18 +840,22 @@ function DocumentApp() {
                     ? 'Draft backed up'
                     : 'All changes saved'}
         </div>
-        {error && (
+        {failure && (
           <StateMessage
             compact
             kind="error"
-            title="Action needs attention"
-            description={error}
+            title={
+              failureSource === 'action' || failureSource === 'save'
+                ? 'Action needs attention'
+                : 'Background sync needs attention'
+            }
+            description={failure.message}
             action={
               <button
                 className="secondary-action"
                 disabled={controlsDisabled}
                 onClick={() => {
-                  void enqueue(retryAction.current ?? (saveAttempt.current ? save : checkpoint))
+                  void enqueue(failure.retry, failureSource)
                 }}
               >
                 Retry action
@@ -780,27 +882,15 @@ function DocumentApp() {
           />
         )}
         <div className={`mcp-document-body${workspace.comparison ? ' mcp-with-comparison' : ''}`}>
-          {creationOpen && (
+          {panel.kind === 'creation' && (
             <NewDocument
-              key={`${workspace.workspace_id}-${creationGeneration}`}
+              key={`${workspace.workspace_id}-${panel.creationKey}`}
               app={app}
               workspace={workspace}
-              onUnsavedChange={(value) => {
-                unsavedCreation.current = value
-              }}
-              onCreated={async (created) => {
-                unsavedCreation.current = false
-                await enqueue(() =>
-                  navigate((state) => ({
-                    type: 'open',
-                    workspace_id: state.workspace_id,
-                    document_id: created.document_id,
-                    expected_layout_version: state.layout.version,
-                  })),
-                )
-              }}
+              onUnsavedChange={reportUnsavedCreation}
+              onCreated={(created) => openCreatedDocument(created.document_id)}
               onClose={() => {
-                setCreationOpen(false)
+                setPanel({ kind: 'editor' })
                 creationTrigger.current?.focus()
               }}
             />
@@ -809,8 +899,8 @@ function DocumentApp() {
             key={`assistant-${workspace.workspace_id}`}
             app={app}
             workspace={workspace}
-            active={assistantOpen}
-            selection={assistantSelection}
+            active={panel.kind === 'assistant'}
+            selection={panel.kind === 'assistant' ? panel.selection : noSelection}
             dirtyDocument={dirty}
             onUnsavedChange={(value) => {
               unsavedMessage.current = value
@@ -822,7 +912,7 @@ function DocumentApp() {
             }}
             onReview={openAssistantProposal}
             onClose={() => {
-              setAssistantOpen(false)
+              setPanel({ kind: 'editor' })
               assistantTrigger.current?.focus()
             }}
           />
@@ -831,8 +921,8 @@ function DocumentApp() {
               key={workspace.workspace_id}
               app={app}
               workspace={workspace}
-              active={reviewOpen}
-              initialProposalId={reviewProposalId}
+              active={panel.kind === 'review'}
+              initialProposalId={panel.kind === 'review' ? panel.proposalId : null}
               initialContent={text}
               dirtyDocument={dirty}
               onUnsavedChange={(value) => {
@@ -844,16 +934,12 @@ function DocumentApp() {
                 })
               }}
               onClose={() => {
-                setReviewOpen(false)
+                setPanel({ kind: 'editor' })
                 reviewTrigger.current?.focus()
               }}
             />
           )}
-          <section
-            className="mcp-editor"
-            aria-label="Document editor"
-            hidden={reviewOpen || creationOpen || assistantOpen}
-          >
+          <section className="mcp-editor" aria-label="Document editor" hidden={panel.kind !== 'editor'}>
             {workspace.document.content_type === 'text/html' && (
               <div className="mcp-review-toolbar" role="group" aria-label="HTML document view">
                 <div className="mcp-controls">
@@ -946,7 +1032,7 @@ function DocumentApp() {
           {workspace.comparison && (
             <details
               className="mcp-comparison"
-              hidden={reviewOpen || creationOpen || assistantOpen}
+              hidden={panel.kind !== 'editor'}
               key={workspace.comparison.workspace_id}
               open={window.matchMedia('(min-width: 601px)').matches}
             >
@@ -1001,9 +1087,9 @@ function DocumentApp() {
             </details>
           )}
         </div>
-        {dirty && !creationOpen && !assistantOpen && (
+        {dirty && draftControlsVisible && (
           <footer className="mcp-document-footer">
-            {dirty && !discarding && (
+            {!discarding && (
               <button className="secondary-action" disabled={navigating} onClick={() => setDiscarding(true)}>
                 {sharedConflict ? 'Resolve shared draft' : 'Discard draft'}
               </button>
@@ -1026,26 +1112,7 @@ function DocumentApp() {
                   className="secondary-action"
                   disabled={controlsDisabled}
                   onClick={() => {
-                    void enqueue(async () => {
-                      const state = current.current
-                      if (state) {
-                        if (checkpointBlocked.current)
-                          await action({ type: 'refresh', workspace_id: state.workspace_id }, true)
-                        else
-                          await action(
-                            {
-                              type: 'discard',
-                              workspace_id: state.workspace_id,
-                              expected_version: state.version,
-                            },
-                            true,
-                          )
-                      }
-                      checkpointBlocked.current = false
-                      setSharedConflict(false)
-                      saveAttempt.current = null
-                      setDiscarding(false)
-                    })
+                    void enqueue(discardLocalDraft)
                   }}
                 >
                   Discard and reload
@@ -1061,4 +1128,5 @@ function DocumentApp() {
 
 const root = document.getElementById('root')
 if (!root) throw new Error('MCP App root is missing')
-createRoot(root).render(<DocumentApp />)
+export const appRoot = createRoot(root)
+appRoot.render(<DocumentApp />)

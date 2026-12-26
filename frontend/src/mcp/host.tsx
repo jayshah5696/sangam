@@ -18,22 +18,42 @@ import '../styles/mcp-workspace.css'
 
 const APP_URI = 'ui://sangam/document-workspace.html'
 
+/**
+ * Lifecycle of the MCP connection and its App frame. `replacing` marks a load that keeps the frozen
+ * outgoing frame visible until the new one is ready.
+ */
+type HostLifecycle =
+  | { phase: 'disconnected' }
+  | { phase: 'connectedIdle' }
+  | { phase: 'tearingDown' }
+  | { phase: 'loadingApp'; replacing: boolean }
+  | { phase: 'active' }
+
+type ResourceWatch = Awaited<ReturnType<Client['listen']>>
+
 function McpHost() {
   const { preferences, updatePreferences } = useTheme()
   const [key, setKey] = useState('')
-  const [connected, setConnected] = useState(false)
+  const [lifecycle, setLifecycle] = useState<HostLifecycle>({ phase: 'disconnected' })
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<ReturnType<typeof programHitsSchema.parse>['output']['items']>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [hasWorkspace, setHasWorkspace] = useState(false)
   const [trace, setTrace] = useState<string[]>([])
   const client = useRef<Client | null>(null)
   const bridge = useRef<AppBridge | null>(null)
   const mount = useRef<HTMLDivElement | null>(null)
   const opened = useRef<{ layoutId: string } | null>(null)
-  const resourceWatch = useRef<Awaited<ReturnType<Client['listen']>> | null>(null)
+  const resourceWatch = useRef<ResourceWatch | null>(null)
   const currentWorkspace = useRef<string | null>(null)
+  const openGeneration = useRef(0)
+  const watchGeneration = useRef(0)
+  const unmounted = useRef(false)
+  const connected = lifecycle.phase !== 'disconnected'
+  const hasWorkspace =
+    lifecycle.phase === 'active' ||
+    lifecycle.phase === 'tearingDown' ||
+    (lifecycle.phase === 'loadingApp' && lifecycle.replacing)
 
   useEffect(() => {
     const observer = new MutationObserver(() => bridge.current?.setHostContext(hostAppearance()))
@@ -44,8 +64,26 @@ function McpHost() {
     return () => observer.disconnect()
   }, [])
 
+  useEffect(() => {
+    unmounted.current = false
+    return () => {
+      unmounted.current = true
+      openGeneration.current += 1
+      watchGeneration.current += 1
+      currentWorkspace.current = null
+      const connections = [resourceWatch.current, bridge.current, client.current]
+      resourceWatch.current = null
+      bridge.current = null
+      client.current = null
+      void Promise.allSettled(connections.map((connection) => connection?.close()))
+    }
+  }, [])
+
+  function record(line: string) {
+    setTrace((previous) => [...previous.slice(-19), line])
+  }
+
   function rememberWorkspace(workspace: Workspace) {
-    setHasWorkspace(true)
     const previous = currentWorkspace.current
     currentWorkspace.current = workspace.workspace_id
     opened.current = { layoutId: workspace.layout.layout_id }
@@ -57,35 +95,50 @@ function McpHost() {
     if (previous !== workspace.workspace_id) void watchWorkspace(workspace.workspace_id)
   }
 
+  /** Invalidates any subscription still being negotiated and closes the established one. */
+  async function stopWatching() {
+    watchGeneration.current += 1
+    const watch = resourceWatch.current
+    resourceWatch.current = null
+    await closeQuietly(watch)
+  }
+
+  /** Reports a failed close in the trace, because a dead connection must not block its replacement. */
+  async function closeQuietly(connection: { close: () => Promise<void> } | null) {
+    try {
+      await connection?.close()
+    } catch (failure) {
+      record(failure instanceof Error ? failure.message : 'A previous connection did not close cleanly.')
+    }
+  }
+
   async function watchWorkspace(workspaceId: string) {
     const connection = client.current
     if (!connection || !connection.getServerCapabilities()?.resources?.subscribe) return
-    const previous = resourceWatch.current
-    resourceWatch.current = null
-    await previous?.close()
+    const stopping = stopWatching()
+    const generation = watchGeneration.current
+    await stopping
+    if (watchGeneration.current !== generation) return
     try {
       const watch = await connection.listen({ resourceSubscriptions: [`sangam://workspace/${workspaceId}`] })
-      if (currentWorkspace.current !== workspaceId) await watch.close()
-      else {
-        resourceWatch.current = watch
-        setTrace((previous) => [...previous.slice(-19), 'Subscribed to workspace resource changes.'])
-        void watch.closed.then((reason) => {
-          if (resourceWatch.current === watch) {
-            resourceWatch.current = null
-            setTrace((previous) => [
-              ...previous.slice(-19),
-              `Resource stream ended (${reason}). App polling remains active.`,
-            ])
-          }
-        })
+      if (watchGeneration.current !== generation) {
+        await closeQuietly(watch)
+        return
       }
+      resourceWatch.current = watch
+      record('Subscribed to workspace resource changes.')
+      void watch.closed.then((reason) => {
+        if (resourceWatch.current !== watch) return
+        resourceWatch.current = null
+        record(`Resource stream ended (${reason}). App polling remains active.`)
+      })
     } catch (failure) {
-      setTrace((previous) => [
-        ...previous.slice(-19),
+      if (watchGeneration.current !== generation) return
+      record(
         failure instanceof Error
           ? failure.message
           : 'Resource subscription unavailable. App polling remains active.',
-      ])
+      )
     }
   }
 
@@ -110,12 +163,21 @@ function McpHost() {
         versionNegotiation: { mode: 'auto' },
       },
     )
-    await next.connect(
-      new StreamableHTTPClientTransport(new URL('/mcp/', location.origin), {
-        authProvider: { token: async () => apiKey },
-      }),
-    )
-    await next.listTools()
+    try {
+      await next.connect(
+        new StreamableHTTPClientTransport(new URL('/mcp/', location.origin), {
+          authProvider: { token: async () => apiKey },
+        }),
+      )
+      await next.listTools()
+    } catch (failure) {
+      await closeQuietly(next)
+      throw failure
+    }
+    if (unmounted.current) {
+      await closeQuietly(next)
+      return
+    }
     next.setNotificationHandler('notifications/resources/updated', async (notification) => {
       const workspaceId = currentWorkspace.current
       const target = bridge.current
@@ -128,7 +190,7 @@ function McpHost() {
         await target.sendToolResult({ content: [], structuredContent: snapshot })
     })
     client.current = next
-    setConnected(true)
+    setLifecycle({ phase: 'connectedIdle' })
     setKey('')
     setTrace(['Connected to the real /mcp endpoint. Discovered public tools.'])
     const params = new URL(location.href).searchParams
@@ -164,23 +226,69 @@ function McpHost() {
     ])
   }
 
+  /**
+   * Replaces the App frame. The live workspace subscription stays in place until the outgoing App
+   * confirms teardown, and a load that fails afterwards removes the outgoing frame it froze.
+   */
   async function open(args: PresentArguments) {
     const connection = client.current
     const container = mount.current
     if (!connection || !container) return
-    currentWorkspace.current = null
-    await resourceWatch.current?.close()
-    resourceWatch.current = null
-    if (bridge.current) await bridge.current.teardownResource({})
-    const reply = await connection.callTool({ name: 'present', arguments: args })
-    if (reply.isError) {
-      const parsed = errorSchema.safeParse(reply.structuredContent)
-      throw new Error(parsed.success ? parsed.data.error.message : 'The workspace could not be opened.')
+    const generation = ++openGeneration.current
+    const previous = bridge.current
+    if (previous) {
+      setLifecycle({ phase: 'tearingDown' })
+      try {
+        await previous.teardownResource({})
+      } catch (failure) {
+        if (openGeneration.current === generation) setLifecycle({ phase: 'active' })
+        throw failure
+      }
+      if (openGeneration.current !== generation) return
     }
-    const workspace = workspaceSchema.parse(reply.structuredContent)
-    const resources = resourceSchema.parse(await connection.readResource({ uri: APP_URI }))
-    const html = resources.contents[0]?.text
-    if (!html) throw new Error('The server did not return its App HTML.')
+    setLifecycle({ phase: 'loadingApp', replacing: previous !== null })
+    bridge.current = null
+    currentWorkspace.current = null
+    await stopWatching()
+    try {
+      const reply = await connection.callTool({ name: 'present', arguments: args })
+      if (reply.isError) {
+        const parsed = errorSchema.safeParse(reply.structuredContent)
+        throw new Error(parsed.success ? parsed.data.error.message : 'The workspace could not be opened.')
+      }
+      const workspace = workspaceSchema.parse(reply.structuredContent)
+      const resources = resourceSchema.parse(await connection.readResource({ uri: APP_URI }))
+      const html = resources.contents[0]?.text
+      if (!html) throw new Error('The server did not return its App HTML.')
+      if (openGeneration.current !== generation) return
+      const { iframe, target } = createFrame(container)
+      const next = createBridge(connection)
+      next.oninitialized = async () => {
+        await next.sendToolResult(reply)
+      }
+      bridge.current = next
+      await next.connect(new PostMessageTransport(target, target))
+      if (openGeneration.current !== generation) return
+      const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'">`
+      iframe.srcdoc = html.replace('<head>', `<head>${csp}`)
+      rememberWorkspace(workspace)
+      setLifecycle({ phase: 'active' })
+      record('present → fetched ui:// HTML → standard AppBridge → sandboxed iframe')
+    } catch (failure) {
+      if (openGeneration.current === generation) {
+        container.replaceChildren()
+        const failed = bridge.current
+        bridge.current = null
+        setLifecycle({ phase: 'connectedIdle' })
+        await closeQuietly(failed)
+      }
+      throw failure
+    } finally {
+      await closeQuietly(previous)
+    }
+  }
+
+  function createFrame(container: HTMLDivElement) {
     container.replaceChildren()
     const iframe = document.createElement('iframe')
     iframe.title = 'Sangam document workspace'
@@ -188,6 +296,10 @@ function McpHost() {
     container.append(iframe)
     const target = iframe.contentWindow
     if (!target) throw new Error('The App frame could not be created.')
+    return { iframe, target }
+  }
+
+  function createBridge(connection: Client) {
     const next = new AppBridge(
       null,
       { name: 'Sangam local MCP host', version: '0.1.0' },
@@ -197,28 +309,14 @@ function McpHost() {
     next.oncalltool = async (params) => {
       if (params.name !== 'mcp_app') throw new Error('This App can call only its typed interaction tool.')
       const result = await connection.callTool(params)
-      if (!result.isError) {
+      if (!result.isError && bridge.current === next) {
         const current = workspaceSchema.safeParse(result.structuredContent)
         if (current.success) rememberWorkspace(current.data)
       }
-      setTrace((previous) => [
-        ...previous.slice(-19),
-        'App bridge → mcp_app → current grants → shared document services',
-      ])
+      record('App bridge → mcp_app → current grants → shared document services')
       return result
     }
-    next.oninitialized = async () => {
-      await next.sendToolResult(reply)
-    }
-    await next.connect(new PostMessageTransport(target, target))
-    bridge.current = next
-    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'">`
-    iframe.srcdoc = html.replace('<head>', `<head>${csp}`)
-    rememberWorkspace(workspace)
-    setTrace((previous) => [
-      ...previous,
-      'present → fetched ui:// HTML → standard AppBridge → sandboxed iframe',
-    ])
+    return next
   }
 
   return (
@@ -342,7 +440,8 @@ function McpHost() {
 
 const root = document.getElementById('root')
 if (!root) throw new Error('MCP host root is missing')
-createRoot(root).render(
+export const hostRoot = createRoot(root)
+hostRoot.render(
   <ThemeProvider>
     <McpHost />
   </ThemeProvider>,

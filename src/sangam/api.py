@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, Query, Request
+from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -206,13 +206,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         pdf_scheduler: PdfExtractionScheduler | None = None
         try:
-            application.state.startup_reconciliation = None
-            application.state.startup_reconciliation_error = None
+            application.state.startup_reconciliation = "not_complete"
             try:
-                application.state.startup_reconciliation = reconciliation.scan()
+                reconciliation.scan()
+                application.state.startup_reconciliation = "complete"
             except MaterializationError as error:
                 logger.exception("Startup materialization remains pending: %s", error.message)
-                application.state.startup_reconciliation_error = error
+                application.state.startup_reconciliation = "failed"
             pdf_scheduler = PdfExtractionScheduler(
                 pdf_research, workers=resolved_settings.pdf_extraction_workers
             )
@@ -841,8 +841,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/readiness")
     def readiness_status(request: Request) -> JSONResponse:
         result = readiness.check(
-            startup_complete=request.app.state.startup_reconciliation is not None,
-            startup_reconciliation_error=request.app.state.startup_reconciliation_error,
+            startup_reconciliation=request.app.state.startup_reconciliation,
         )
         return JSONResponse(status_code=200 if result["status"] == "ready" else 503, content=result)
 
@@ -1836,7 +1835,6 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
     def duplicate_document(
         document_id: str,
         body: DuplicateDocument,
-        background_tasks: BackgroundTasks,
         response: Response,
         idempotency_key: str = Header(alias="Idempotency-Key"),
         if_match: str | None = Header(default=None, alias="If-Match"),
@@ -1852,8 +1850,6 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
             if_none_match=if_none_match,
             idempotency_key=idempotency_key,
         )
-        if result.content_type == "application/pdf":
-            background_tasks.add_task(pdf_research.extract_text, result.document_id)
         response.headers["ETag"] = document_etag(result)
         return result
 
@@ -2017,11 +2013,14 @@ const open = token => fetch('/api/v1/trusted-previews/content', {
 
     @app.post("/api/v1/reconciliation/scan", response_model=ReconciliationReport)
     def reconciliation_scan(
+        request: Request,
         principal: Principal = admin_dependency,
     ) -> ReconciliationReport:
-        return workspace.audited(
+        report = workspace.audited(
             principal, writes("reconcile_scan", "workspace"), reconciliation.scan
         )
+        request.app.state.startup_reconciliation = "complete"
+        return report
 
     @app.post("/api/v1/reconciliation/reindex", response_model=Document, status_code=201)
     def reconciliation_reindex(
