@@ -2,19 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { z } from 'zod'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import type {
-  ContextMenuItem,
-  ContextMenuOpenContext,
-  FileTreeDropContext,
-  FileTreeDropResult,
-  FileTreeRenameEvent,
-  FileTreeRenamingItem,
-  FileTreeRowDecoration,
-  FileTreeRowDecorationContext,
-} from '@pierre/trees'
-import { prepareFileTreeInput } from '@pierre/trees'
-import { FileTree as PierreFileTree, useFileTree } from '@pierre/trees/react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import {
   ArrowDownAZ,
   ArrowUpZA,
@@ -44,36 +32,28 @@ import { overlayContainer } from './ui/overlayContainer'
 import { preferredSplitDirection } from '../splitPolicy'
 import { findGroup, useWorkbench, useWorkbenchActions } from '../workbench'
 import {
-  buildModifiedSortComparator,
-  buildNameDescSortComparator,
-  buildWorkspaceTreeAdapter,
+  buildWorkspaceTree,
+  DRAFTS_ID,
   ensureDocumentExtension,
   ensureMarkdownExtension,
   joinWorkspacePath,
   parentWorkspacePath,
-  workspacePathFromTreePath,
   workspaceBasename,
-  type WorkspaceTreeAdapter,
+  type WorkspaceNode,
+  type WorkspaceSort,
+  type WorkspaceTreeModel,
 } from '../workspaceTree'
+import { WorkspaceTree, type WorkspaceTreeHandle } from './WorkspaceTree'
 import { queryKeys } from '../queryKeys'
 
 type CreateMode = { kind: 'file' | 'folder' } | null
 
-type TreeCallbacks = {
-  onSelectionChange: (paths: readonly string[]) => void
-  canDrag: (paths: readonly string[]) => boolean
-  canDrop: (event: FileTreeDropContext) => boolean
-  onDropComplete: (event: FileTreeDropResult) => void
-  canRename: (item: FileTreeRenamingItem) => boolean
-  onRename: (event: FileTreeRenameEvent) => void
-  renderRowDecoration: (context: FileTreeRowDecorationContext) => FileTreeRowDecoration | null
-}
+type OpenMenu = { id: string; anchor: HTMLElement; rect: DOMRect }
 
-type ExplorerSort = 'modified' | 'name-asc' | 'name-desc'
 const sortStorageKey = 'sangam.explorer.sort.v1'
-const expandedStorageKey = 'sangam.explorer.expanded.v2'
+const collapsedStorageKey = 'sangam.explorer.collapsed.v1'
 
-function sortLabel(sort: ExplorerSort) {
+function sortLabel(sort: WorkspaceSort) {
   if (sort === 'modified') return 'Last modified'
   if (sort === 'name-asc') return 'Name A-Z'
   return 'Name Z-A'
@@ -98,19 +78,12 @@ export function FileExplorerPanel() {
   )
   const folders = useQuery({ queryKey: queryKeys.folders.root, queryFn: api.listFolders })
   const tags = useQuery({ queryKey: queryKeys.tags.root, queryFn: api.listTags })
-  const adapter = useMemo(
-    () => buildWorkspaceTreeAdapter(documentItems, folders.data ?? []),
-    [documentItems, folders.data],
-  )
-  const [selectedTreePaths, setSelectedTreePaths] = useState<string[]>([])
   const [movePickerOpen, setMovePickerOpen] = useState(false)
   const [metadataPickerOpen, setMetadataPickerOpen] = useState(false)
   const [createMode, setCreateMode] = useState<CreateMode>(null)
   const [createPath, setCreatePath] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const pendingFocusDocumentIdRef = useRef<string | null>(null)
-  const pendingSelectionRef = useRef<{ documentIds: string[]; folderIds: string[] } | null>(null)
-  const [explorerSort, setExplorerSort] = useState<ExplorerSort>(() => {
+  const [explorerSort, setExplorerSort] = useState<WorkspaceSort>(() => {
     try {
       const stored = localStorage.getItem(sortStorageKey)
       if (stored === 'name-asc' || stored === 'name-desc') return stored
@@ -120,17 +93,42 @@ export function FileExplorerPanel() {
     }
   })
 
-  const sortComparator = useMemo(() => {
-    if (explorerSort === 'name-asc') return undefined
-    if (explorerSort === 'name-desc') {
-      return buildNameDescSortComparator()
+  const tree = useMemo(
+    () => buildWorkspaceTree(documentItems, folders.data ?? [], explorerSort),
+    [documentItems, folders.data, explorerSort],
+  )
+  const treeRef = useRef<WorkspaceTreeHandle>(null)
+  const [selection, setSelection] = useState<ReadonlySet<string>>(new Set())
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(loadCollapsed)
+  const [menu, setMenu] = useState<OpenMenu | null>(null)
+  const [reveal, setReveal] = useState<{ id: string } | null>(null)
+  const revealed = useRef<{ id: string } | null>(null)
+  const [followedDocumentId, setFollowedDocumentId] = useState<string | null | undefined>(null)
+  if (activeDocumentId !== followedDocumentId) {
+    setFollowedDocumentId(activeDocumentId)
+    if (activeDocumentId && !selection.has(activeDocumentId)) {
+      setSelection(new Set([activeDocumentId]))
+      setReveal({ id: activeDocumentId })
     }
-    const timestamps = new Map<string, string>()
-    for (const [treePath, doc] of adapter.documentByTreePath) {
-      timestamps.set(treePath, doc.updated_at)
-    }
-    return buildModifiedSortComparator(timestamps)
-  }, [explorerSort, adapter.documentByTreePath])
+  }
+  const selected = useMemo(() => {
+    const present = [...selection].filter((id) => tree.nodeById.has(id))
+    if (present.length) return new Set(present)
+    return new Set(activeDocumentId && tree.nodeById.has(activeDocumentId) ? [activeDocumentId] : [])
+  }, [activeDocumentId, selection, tree])
+  const selectedIds = [...selected]
+  const onlySelectedId = selectedIds.length === 1 ? selectedIds[0]! : null
+
+  useEffect(() => {
+    if (!reveal || revealed.current === reveal || !tree.nodeById.has(reveal.id)) return
+    revealed.current = reveal
+    treeRef.current?.scrollToItem(reveal.id)
+  }, [reveal, tree])
+
+  const changeCollapsed = (next: ReadonlySet<string>) => {
+    setCollapsed(next)
+    localStorage.setItem(collapsedStorageKey, JSON.stringify([...next]))
+  }
 
   const refresh = async () => {
     await Promise.all([
@@ -165,28 +163,15 @@ export function FileExplorerPanel() {
   })
 
   const rename = useMutation({
-    mutationFn: async ({
-      document,
-      destinationPath,
-    }: {
-      document: DocumentSummary
-      destinationPath: string
-    }) => {
-      if (document.path) {
-        const parent = parentWorkspacePath(destinationPath)
-        const filename = ensureDocumentExtension(workspaceBasename(destinationPath), document.content_type)
-        return api.moveDocument(document, joinWorkspacePath(parent, filename))
-      }
-      return sessions.rename(
-        document.document_id,
-        workspaceBasename(destinationPath).trim() || 'Untitled document',
-      )
-    },
+    mutationFn: async ({ document, name }: { document: DocumentSummary; name: string }) =>
+      document.path
+        ? api.moveDocument(document, joinWorkspacePath(parentWorkspacePath(document.path), name))
+        : sessions.rename(document.document_id, name),
     onSuccess: async (document) => {
-      pendingFocusDocumentIdRef.current = document.document_id
       setError(null)
       workbenchActions.updateDocumentTitle(document.document_id, document.title)
       await refresh()
+      setReveal({ id: document.document_id })
     },
     onError: async (cause) => {
       setError(writeFailureMessage(cause, 'The document could not be renamed.'))
@@ -195,11 +180,12 @@ export function FileExplorerPanel() {
   })
 
   const renameFolder = useMutation({
-    mutationFn: ({ folder, destinationPath }: { folder: Folder; destinationPath: string }) =>
-      api.renameFolder(folder, destinationPath),
-    onSuccess: async () => {
+    mutationFn: ({ folder, name }: { folder: Folder; name: string }) =>
+      api.renameFolder(folder, joinWorkspacePath(parentWorkspacePath(folder.path), name)),
+    onSuccess: async (_result, { folder }) => {
       setError(null)
       await refresh()
+      setReveal({ id: folder.folder_id })
     },
     onError: async (cause) => {
       setError(writeFailureMessage(cause, 'The folder could not be renamed.'))
@@ -219,7 +205,7 @@ export function FileExplorerPanel() {
 
   const movePlan = useMutation({
     mutationFn: (operations: OrganizationOperation[]) => api.applyOrganizationPlan(operations),
-    onSuccess: async (result) => {
+    onSuccess: async (result, operations) => {
       if (result.status !== 'completed') {
         const problem = result.items.find((item) => item.status !== 'completed')
         setError(problem?.message ?? 'The move did not complete.')
@@ -228,6 +214,8 @@ export function FileExplorerPanel() {
         setMovePickerOpen(false)
       }
       await refresh()
+      const first = operations.map(operationTargetId).find((id) => id !== null)
+      if (first) setReveal({ id: first })
     },
     onError: async (cause) => {
       setError(writeFailureMessage(cause, 'The selected items could not be moved.'))
@@ -261,7 +249,7 @@ export function FileExplorerPanel() {
         setError(problem?.message ?? 'The selected documents were not moved to Trash.')
       } else {
         setError(null)
-        setSelectedTreePaths([])
+        setSelection(new Set())
       }
       await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: queryKeys.trash.root })])
     },
@@ -277,268 +265,60 @@ export function FileExplorerPanel() {
     await navigate({ to: '/documents/$documentId', params: { documentId: document.document_id } })
   }
 
-  const adapterRef = useRef(adapter)
-  const suppressOpenRef = useRef(false)
-  const callbacks: TreeCallbacks = {
-    onSelectionChange: (paths) => {
-      const normalizedPaths = paths.map(workspacePathFromTreePath)
-      setSelectedTreePaths(normalizedPaths)
-      const path = normalizedPaths.length === 1 ? normalizedPaths[0] : null
-      if (path && !suppressOpenRef.current) {
-        const document = adapterRef.current.documentByTreePath.get(path)
-        if (document) void openDocument(document)
-      }
-    },
-    canDrag: (paths) => {
-      const normalized = paths.map(workspacePathFromTreePath)
-      if (!normalized.length || normalized.includes(adapterRef.current.draftsRootPath ?? '')) return false
-      const selectedFolders = normalized.filter((path) => adapterRef.current.folderByTreePath.has(path))
-      const roots = normalized.filter(
-        (path) => !selectedFolders.some((folder) => path !== folder && path.startsWith(`${folder}/`)),
-      )
-      return roots.every((path) => {
-        const document = adapterRef.current.documentByTreePath.get(path)
-        return document ? Boolean(document.path) : adapterRef.current.folderByTreePath.has(path)
-      })
-    },
-    canDrop: ({ draggedPaths, target }) => {
-      const targetPath = workspacePathFromTreePath(target.directoryPath)
-      const normalized = draggedPaths.map(workspacePathFromTreePath)
-      if (targetPath === adapterRef.current.draftsRootPath) return false
-      if (targetPath && !adapterRef.current.folderByTreePath.has(targetPath)) return false
-      return normalized.every((sourcePath) => {
-        if (sourcePath === targetPath || parentWorkspacePath(sourcePath) === targetPath) return false
-        return (
-          !adapterRef.current.folderByTreePath.has(sourcePath) || !targetPath.startsWith(`${sourcePath}/`)
-        )
-      })
-    },
-    onDropComplete: ({ draggedPaths, target }) => {
-      const targetPath = workspacePathFromTreePath(target.directoryPath)
-      const operations = moveOperationsForPaths(
-        draggedPaths.map(workspacePathFromTreePath),
-        targetPath,
-        adapterRef.current,
-      )
-      if (operations.length) {
-        pendingSelectionRef.current = selectionIdentityForPaths(
-          draggedPaths.map(workspacePathFromTreePath),
-          adapterRef.current,
-        )
-        movePlan.mutate(operations)
-      }
-    },
-    canRename: ({ isFolder, path }) =>
-      isFolder
-        ? path !== adapterRef.current.draftsRootPath
-        : Boolean(adapterRef.current.documentByTreePath.get(path)),
-    onRename: ({ sourcePath, destinationPath }) => {
-      const normalizedSource = workspacePathFromTreePath(sourcePath)
-      const normalizedDestination = workspacePathFromTreePath(destinationPath)
-      const document = adapterRef.current.documentByTreePath.get(normalizedSource)
-      if (document) {
-        rename.mutate({ document, destinationPath: normalizedDestination })
-        return
-      }
-      const folder = adapterRef.current.folderByTreePath.get(normalizedSource)
-      if (folder) {
-        renameFolder.mutate({ folder, destinationPath: normalizedDestination })
-        return
-      }
-    },
-    renderRowDecoration: ({ item }) => {
-      const normalizedPath = workspacePathFromTreePath(item.path)
-      const folder = adapterRef.current.folderByTreePath.get(normalizedPath)
-      if (folder)
-        return {
-          text: ` ${folder.document_count}`,
-          title: `${folder.document_count} documents`,
-        }
-      if (normalizedPath === adapterRef.current.draftsRootPath) {
-        const count = adapterRef.current.draftCount
-        return { text: ` ${count}`, title: `${count} drafts` }
-      }
-      return null
-    },
+  const canDrag = (ids: string[]) =>
+    ids.length > 0 &&
+    moveRoots(ids, tree).every((id) => tree.folderById.has(id) || Boolean(tree.documentById.get(id)?.path))
+
+  const canDrop = (ids: string[], folderId: string | null) => {
+    const target = folderId === null ? '' : tree.folderById.get(folderId)?.path
+    if (target === undefined) return false
+    return ids.every((id) => {
+      const source = tree.folderById.get(id)?.path
+      if (id === folderId || (tree.nodeById.get(id)?.parentId ?? null) === folderId) return false
+      return source === undefined || !target.startsWith(`${source}/`)
+    })
   }
-  const callbacksRef = useRef(callbacks)
-  useEffect(() => {
-    adapterRef.current = adapter
-    callbacksRef.current = callbacks
-  })
 
-  const { model } = useFileTree({
-    id: 'sangam-workspace-tree',
-    paths: adapter.paths,
-    density: 'compact',
-    icons: 'minimal',
-    flattenEmptyDirectories: false,
-    nameTruncationPriority: 'start',
-    unsafeCSS: `
-      [data-truncate-priority] {
-        display: inline;
-      }
-      [data-item-section="decoration"] {
-        flex: 0 0 auto;
-        margin-inline-start: auto;
-      }
-      [data-item-section="decoration"]:empty {
-        display: none;
-      }
-    `,
-    initialExpansion: 'open',
-    initialExpandedPaths: loadExpanded(),
-    initialSelectedPaths: activeDocumentId
-      ? [adapter.treePathByDocumentId.get(activeDocumentId)].filter((path): path is string => Boolean(path))
-      : [],
-    composition: {
-      contextMenu: {
-        enabled: true,
-        triggerMode: 'both',
-        buttonVisibility: 'when-needed',
-      },
-    },
-    dragAndDrop: {
-      canDrag: (paths) => callbacksRef.current.canDrag(paths),
-      canDrop: (event) => callbacksRef.current.canDrop(event),
-      onDropComplete: (event) => callbacksRef.current.onDropComplete(event),
-      onDropError: (message) => setError(message),
-    },
-    renaming: {
-      canRename: (item) => callbacksRef.current.canRename(item),
-      onRename: (event) => callbacksRef.current.onRename(event),
-      onError: (message) => setError(message),
-    },
-    onSelectionChange: (paths) => callbacksRef.current.onSelectionChange(paths),
-    renderRowDecoration: (context) => callbacksRef.current.renderRowDecoration(context),
-  })
+  const moveTo = (ids: readonly string[], destinationFolder: string) => {
+    const operations = moveOperations(ids, destinationFolder, tree)
+    if (operations.length) movePlan.mutate(operations)
+  }
 
-  useEffect(() => {
-    const preparedInput = prepareFileTreeInput(adapter.paths, {
-      sort: sortComparator ?? 'default',
-    })
-    model.resetPaths({
-      preparedInput,
-      initialExpandedPaths: loadExpanded().filter(
-        (path) =>
-          adapter.folderByTreePath.has(workspacePathFromTreePath(path)) ||
-          workspacePathFromTreePath(path) === adapter.draftsRootPath,
-      ),
-    })
-  }, [adapter, model, sortComparator])
-
-  useEffect(() => {
-    const makeScrollFocusable = () => {
-      const scroll = model
-        .getFileTreeContainer()
-        ?.shadowRoot?.querySelector<HTMLElement>('[data-file-tree-virtualized-scroll]')
-      if (scroll) {
-        scroll.setAttribute('role', 'group')
-        scroll.setAttribute('aria-label', 'Files')
-        scroll.tabIndex = 0
-        scroll.onfocus = () => {
-          const row = scroll.querySelector('[data-file-tree-virtualized-list] [role="treeitem"]')
-          row?.setAttribute('tabindex', '0')
-        }
-      }
+  const renameItem = (id: string, name: string) => {
+    const document = tree.documentById.get(id)
+    const folder = tree.folderById.get(id)
+    if (name.includes('/') && (folder || document?.path)) {
+      setError('A name cannot contain “/”. Use Move to… to change the folder.')
+      return
     }
-    makeScrollFocusable()
-    return model.subscribe(makeScrollFocusable)
-  }, [model])
+    if (folder) renameFolder.mutate({ folder, name })
+    if (!document) return
+    const filename = document.path ? ensureDocumentExtension(name, document.content_type) : name
+    if (filename !== tree.nodeById.get(id)?.name) rename.mutate({ document, name: filename })
+  }
 
-  useEffect(() => {
-    if (!activeDocumentId) return
-    const activePath = adapter.treePathByDocumentId.get(activeDocumentId)
-    if (!activePath) return
-    const modelSelection = model.getSelectedPaths()
-    if (modelSelection.includes(activePath) && modelSelection.length > 1) return
-    if (modelSelection.includes(activePath)) return
-    suppressOpenRef.current = true
-    for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect()
-    model.getItem(activePath)?.select()
-    model.scrollToPath(activePath, { focus: false, offset: 'nearest' })
-    suppressOpenRef.current = false
-  }, [activeDocumentId, adapter, model])
+  const startRename = (id: string) => {
+    const opened = new Set(collapsed)
+    for (let parent = tree.nodeById.get(id)?.parentId; parent; parent = tree.nodeById.get(parent)?.parentId)
+      opened.delete(parent)
+    if (opened.size !== collapsed.size) flushSync(() => changeCollapsed(opened))
+    treeRef.current?.startRename(id)
+  }
 
-  useEffect(() => {
-    const pending = pendingSelectionRef.current
-    if (!pending) return
-    const paths = [
-      ...pending.documentIds.flatMap((id) => {
-        const path = adapter.treePathByDocumentId.get(id)
-        return path ? [path] : []
-      }),
-      ...pending.folderIds.flatMap((id) => {
-        const entry = [...adapter.folderByTreePath.entries()].find(([, folder]) => folder.folder_id === id)
-        return entry ? [entry[0]] : []
-      }),
-    ]
-    if (paths.length !== pending.documentIds.length + pending.folderIds.length) return
-    suppressOpenRef.current = true
-    for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect()
-    for (const path of paths) model.getItem(path)?.select()
-    if (paths[0]) model.scrollToPath(paths[0], { focus: true, offset: 'nearest' })
-    suppressOpenRef.current = false
-    setSelectedTreePaths(paths)
-    pendingSelectionRef.current = null
-  }, [adapter, model])
+  const pendingName =
+    rename.isPending && rename.variables
+      ? { id: rename.variables.document.document_id, name: rename.variables.name }
+      : renameFolder.isPending && renameFolder.variables
+        ? { id: renameFolder.variables.folder.folder_id, name: renameFolder.variables.name }
+        : null
 
-  useEffect(() => {
-    const pendingDocumentId = pendingFocusDocumentIdRef.current
-    if (!pendingDocumentId) return
-    const path = adapter.treePathByDocumentId.get(pendingDocumentId)
-    const item = path ? model.getItem(path) : null
-    if (!path || !item) return
-    suppressOpenRef.current = true
-    for (const selectedPath of model.getSelectedPaths()) {
-      if (selectedPath !== path) model.getItem(selectedPath)?.deselect()
-    }
-    if (!item.isSelected()) item.select()
-    item.focus()
-    model.scrollToPath(path, { focus: false, offset: 'nearest' })
-    suppressOpenRef.current = false
-    pendingFocusDocumentIdRef.current = null
-  }, [adapter, model])
-
-  useEffect(
-    () =>
-      model.subscribe(() => {
-        const candidates = [...adapterRef.current.folderByTreePath.keys()]
-        if (adapterRef.current.draftsRootPath) candidates.push(adapterRef.current.draftsRootPath)
-        const expanded = candidates.filter((path) => {
-          const item = model.getItem(path)
-          return item?.isDirectory() && 'isExpanded' in item ? item.isExpanded() : false
-        })
-        localStorage.setItem(expandedStorageKey, JSON.stringify(expanded))
-      }),
-    [model],
-  )
-
-  const activeTreePath = activeDocumentId ? adapter.treePathByDocumentId.get(activeDocumentId) : undefined
-  const effectiveSelectedTreePaths = selectedTreePaths.length
-    ? selectedTreePaths
-    : activeTreePath
-      ? [workspacePathFromTreePath(activeTreePath)]
-      : []
-  const selectedTreePath = effectiveSelectedTreePaths.length === 1 ? effectiveSelectedTreePaths[0] : null
-  const selectedDocument = selectedTreePath ? adapter.documentByTreePath.get(selectedTreePath) : undefined
-  const selectedFolderPath = selectedTreePath
-    ? adapter.folderByTreePath.has(selectedTreePath)
-      ? selectedTreePath
-      : selectedDocument?.path
-        ? parentWorkspacePath(selectedDocument.path)
-        : ''
+  const selectedDocument = onlySelectedId ? tree.documentById.get(onlySelectedId) : undefined
+  const selectedFolderPath = onlySelectedId
+    ? (tree.folderById.get(onlySelectedId)?.path ?? parentWorkspacePath(selectedDocument?.path ?? ''))
     : ''
 
   useEffect(() => {
-    if (selectedTreePaths.length <= 1) return
-    const collapseBulkSelection = () => {
-      suppressOpenRef.current = true
-      for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect()
-      if (activeTreePath) model.getItem(activeTreePath)?.select()
-      suppressOpenRef.current = false
-      setSelectedTreePaths(activeTreePath ? [workspacePathFromTreePath(activeTreePath)] : [])
-    }
+    if (selected.size <= 1) return
     const dismissBulkSelection = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return
       if (
@@ -547,37 +327,34 @@ export function FileExplorerPanel() {
         )
       )
         return
-      collapseBulkSelection()
+      setSelection(new Set(activeDocumentId ? [activeDocumentId] : []))
     }
     globalThis.document.addEventListener('pointerdown', dismissBulkSelection)
     return () => globalThis.document.removeEventListener('pointerdown', dismissBulkSelection)
-  }, [activeTreePath, model, selectedTreePaths.length])
+  }, [activeDocumentId, selected.size])
 
-  const commandTargets = (itemPath: string) => {
-    const normalizedPath = workspacePathFromTreePath(itemPath)
-    return effectiveSelectedTreePaths.includes(normalizedPath) ? effectiveSelectedTreePaths : [normalizedPath]
-  }
+  const commandTargets = (id: string) => (selected.has(id) ? selectedIds : [id])
 
-  const openMoveFor = (paths: readonly string[]) => {
-    setSelectedTreePaths([...paths])
-    if (!moveOperationsForPaths(paths, '', adapter).length) {
+  const openMoveFor = (ids: readonly string[]) => {
+    setSelection(new Set(ids))
+    if (!moveOperations(ids, '', tree).length) {
       setError('The selected items cannot be moved.')
       return
     }
     setMovePickerOpen(true)
   }
 
-  const openMetadataFor = (paths: readonly string[]) => {
-    setSelectedTreePaths([...paths])
-    if (!metadataTargetsForPaths(paths, adapter).length) {
+  const openMetadataFor = (ids: readonly string[]) => {
+    setSelection(new Set(ids))
+    if (!metadataTargets(ids, tree).length) {
       setError('The selected items do not support tags or categories.')
       return
     }
     setMetadataPickerOpen(true)
   }
 
-  const moveToTrash = (paths: readonly string[]) => {
-    const operations = trashOperationsForPaths(paths, adapter)
+  const moveToTrash = (ids: readonly string[]) => {
+    const operations = trashOperations(ids, tree)
     if (!operations.length) {
       setError('Select one or more materialized documents to move to Trash.')
       return
@@ -588,18 +365,15 @@ export function FileExplorerPanel() {
   }
 
   useEffect(() => {
-    const moveSelected = () => openMoveFor(effectiveSelectedTreePaths)
-    const editSelectedMetadata = () => openMetadataFor(effectiveSelectedTreePaths)
-    const trashSelected = () => moveToTrash(effectiveSelectedTreePaths)
+    const moveSelected = () => openMoveFor(selectedIds)
+    const editSelectedMetadata = () => openMetadataFor(selectedIds)
+    const trashSelected = () => moveToTrash(selectedIds)
     const renameSelected = () => {
-      const path = effectiveSelectedTreePaths.length === 1 ? effectiveSelectedTreePaths[0] : null
-      if (path && model.getItem(path)) model.startRenaming(path)
+      if (onlySelectedId && onlySelectedId !== DRAFTS_ID) startRename(onlySelectedId)
       else setError('Select one file or folder to rename.')
     }
     const duplicateSelected = () => {
-      const path = effectiveSelectedTreePaths.length === 1 ? effectiveSelectedTreePaths[0] : null
-      const document = path ? adapter.documentByTreePath.get(path) : undefined
-      if (document) duplicate.mutate(document)
+      if (selectedDocument) duplicate.mutate(selectedDocument)
       else setError('Select one document to duplicate.')
     }
     globalThis.addEventListener('sangam:explorer-move-selection', moveSelected)
@@ -616,25 +390,7 @@ export function FileExplorerPanel() {
     }
   })
 
-  const handleTreeKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'F2') {
-      const path =
-        model.getFocusedPath() ??
-        model.getSelectedPaths()[0] ??
-        (effectiveSelectedTreePaths.length === 1 ? effectiveSelectedTreePaths[0] : null)
-      if (path) {
-        event.preventDefault()
-        model.startRenaming(path)
-      }
-      return
-    }
-    if (event.key !== 'Enter' || event.metaKey || event.ctrlKey || event.altKey) return
-    const path = model.getFocusedPath()
-    const document = path ? adapterRef.current.documentByTreePath.get(path) : undefined
-    if (!document) return
-    event.preventDefault()
-    void openDocument(document)
-  }
+  const menuNode = menu ? tree.nodeById.get(menu.id) : undefined
 
   return (
     <div className="sidebar-content file-explorer-panel">
@@ -694,7 +450,7 @@ export function FileExplorerPanel() {
             aria-label={`Sort: ${sortLabel(explorerSort)}. Click to change.`}
             title={sortLabel(explorerSort)}
             onClick={() => {
-              const order: ExplorerSort[] = ['modified', 'name-asc', 'name-desc']
+              const order: WorkspaceSort[] = ['modified', 'name-asc', 'name-desc']
               const next = order[(order.indexOf(explorerSort) + 1) % order.length]!
               setExplorerSort(next)
               localStorage.setItem(sortStorageKey, next)
@@ -715,14 +471,14 @@ export function FileExplorerPanel() {
           </button>
         </div>
       )}
-      {effectiveSelectedTreePaths.length > 1 && (
+      {selectedIds.length > 1 && (
         <div className="explorer-selection-actions" aria-label="Selected item actions">
-          <span>{effectiveSelectedTreePaths.length} selected</span>
+          <span>{selectedIds.length} selected</span>
           <button
             type="button"
             aria-label="Move selected items"
             title="Move selected items"
-            onClick={() => openMoveFor(effectiveSelectedTreePaths)}
+            onClick={() => openMoveFor(selectedIds)}
           >
             <FolderInput size="var(--icon-control)" />
             <span>Move</span>
@@ -731,18 +487,18 @@ export function FileExplorerPanel() {
             type="button"
             aria-label="Edit selected tags and category"
             title="Edit selected tags and category"
-            onClick={() => openMetadataFor(effectiveSelectedTreePaths)}
+            onClick={() => openMetadataFor(selectedIds)}
           >
             <TagIcon size="var(--icon-control)" />
             <span>Tags</span>
           </button>
-          {trashOperationsForPaths(effectiveSelectedTreePaths, adapter).length > 0 && (
+          {trashOperations(selectedIds, tree).length > 0 && (
             <button
               type="button"
               className="danger"
               aria-label="Move selected items to Trash"
               title="Move selected items to Trash"
-              onClick={() => moveToTrash(effectiveSelectedTreePaths)}
+              onClick={() => moveToTrash(selectedIds)}
             >
               <Trash2 size="var(--icon-control)" />
               <span>Trash</span>
@@ -760,32 +516,52 @@ export function FileExplorerPanel() {
           Files could not be loaded.
         </p>
       )}
-      <div className="pierre-tree-shell">
-        <PierreFileTree
-          aria-label="Files"
-          className="sangam-file-tree"
-          model={model}
-          onKeyDown={handleTreeKeyDown}
-          renderContextMenu={(item, context) => (
-            <ExplorerContextMenu
-              adapter={adapter}
-              context={context}
-              item={item}
-              onClose={() => context.close()}
-              onCreate={(kind, parentPath) => {
-                const initialPath = parentPath ? `${parentPath}/` : ''
-                setCreateMode({ kind })
-                setCreatePath(initialPath)
-              }}
-              onDuplicate={(document) => duplicate.mutate(document)}
-              onOpenToSide={(document) => void openDocument(document, true)}
-              onMove={() => openMoveFor(commandTargets(item.path))}
-              onEditMetadata={() => openMetadataFor(commandTargets(item.path))}
-              onRename={(path) => model.startRenaming(workspacePathFromTreePath(path))}
-              onTrash={() => moveToTrash(commandTargets(item.path))}
-            />
-          )}
-        />
+      <div className="workspace-tree-shell">
+        {tree.roots.length > 0 && (
+          <WorkspaceTree
+            ref={treeRef}
+            label="Files"
+            roots={tree.roots}
+            collapsed={collapsed}
+            selected={selected}
+            pendingName={pendingName}
+            onCollapsedChange={changeCollapsed}
+            onSelectedChange={setSelection}
+            onOpen={(id) => {
+              const document = tree.documentById.get(id)
+              if (document) void openDocument(document)
+            }}
+            onRename={renameItem}
+            onMenu={(id, anchor, rect) => setMenu({ id, anchor, rect })}
+            canDrag={canDrag}
+            canDrop={canDrop}
+            onDrop={(ids, folderId) =>
+              moveTo(ids, folderId === null ? '' : (tree.folderById.get(folderId)?.path ?? ''))
+            }
+          />
+        )}
+        {menu && menuNode && (
+          <ExplorerContextMenu
+            tree={tree}
+            node={menuNode}
+            anchor={menu.anchor}
+            rect={menu.rect}
+            onClose={(restoreFocus) => {
+              setMenu(null)
+              if (restoreFocus) treeRef.current?.focusItem(menu.id)
+            }}
+            onCreate={(kind, parentPath) => {
+              setCreateMode({ kind })
+              setCreatePath(parentPath ? `${parentPath}/` : '')
+            }}
+            onDuplicate={(document) => duplicate.mutate(document)}
+            onOpenToSide={(document) => void openDocument(document, true)}
+            onMove={() => openMoveFor(commandTargets(menu.id))}
+            onEditMetadata={() => openMetadataFor(commandTargets(menu.id))}
+            onRename={() => startRename(menu.id)}
+            onTrash={() => moveToTrash(commandTargets(menu.id))}
+          />
+        )}
       </div>
       {documents.hasNextPage && (
         <button
@@ -799,33 +575,22 @@ export function FileExplorerPanel() {
       )}
       {movePickerOpen && (
         <MoveDestinationDialog
-          adapter={adapter}
-          selectedPaths={effectiveSelectedTreePaths}
+          tree={tree}
+          selectedIds={selectedIds}
           busy={movePlan.isPending}
           onCancel={() => setMovePickerOpen(false)}
-          onMove={(destination) => {
-            const operations = moveOperationsForPaths(effectiveSelectedTreePaths, destination, adapter)
-            if (operations.length) {
-              pendingSelectionRef.current = selectionIdentityForPaths(effectiveSelectedTreePaths, adapter)
-              movePlan.mutate(operations)
-            }
-          }}
+          onMove={(destination) => moveTo(selectedIds, destination)}
         />
       )}
       {metadataPickerOpen && (
         <MetadataDialog
-          adapter={adapter}
+          tree={tree}
           availableTags={tags.data ?? []}
-          selectedPaths={effectiveSelectedTreePaths}
+          selectedIds={selectedIds}
           busy={metadataPlan.isPending}
           onCancel={() => setMetadataPickerOpen(false)}
           onApply={(tagIds, category) => {
-            const operations = metadataOperationsForPaths(
-              effectiveSelectedTreePaths,
-              adapter,
-              tagIds,
-              category,
-            )
+            const operations = metadataOperations(selectedIds, tree, tagIds, category)
             if (operations.length) metadataPlan.mutate(operations)
           }}
         />
@@ -834,18 +599,28 @@ export function FileExplorerPanel() {
   )
 }
 
-function moveOperationsForPaths(
-  paths: readonly string[],
+/** Drops the items that move together with another selected folder. */
+function moveRoots(ids: readonly string[], tree: WorkspaceTreeModel) {
+  const selected = new Set(ids)
+  return ids.filter((id) => {
+    for (let parent = tree.nodeById.get(id)?.parentId; parent; parent = tree.nodeById.get(parent)?.parentId)
+      if (parent !== DRAFTS_ID && selected.has(parent)) return false
+    return true
+  })
+}
+
+function operationTargetId(operation: OrganizationOperation) {
+  if ('document_id' in operation) return operation.document_id
+  return 'folder_id' in operation ? operation.folder_id : null
+}
+
+function moveOperations(
+  ids: readonly string[],
   destinationFolder: string,
-  adapter: WorkspaceTreeAdapter,
+  tree: WorkspaceTreeModel,
 ): OrganizationOperation[] {
-  const normalizedPaths = [...new Set(paths.map(workspacePathFromTreePath))]
-  const selectedFolders = normalizedPaths.filter((path) => adapter.folderByTreePath.has(path))
-  const roots = normalizedPaths.filter(
-    (path) => !selectedFolders.some((folder) => path !== folder && path.startsWith(`${folder}/`)),
-  )
-  return roots.flatMap((path): OrganizationOperation[] => {
-    const document = adapter.documentByTreePath.get(path)
+  return moveRoots(ids, tree).flatMap((id): OrganizationOperation[] => {
+    const document = tree.documentById.get(id)
     if (document) {
       if (!document.path) {
         return [
@@ -867,7 +642,7 @@ function moveOperationsForPaths(
         },
       ]
     }
-    const folder = adapter.folderByTreePath.get(path)
+    const folder = tree.folderById.get(id)
     if (!folder) return []
     return [
       {
@@ -889,37 +664,25 @@ function draftFilename(document: DocumentSummary) {
   return ensureDocumentExtension(basename, document.content_type)
 }
 
-function selectionIdentityForPaths(paths: readonly string[], adapter: WorkspaceTreeAdapter) {
-  const documentIds: string[] = []
-  const folderIds: string[] = []
-  for (const path of new Set(paths.map(workspacePathFromTreePath))) {
-    const document = adapter.documentByTreePath.get(path)
-    const folder = adapter.folderByTreePath.get(path)
-    if (document) documentIds.push(document.document_id)
-    else if (folder) folderIds.push(folder.folder_id)
-  }
-  return { documentIds, folderIds }
-}
-
 type MetadataTarget = { kind: 'document'; document: DocumentSummary } | { kind: 'folder'; folder: Folder }
 
-function metadataTargetsForPaths(paths: readonly string[], adapter: WorkspaceTreeAdapter): MetadataTarget[] {
-  return [...new Set(paths.map(workspacePathFromTreePath))].flatMap((path): MetadataTarget[] => {
-    const document = adapter.documentByTreePath.get(path)
+function metadataTargets(ids: readonly string[], tree: WorkspaceTreeModel): MetadataTarget[] {
+  return ids.flatMap((id): MetadataTarget[] => {
+    const document = tree.documentById.get(id)
     if (document) return [{ kind: 'document', document }]
-    const folder = adapter.folderByTreePath.get(path)
+    const folder = tree.folderById.get(id)
     return folder ? [{ kind: 'folder', folder }] : []
   })
 }
 
-function metadataOperationsForPaths(
-  paths: readonly string[],
-  adapter: WorkspaceTreeAdapter,
+function metadataOperations(
+  ids: readonly string[],
+  tree: WorkspaceTreeModel,
   tagIds: readonly string[],
   category: { change: boolean; value: string | null },
 ): OrganizationOperation[] {
   const normalizedTagIds = [...new Set(tagIds)].sort()
-  return metadataTargetsForPaths(paths, adapter).map((target): OrganizationOperation => {
+  return metadataTargets(ids, tree).map((target): OrganizationOperation => {
     if (target.kind === 'document') {
       const { document } = target
       return {
@@ -945,12 +708,9 @@ function metadataOperationsForPaths(
   })
 }
 
-function trashOperationsForPaths(
-  paths: readonly string[],
-  adapter: WorkspaceTreeAdapter,
-): OrganizationOperation[] {
-  return [...new Set(paths.map(workspacePathFromTreePath))].flatMap((path): OrganizationOperation[] => {
-    const document = adapter.documentByTreePath.get(path)
+function trashOperations(ids: readonly string[], tree: WorkspaceTreeModel): OrganizationOperation[] {
+  return ids.flatMap((id): OrganizationOperation[] => {
+    const document = tree.documentById.get(id)
     if (!document?.path) return []
     return [
       {
@@ -964,21 +724,21 @@ function trashOperationsForPaths(
 }
 
 function MetadataDialog({
-  adapter,
+  tree,
   availableTags,
-  selectedPaths,
+  selectedIds,
   busy,
   onCancel,
   onApply,
 }: {
-  adapter: WorkspaceTreeAdapter
+  tree: WorkspaceTreeModel
   availableTags: readonly Tag[]
-  selectedPaths: readonly string[]
+  selectedIds: readonly string[]
   busy: boolean
   onCancel: () => void
   onApply: (tagIds: readonly string[], category: { change: boolean; value: string | null }) => void
 }) {
-  const targets = metadataTargetsForPaths(selectedPaths, adapter)
+  const targets = metadataTargets(selectedIds, tree)
   const commonTagIds = targets.length
     ? targets
         .map((target) =>
@@ -1073,22 +833,22 @@ function MetadataDialog({
 }
 
 function MoveDestinationDialog({
-  adapter,
-  selectedPaths,
+  tree,
+  selectedIds,
   busy,
   onCancel,
   onMove,
 }: {
-  adapter: WorkspaceTreeAdapter
-  selectedPaths: readonly string[]
+  tree: WorkspaceTreeModel
+  selectedIds: readonly string[]
   busy: boolean
   onCancel: () => void
   onMove: (destination: string) => void
 }) {
   const [query, setQuery] = useState('')
   const [destination, setDestination] = useState('')
-  const selectedFolders = selectedPaths.filter((path) => adapter.folderByTreePath.has(path))
-  const options = ['', ...adapter.folderByTreePath.keys()]
+  const selectedFolders = selectedIds.flatMap((id) => tree.folderById.get(id)?.path ?? [])
+  const options = ['', ...[...tree.folderById.values()].map((folder) => folder.path)]
     .filter(
       (path) =>
         !selectedFolders.some((source) => path === source || path.startsWith(`${source}/`)) &&
@@ -1112,7 +872,7 @@ function MoveDestinationDialog({
           <div>
             <p>Workspace organizer</p>
             <h2 id="move-destination-title">
-              Move {selectedPaths.length} item{selectedPaths.length === 1 ? '' : 's'}
+              Move {selectedIds.length} item{selectedIds.length === 1 ? '' : 's'}
             </h2>
           </div>
           <button type="button" aria-label="Close move dialog" onClick={onCancel}>
@@ -1158,9 +918,10 @@ function MoveDestinationDialog({
 }
 
 function ExplorerContextMenu({
-  adapter,
-  context,
-  item,
+  tree,
+  node,
+  anchor,
+  rect,
   onClose,
   onCreate,
   onDuplicate,
@@ -1170,59 +931,54 @@ function ExplorerContextMenu({
   onRename,
   onTrash,
 }: {
-  adapter: WorkspaceTreeAdapter
-  context: ContextMenuOpenContext
-  item: ContextMenuItem
-  onClose: () => void
+  tree: WorkspaceTreeModel
+  node: WorkspaceNode
+  anchor: HTMLElement
+  rect: DOMRect
+  onClose: (restoreFocus: boolean) => void
   onCreate: (kind: 'file' | 'folder', parentPath: string) => void
   onDuplicate: (document: DocumentSummary) => void
   onEditMetadata: () => void
   onOpenToSide: (document: DocumentSummary) => void
   onMove: () => void
-  onRename: (path: string) => void
+  onRename: () => void
   onTrash: () => void
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
-  const anchorRect = context.anchorRect ?? context.anchorElement.getBoundingClientRect()
-  const [position, setPosition] = useState({ top: anchorRect.bottom, left: anchorRect.left })
-  const normalizedItemPath = workspacePathFromTreePath(item.path)
-  const selectedDocument = adapter.documentByTreePath.get(normalizedItemPath)
-  const folder = adapter.folderByTreePath.get(normalizedItemPath)
+  const [position, setPosition] = useState({ top: rect.bottom, left: rect.left })
+  const selectedDocument = tree.documentById.get(node.id)
+  const folder = tree.folderById.get(node.id)
 
   useLayoutEffect(() => {
     const menu = menuRef.current
     if (!menu) return
     const edge = 8
     const gap = 4
-    const rect = menu.getBoundingClientRect()
-    const left = Math.min(window.innerWidth - rect.width - edge, Math.max(edge, anchorRect.left))
-    const below = anchorRect.bottom + gap
+    const size = menu.getBoundingClientRect()
+    const left = Math.min(window.innerWidth - size.width - edge, Math.max(edge, rect.left))
+    const below = rect.bottom + gap
     const top =
-      below + rect.height <= window.innerHeight - edge
-        ? below
-        : Math.max(edge, anchorRect.top - rect.height - gap)
+      below + size.height <= window.innerHeight - edge ? below : Math.max(edge, rect.top - size.height - gap)
     setPosition({ top, left })
     menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
-  }, [anchorRect.bottom, anchorRect.left, anchorRect.top])
+  }, [rect.bottom, rect.left, rect.top])
 
   useEffect(() => {
     const handleClickOutside = (event: globalThis.MouseEvent) => {
       if (event.target instanceof Node && menuRef.current && !menuRef.current.contains(event.target)) {
-        onClose()
-        context.restoreFocus()
+        onClose(true)
       }
     }
     globalThis.document.addEventListener('mousedown', handleClickOutside)
     return () => globalThis.document.removeEventListener('mousedown', handleClickOutside)
-  }, [onClose, context])
+  }, [onClose])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const menu = menuRef.current
     if (!menu) return
     if (event.key === 'Escape') {
       event.preventDefault()
-      onClose()
-      requestAnimationFrame(() => context.anchorElement.focus())
+      onClose(true)
       return
     }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -1244,8 +1000,7 @@ function ExplorerContextMenu({
     items[next]?.focus()
   }
   const run = (action: () => void, restoreFocus = true) => {
-    onClose()
-    context.close({ restoreFocus })
+    onClose(restoreFocus)
     action()
   }
   const menuItems = folder ? (
@@ -1262,7 +1017,7 @@ function ExplorerContextMenu({
       <button type="button" role="menuitem" onClick={() => run(onEditMetadata)}>
         <TagIcon size="var(--icon-inline)" /> Edit tags and category…
       </button>
-      <button type="button" role="menuitem" onClick={() => run(() => onRename(item.path), false)}>
+      <button type="button" role="menuitem" onClick={() => run(onRename, false)}>
         <Pencil size="var(--icon-inline)" /> Rename
       </button>
     </>
@@ -1274,7 +1029,7 @@ function ExplorerContextMenu({
       <button type="button" role="menuitem" onClick={() => run(onMove)}>
         <FolderInput size="var(--icon-inline)" /> Move to…
       </button>
-      <button type="button" role="menuitem" onClick={() => run(() => onRename(item.path), false)}>
+      <button type="button" role="menuitem" onClick={() => run(onRename, false)}>
         <Pencil size="var(--icon-inline)" /> Rename
       </button>
       <button type="button" role="menuitem" onClick={() => run(() => onDuplicate(selectedDocument))}>
@@ -1294,24 +1049,23 @@ function ExplorerContextMenu({
   return createPortal(
     <div
       ref={menuRef}
-      data-file-tree-context-menu-root="true"
       className="tree-context-menu"
       role="menu"
-      aria-label={`Actions for ${item.name}`}
+      aria-label={`Actions for ${node.name}`}
       style={{ top: position.top, left: position.left }}
       onKeyDown={handleKeyDown}
     >
       {menuItems}
     </div>,
-    overlayContainer(context.anchorElement),
+    overlayContainer(anchor),
   )
 }
 
-function loadExpanded(): string[] {
+function loadCollapsed(): ReadonlySet<string> {
   try {
-    const raw = JSON.parse(localStorage.getItem(expandedStorageKey) ?? '[]')
-    return z.array(z.string()).safeParse(raw).data ?? []
+    const raw = JSON.parse(localStorage.getItem(collapsedStorageKey) ?? '[]')
+    return new Set(z.array(z.string()).safeParse(raw).data ?? [])
   } catch {
-    return []
+    return new Set()
   }
 }

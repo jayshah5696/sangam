@@ -149,7 +149,9 @@ test.describe('Issue Verification Real Screenshots', () => {
     await page
       .locator('.primary-sidebar')
       .screenshot({ path: getOutputPath('issue-67-folder-organization.png') })
-    await page.locator('.pierre-tree-shell').screenshot({ path: getOutputPath('issue-63-folder-rename.png') })
+    await page
+      .locator('.workspace-tree-shell')
+      .screenshot({ path: getOutputPath('issue-63-folder-rename.png') })
 
     const folderItem = page.locator('.sangam-file-tree').getByRole('treeitem', { name: initialFolder })
     await expect(folderItem).toBeVisible()
@@ -159,7 +161,7 @@ test.describe('Issue Verification Real Screenshots', () => {
     await expect(folderMenu).toBeVisible()
     await folderMenu.getByRole('menuitem', { name: 'Rename' }).click()
 
-    const renameInput = page.locator('.sangam-file-tree').locator('input[data-item-rename-input]')
+    const renameInput = page.locator('.sangam-file-tree').getByRole('textbox')
     await expect(renameInput).toBeVisible()
     await expect(renameInput).toBeFocused()
     await renameInput.fill(renamedFolder)

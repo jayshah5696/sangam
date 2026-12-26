@@ -108,26 +108,122 @@
   .explorer-selection-actions > button { width: var(--control-height); padding: 0; }
   .explorer-selection-actions > button > span { display: none; }
 }
-.pierre-tree-shell { min-height: 0; flex: 1; position: relative; overflow: hidden; }
+.workspace-tree-shell { min-height: 0; flex: 1; position: relative; overflow: hidden; }
 .sangam-file-tree {
-  display: block;
-  width: 100%;
+  --row-height: 24px;
   height: 100%;
-  --trees-bg-override: transparent;
-  --trees-bg-muted-override: color-mix(in srgb, var(--sidebar-raised) 72%, transparent);
-  --trees-fg-override: var(--sidebar-text);
-  --trees-fg-muted-override: var(--sidebar-muted);
-  --trees-accent-override: var(--accent);
-  --trees-selected-bg-override: color-mix(in srgb, var(--accent) 32%, var(--sidebar));
-  --trees-selected-fg-override: var(--sidebar-text);
-  --trees-focus-ring-color-override: var(--accent);
-  --trees-border-color-override: color-mix(in srgb, var(--sidebar-text) 13%, transparent);
-  --trees-scrollbar-thumb-override: var(--sidebar-raised);
-  --trees-font-family-override: inherit;
-  --trees-font-size-override: var(--text-control);
-  --trees-border-radius-override: var(--radius-control);
-  --trees-item-margin-x-override: 0px;
-  --trees-indent-guide-bg-override: transparent;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font: var(--text-control) var(--font-ui);
+  color: var(--sidebar-text);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.file-tree-rows {
+  position: relative;
+}
+.file-tree-row {
+  --level: 0;
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--row-height);
+  padding-inline: calc(var(--space-2) + var(--level) * 14px) var(--space-1);
+  border-radius: var(--radius-control);
+  cursor: default;
+  outline: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .file-tree-row:hover { background: color-mix(in srgb, var(--sidebar-raised) 72%, transparent); }
+  .file-tree-row:hover .file-tree-options { display: grid; }
+}
+.file-tree-row[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 32%, var(--sidebar));
+}
+.file-tree-row:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.file-tree-row[data-drop],
+.sangam-file-tree[data-drop-root] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.file-tree-row::before,
+.file-tree-options::before {
+  content: '';
+  flex: none;
+  width: var(--icon-inline);
+  height: var(--icon-inline);
+  background: var(--sidebar-muted);
+  mask: var(--icon) center / contain no-repeat;
+}
+.file-tree-row[data-kind='folder'] {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E");
+}
+.file-tree-row[data-kind='document'] {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v5h6M8 13h8M8 17h8'/%3E%3C/svg%3E");
+}
+.file-tree-options {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h.01M12 12h.01M19 12h.01'/%3E%3C/svg%3E");
+}
+.file-tree-row[aria-expanded='true']::before {
+  rotate: 90deg;
+}
+.file-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-tree-rename {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 var(--space-1);
+  font: inherit;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.file-tree-count {
+  flex: none;
+  color: var(--sidebar-muted);
+  font-size: var(--text-meta);
+}
+.file-tree-options {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.file-tree-row:focus-visible .file-tree-options {
+  display: grid;
+}
+.file-tree-ghost {
+  position: fixed;
+  z-index: 130;
+  top: 0;
+  left: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--sidebar-raised);
+  color: var(--sidebar-text);
+  box-shadow: var(--shadow-dialog);
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .file-tree-options {
+    display: grid;
+    width: var(--control-touch);
+    height: var(--control-touch);
+  }
 }
 .tree-context-menu {
   position: fixed;

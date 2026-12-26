@@ -392,12 +392,6 @@ textarea::placeholder {
   border-radius: var(--radius-panel);
 }
 
-.sangam-file-tree {
-  --trees-font-family-override: var(--font-ui);
-  --trees-font-size-override: var(--text-control);
-  --trees-border-radius-override: var(--radius-control);
-}
-
 .revision-merge-view {
   --diffs-font-family: var(--font-mono);
   --diffs-font-size: var(--text-label);

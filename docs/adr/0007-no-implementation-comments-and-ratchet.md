@@ -41,7 +41,7 @@ Meanwhile, genuine architectural decisions buried inside one file are hard to di
 - [#584](https://github.com/jayshah5696/sangam/issues/584): Stop swallowing storage and network errors during evidence revision remapping.
 - [#585](https://github.com/jayshah5696/sangam/issues/585): Stop suppressing project-attachment errors and deduplicate HTML cleaning in URL capture.
 - [#586](https://github.com/jayshah5696/sangam/issues/586): Remove circular import and lazy `PdfResearchService` fallback in `DocumentService`.
-- [#587](https://github.com/jayshah5696/sangam/issues/587): Replace Pierre FileTree `unsafeCSS` and shadow-DOM focus workarounds.
+- [#587](https://github.com/jayshah5696/sangam/issues/587): Replace Pierre FileTree `unsafeCSS` and shadow-DOM focus workarounds. Resolved by Sangam's own `WorkspaceTree`, see [ADR 0006](0006-frontend-workbench-editor-and-chatkit.md).
 - [#588](https://github.com/jayshah5696/sangam/issues/588): Fix isolated HTML preview host CSP compatibility under WebKit.
 - [#589](https://github.com/jayshah5696/sangam/issues/589): Replace in-place JSON schema dict mutation for `TaskDraft` provenance enum.
 - [#590](https://github.com/jayshah5696/sangam/issues/590): Replace 1-second SQLite polling loop in MCP subscriptions with event-driven updates.

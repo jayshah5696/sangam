@@ -129,8 +129,8 @@ test('brand and tree counts keep visible labels in accessible names', async ({ p
   await expect(drafts).toBeVisible()
   if ((await drafts.getAttribute('aria-expanded')) === 'true') await drafts.click()
   await expect(row).toBeVisible()
-  const folderCount = row.locator('[data-item-section="decoration"]')
-  const draftCount = drafts.locator('[data-item-section="decoration"]')
+  const folderCount = row.locator('.file-tree-count')
+  const draftCount = drafts.locator('.file-tree-count')
   await expect(folderCount).toHaveText('2')
   const checkNames = async (documents: number) => {
     await expect(row).toHaveAccessibleName(`${folder}, ${documents} documents`)
@@ -213,43 +213,36 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
   await expect(row).toBeInViewport()
   const unusedWidth = (treeRow: typeof row, last: string) =>
     treeRow.evaluate((element, selector) => {
-      const content = element.querySelector('[data-item-section="content"]')!.getBoundingClientRect()
-      return content.right - element.querySelector(selector)!.getBoundingClientRect().right
+      const options = element.querySelector('.file-tree-options')!.getBoundingClientRect()
+      const edge = options.width ? options.left : element.getBoundingClientRect().right
+      return edge - element.querySelector(selector)!.getBoundingClientRect().right
     }, last)
-  expect(await unusedWidth(row, '[data-item-section="content"] > :first-child')).toBeLessThanOrEqual(1)
-  const scroller = tree.locator('[data-file-tree-virtualized-scroll]')
+  expect(await unusedWidth(row, '.file-tree-name')).toBeLessThanOrEqual(8)
   const sort = page.getByRole('button', { name: /^Sort:/ })
   const expectTabToReachTree = async () => {
     await sort.focus()
     await page.keyboard.press('Tab')
-    await expect
-      .poll(() =>
-        tree.evaluate((host) => document.activeElement === host && Boolean(host.shadowRoot?.activeElement)),
-      )
-      .toBe(true)
-    await page.keyboard.press('Tab')
-    await expect
-      .poll(() => tree.evaluate((host) => host.shadowRoot?.activeElement?.getAttribute('role')))
-      .toBe('treeitem')
+    await expect(tree.locator('[role="treeitem"]:focus')).toBeInViewport()
   }
   await expect(folderRow).toHaveCount(0)
   await expectTabToReachTree()
 
-  await scroller.evaluate((element) => element.scrollTo(0, element.scrollHeight))
+  await tree.evaluate((element) => element.scrollTo(0, element.scrollHeight))
   await row.focus()
-  await scroller.evaluate((element) => element.scrollTo(0, 0))
+  await tree.evaluate((element) => element.scrollTo(0, 0))
   await expect(folderRow).toBeInViewport()
   await expect(row).not.toBeInViewport()
   await expectTabToReachTree()
 
-  const count = folderRow.locator('[data-item-section="decoration"]')
+  await tree.evaluate((element) => element.scrollTo(0, 0))
+  const count = folderRow.locator('.file-tree-count')
   await expect(count).toHaveText('61')
-  const countText = await count.locator('span').first().boundingBox()
+  const countText = await count.boundingBox()
   expect(countText!.width).toBeGreaterThan(10)
   await expect(count).toBeInViewport({ ratio: 0.9 })
   expect(await count.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
   const layout = await folderRow.evaluate((element) => {
-    const name = element.querySelector('[data-item-section="content"] > :first-child')!
+    const name = element.querySelector('.file-tree-name')!
     const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT)
     const characters: DOMRect[] = []
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
@@ -267,8 +260,7 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
       direction: getComputedStyle(name).direction,
       clipped: name.scrollWidth > name.clientWidth,
       lines: new Set(characters.map((rect) => Math.round(rect.top))).size,
-      countGap:
-        element.querySelector('[data-item-section="decoration"]')!.getBoundingClientRect().left - box.right,
+      countGap: element.querySelector('.file-tree-count')!.getBoundingClientRect().left - box.right,
     }
   })
   expect(layout).toMatchObject({
@@ -279,15 +271,15 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
     lines: 1,
   })
   expect(layout.countGap).toBeGreaterThanOrEqual(0)
-  expect(await unusedWidth(folderRow, '[data-item-section="decoration"]')).toBeLessThanOrEqual(1)
+  expect(await unusedWidth(folderRow, '.file-tree-count')).toBeLessThanOrEqual(8)
   const shortFolder = tree.getByRole('treeitem', { name: `A short ${suffix}, 1 documents`, exact: true })
   await expect(shortFolder).toBeInViewport()
-  expect(await unusedWidth(shortFolder, '[data-item-section="decoration"]')).toBeLessThanOrEqual(1)
+  expect(await unusedWidth(shortFolder, '.file-tree-count')).toBeLessThanOrEqual(8)
   await capture(page, testInfo, 'long-tree-names')
 
   await folderRow.focus()
   await folderRow.press('F2')
-  const rename = tree.locator('input[data-item-rename-input]')
+  const rename = tree.getByRole('textbox')
   await expect(rename).toBeFocused()
   await expect(rename).toHaveValue(folder)
   await expect(rename).toBeInViewport({ ratio: 0.9 })

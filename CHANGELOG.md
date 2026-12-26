@@ -23,9 +23,11 @@ All notable changes to Sangam are documented in this file. Releases follow
 - Keep saves fast during a backup. Writes now pause only while Sangam takes a snapshot.
 - Speed up search, folder lists, backlinks, activity summaries and PDF page loads.
 - Release the memory of PDF pages that are far from view.
+- Replace `@pierre/trees` with Sangam's own file tree (#587). Large workspaces draw and update faster, and the first load is smaller. On touch screens, rows are 44px tall, and a long press opens the menu or starts a drag.
 
 ### Fixed
 
+- Remember which folders are collapsed in the file tree. They used to open again after each refresh.
 - List every document in workspaces with more than 10,000 documents.
 - Show the matching passage when a search and the text differ only by accents.
 

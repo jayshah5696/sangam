@@ -1,83 +1,140 @@
-import type { FileTreeSortEntry } from '@pierre/trees'
 import type { DocumentSummary, Folder as WorkspaceFolder } from './api'
 
-export type WorkspaceTreeAdapter = {
-  paths: string[]
-  documentByTreePath: Map<string, DocumentSummary>
-  folderByTreePath: Map<string, WorkspaceFolder>
-  treePathByDocumentId: Map<string, string>
-  draftsRootPath: string | null
-  draftCount: number
+export type WorkspaceSort = 'modified' | 'name-asc' | 'name-desc'
+
+export type WorkspaceNode = {
+  id: string
+  name: string
+  kind: 'folder' | 'document'
+  parentId: string | null
+  count?: number
+  updatedAt: string
+  children: WorkspaceNode[]
+}
+
+export type WorkspaceRow = { node: WorkspaceNode; level: number; position: number; setSize: number }
+
+export type WorkspaceTreeModel = {
+  roots: WorkspaceNode[]
+  nodeById: Map<string, WorkspaceNode>
+  documentById: Map<string, DocumentSummary>
+  folderById: Map<string, WorkspaceFolder>
+}
+
+/** ID of the virtual folder that holds documents without a workspace path. */
+export const DRAFTS_ID = 'drafts'
+
+const nameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
+function siblingOrder(sort: WorkspaceSort) {
+  return (left: WorkspaceNode, right: WorkspaceNode) => {
+    if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1
+    if (sort === 'modified' && left.updatedAt !== right.updatedAt)
+      return left.updatedAt < right.updatedAt ? 1 : -1
+    const byName = nameOrder.compare(left.name, right.name) || (left.name < right.name ? -1 : 1)
+    return sort === 'name-desc' ? -byName : byName
+  }
 }
 
 /**
- * Pierre Trees is intentionally path-first, while Sangam documents are ID-first.
- * This adapter is the only place where the two models meet: the tree receives
- * presentation paths, and every document action resolves back to a stable ID.
+ * Builds the sidebar tree. Each node keeps its database ID, so a rename or a move never changes which
+ * item is selected, focused or collapsed. A folder is as recent as its newest descendant.
  */
-export function buildWorkspaceTreeAdapter(
+export function buildWorkspaceTree(
   documents: DocumentSummary[],
   folders: WorkspaceFolder[],
-): WorkspaceTreeAdapter {
-  const paths: string[] = []
-  const documentByTreePath = new Map<string, DocumentSummary>()
-  const folderByTreePath = new Map<string, WorkspaceFolder>()
-  const treePathByDocumentId = new Map<string, string>()
-  const occupiedRootNames = new Set<string>()
+  sort: WorkspaceSort,
+): WorkspaceTreeModel {
+  const roots: WorkspaceNode[] = []
+  const nodeById = new Map<string, WorkspaceNode>()
+  const folderIdByPath = new Map(folders.map((folder) => [folder.path, folder.folder_id]))
+  const folderByPath = new Map<string, WorkspaceNode>()
 
-  for (const folder of folders) {
-    const path = normalizeWorkspacePath(folder.path)
-    if (!path) continue
-    occupiedRootNames.add(path.split('/')[0]!)
-    folderByTreePath.set(path, folder)
-    paths.push(`${path}/`)
+  const add = (node: WorkspaceNode, parent: WorkspaceNode | null) => {
+    nodeById.set(node.id, node)
+    ;(parent?.children ?? roots).push(node)
   }
-
-  const drafts = documents.filter((document) => !document.path)
-  for (const document of documents) {
-    if (!document.path) continue
-    const path = normalizeWorkspacePath(document.path)
-    occupiedRootNames.add(path.split('/')[0]!)
-    documentByTreePath.set(path, document)
-    treePathByDocumentId.set(document.document_id, path)
-    paths.push(path)
-  }
-
-  const draftsRootPath = drafts.length ? availableDraftsRoot(occupiedRootNames) : null
-  if (draftsRootPath) {
-    const usedDraftPaths = new Set<string>()
-    for (const document of drafts) {
-      const path = uniqueDraftPath(draftsRootPath, document.title, usedDraftPaths)
-      usedDraftPaths.add(path)
-      documentByTreePath.set(path, document)
-      treePathByDocumentId.set(document.document_id, path)
-      paths.push(path)
+  const folderAt = (path: string): WorkspaceNode | null => {
+    if (!path) return null
+    const existing = folderByPath.get(path)
+    if (existing) return existing
+    const parent = folderAt(parentWorkspacePath(path))
+    const node: WorkspaceNode = {
+      id: folderIdByPath.get(path) ?? `path:${path}`,
+      name: workspaceBasename(path),
+      kind: 'folder',
+      parentId: parent?.id ?? null,
+      updatedAt: '',
+      children: [],
     }
+    folderByPath.set(path, node)
+    add(node, parent)
+    return node
+  }
+  for (const folder of folders) {
+    const node = folderAt(folder.path)
+    if (node) node.count = folder.document_count
   }
 
-  return {
-    paths: [...new Set(paths)],
-    documentByTreePath,
-    folderByTreePath,
-    treePathByDocumentId,
-    draftsRootPath,
-    draftCount: drafts.length,
+  const draftCount = documents.filter((document) => !document.path).length
+  const drafts: WorkspaceNode = {
+    id: DRAFTS_ID,
+    name: roots.some((node) => node.name === 'Drafts') ? 'Drafts (Sangam)' : 'Drafts',
+    kind: 'folder',
+    parentId: null,
+    count: draftCount,
+    updatedAt: '',
+    children: [],
   }
+  if (draftCount) add(drafts, null)
+  for (const document of documents) {
+    const parent = document.path ? folderAt(parentWorkspacePath(document.path)) : drafts
+    add(
+      {
+        id: document.document_id,
+        name: document.path ? workspaceBasename(document.path) : document.title.trim() || 'Untitled document',
+        kind: 'document',
+        parentId: parent?.id ?? null,
+        updatedAt: document.updated_at,
+        children: [],
+      },
+      parent,
+    )
+  }
+
+  const order = siblingOrder(sort)
+  const finish = (nodes: WorkspaceNode[]) => {
+    for (const node of nodes) {
+      finish(node.children)
+      for (const child of node.children)
+        if (child.updatedAt > node.updatedAt) node.updatedAt = child.updatedAt
+    }
+    nodes.sort(order)
+  }
+  finish(roots)
+  return {
+    roots,
+    nodeById,
+    documentById: new Map(documents.map((document) => [document.document_id, document])),
+    folderById: new Map(folders.map((folder) => [folder.folder_id, folder])),
+  }
+}
+
+/** Lists the rows to show: every root, and the contents of each folder that is not collapsed. */
+export function visibleWorkspaceRows(roots: WorkspaceNode[], collapsed: ReadonlySet<string>): WorkspaceRow[] {
+  const rows: WorkspaceRow[] = []
+  const visit = (siblings: WorkspaceNode[], level: number) => {
+    siblings.forEach((node, index) => {
+      rows.push({ node, level, position: index + 1, setSize: siblings.length })
+      if (!collapsed.has(node.id)) visit(node.children, level + 1)
+    })
+  }
+  visit(roots, 1)
+  return rows
 }
 
 export function joinWorkspacePath(parent: string, child: string) {
   return [normalizeWorkspacePath(parent), normalizeWorkspacePath(child)].filter(Boolean).join('/')
-}
-
-/** Convert Pierre's canonical directory paths to Sangam workspace paths. */
-export function workspacePathFromTreePath(path: string | null) {
-  return path === null ? '' : normalizeWorkspacePath(path)
-}
-
-/** Convert a Sangam folder path to Pierre's canonical trailing-slash form. */
-export function treePathForWorkspaceFolder(path: string) {
-  const normalized = normalizeWorkspacePath(path)
-  return normalized ? `${normalized}/` : ''
 }
 
 export function parentWorkspacePath(path: string) {
@@ -113,119 +170,4 @@ export function ensureDocumentExtension(name: string, contentType: string) {
 
 function normalizeWorkspacePath(path: string) {
   return path.replace(/^\/+|\/+$/g, '')
-}
-
-function availableDraftsRoot(occupiedRootNames: Set<string>) {
-  const base = 'Drafts'
-  let candidate = base
-  let suffix = 2
-  while (occupiedRootNames.has(candidate)) {
-    candidate = `${base} (Sangam ${suffix})`
-    suffix += 1
-  }
-  return candidate
-}
-
-function uniqueDraftPath(root: string, title: string, usedPaths: Set<string>) {
-  const safeTitle = title.trim().replaceAll('/', '／') || 'Untitled document'
-  let candidate = joinWorkspacePath(root, safeTitle)
-  let suffix = 2
-  while (usedPaths.has(candidate)) {
-    candidate = joinWorkspacePath(root, `${safeTitle} (${suffix})`)
-    suffix += 1
-  }
-  return candidate
-}
-
-type WorkspaceSortNode = Pick<FileTreeSortEntry, 'basename' | 'isDirectory' | 'path'>
-
-function compareWorkspaceNames(left: string, right: string) {
-  const insensitive = left.localeCompare(right, undefined, { sensitivity: 'base' })
-  if (insensitive !== 0 || left === right) return insensitive
-  return left < right ? -1 : 1
-}
-
-function compareWorkspaceHierarchy(
-  left: FileTreeSortEntry,
-  right: FileTreeSortEntry,
-  compareSiblings: (left: WorkspaceSortNode, right: WorkspaceSortNode) => number,
-) {
-  const sharedDepth = Math.min(left.segments.length, right.segments.length)
-  for (let depth = 0; depth < sharedDepth; depth += 1) {
-    const leftSegment = left.segments[depth]!
-    const rightSegment = right.segments[depth]!
-    if (leftSegment === rightSegment) continue
-
-    return compareSiblings(
-      {
-        basename: leftSegment,
-        isDirectory: depth < left.segments.length - 1 || left.isDirectory,
-        path: left.segments.slice(0, depth + 1).join('/'),
-      },
-      {
-        basename: rightSegment,
-        isDirectory: depth < right.segments.length - 1 || right.isDirectory,
-        path: right.segments.slice(0, depth + 1).join('/'),
-      },
-    )
-  }
-
-  if (left.segments.length !== right.segments.length) {
-    return left.segments.length < right.segments.length ? -1 : 1
-  }
-  if (left.isDirectory === right.isDirectory) return 0
-  return left.isDirectory ? -1 : 1
-}
-
-/**
- * Builds a comparator that sorts siblings Z–A (reverse alphabetical),
- * with directories before documents while keeping each subtree contiguous.
- */
-export function buildNameDescSortComparator(): (a: FileTreeSortEntry, b: FileTreeSortEntry) => number {
-  return (left, right) =>
-    compareWorkspaceHierarchy(left, right, (leftSibling, rightSibling) => {
-      if (leftSibling.isDirectory !== rightSibling.isDirectory) {
-        return leftSibling.isDirectory ? -1 : 1
-      }
-      return compareWorkspaceNames(rightSibling.basename, leftSibling.basename)
-    })
-}
-
-/**
- * Builds a comparator that sorts siblings by updated_at DESC (newest first),
- * with directories before documents and a stable name tie-breaker. Pierre
- * sorts the complete path list, so the comparator must keep descendants next
- * to their parent instead of grouping all directories ahead of all files.
- */
-export function buildModifiedSortComparator(
-  timestamps: Map<string, string>,
-): (a: FileTreeSortEntry, b: FileTreeSortEntry) => number {
-  const dirMaxTimestamps = new Map<string, string>()
-  for (const [path, ts] of timestamps) {
-    let idx = path.indexOf('/')
-    while (idx !== -1) {
-      const dir = path.slice(0, idx)
-      const current = dirMaxTimestamps.get(dir)
-      if (!current || ts > current) {
-        dirMaxTimestamps.set(dir, ts)
-      }
-      idx = path.indexOf('/', idx + 1)
-    }
-  }
-
-  const timestampFor = (entry: WorkspaceSortNode): string => {
-    if (!entry.isDirectory) return timestamps.get(entry.path) ?? ''
-    return dirMaxTimestamps.get(entry.path) ?? ''
-  }
-
-  return (left, right) =>
-    compareWorkspaceHierarchy(left, right, (leftSibling, rightSibling) => {
-      if (leftSibling.isDirectory !== rightSibling.isDirectory) {
-        return leftSibling.isDirectory ? -1 : 1
-      }
-      const leftTimestamp = timestampFor(leftSibling)
-      const rightTimestamp = timestampFor(rightSibling)
-      if (leftTimestamp !== rightTimestamp) return rightTimestamp.localeCompare(leftTimestamp)
-      return compareWorkspaceNames(leftSibling.basename, rightSibling.basename)
-    })
 }
