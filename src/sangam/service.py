@@ -499,10 +499,15 @@ class DocumentService:
         *,
         include_deleted: bool = False,
         deleted_only: bool = False,
+        name: str = "",
         path_prefixes: tuple[str, ...] | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[DocumentSummary]:
+        """List one page of summaries, optionally by a literal title or path fragment.
+
+        The name filter lowercases in Python because SQLite only folds ASCII letters.
+        """
         if path_prefixes == ():
             return []
         if deleted_only:
@@ -511,9 +516,15 @@ class DocumentService:
             conditions = [] if include_deleted else ["d.deleted = 0"]
         parameters: list[object] = []
         add_document_path_filter(conditions, parameters, path_prefixes)
+        folded_name = name.strip().lower()
+        if folded_name:
+            conditions.append("instr(unicode_lower(d.title || ' ' || COALESCE(d.path, '')), ?) > 0")
+            parameters.append(folded_name)
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
         parameters.extend((limit, offset))
         with self.database.connection() as connection:
+            if folded_name:
+                connection.create_function("unicode_lower", 1, str.lower, deterministic=True)
             rows = connection.execute(
                 self._document_query(include_content=False)
                 + where

@@ -1065,12 +1065,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def list_documents(
         include_deleted: bool = Query(default=False),
         deleted_only: bool = Query(default=False),
+        name: str = Query(
+            default="",
+            max_length=500,
+            description="Keep documents whose title or path contains this text, in any case.",
+        ),
         limit: int = Query(default=100, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
         principal: Principal = principal_dependency,
     ) -> list[DocumentSummary]:
         return workspace.list_documents(
             principal,
+            name=name,
             include_deleted=include_deleted,
             deleted_only=deleted_only,
             limit=limit,
