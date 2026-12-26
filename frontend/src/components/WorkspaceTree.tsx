@@ -330,7 +330,7 @@ export function WorkspaceTree({
     const goTo = (next: number) => {
       const id = rows[Math.max(0, Math.min(rows.length - 1, next))]?.node.id
       if (!id) return
-      if (event.shiftKey) selectRange(id)
+      if (event.shiftKey && event.key.length > 1) selectRange(id)
       else anchorId.current = id
       focusRow(id)
     }
@@ -358,7 +358,7 @@ export function WorkspaceTree({
       const match = [...rows.slice(from), ...rows.slice(0, from)].find((row) =>
         row.node.name.toLowerCase().startsWith(text),
       )
-      focusRow(match?.node.id)
+      if (match) goTo(indexById.get(match.node.id) ?? index)
     } else return
     event.preventDefault()
   }

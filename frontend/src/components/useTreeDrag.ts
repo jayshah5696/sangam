@@ -187,11 +187,11 @@ export function useTreeDrag(options: Options) {
       setPressed(null)
     }
     const start = (event: ReactPointerEvent) => {
+      suppressClick.current = false
       if (event.button !== 0 || !event.isPrimary) return
       const id = latest.current.rowIdAt(event.target)
       if (!id || (event.target instanceof Element && event.target.closest('input, button'))) return
       end()
-      suppressClick.current = false
       const touch = event.pointerType === 'touch'
       session.current = {
         id,
@@ -223,7 +223,7 @@ export function useTreeDrag(options: Options) {
     const viewport = latest.current.viewportRef.current
     if (!viewport) return
     const holdScroll = (event: TouchEvent) => {
-      if (session.current && session.current.stage !== 'pressed') event.preventDefault()
+      if (session.current && session.current.stage !== 'pressed' && event.cancelable) event.preventDefault()
     }
     const skipClick = (event: TouchEvent) => {
       if (suppressClick.current && event.cancelable) event.preventDefault()

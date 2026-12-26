@@ -40,7 +40,7 @@ The Sangam web client pairs a multi-pane document workbench (CodeMirror 6 editor
 
 4. **Performance, cross-tab state, and UI system (`workspaceEvidenceState.ts`, `workspaceTree.ts`, `WorkspaceTree.tsx`, `useTreeDrag.ts`, `vite.config.ts`, `routes/__root.tsx`, `styles/*.css`, `check-ui-system.mjs`)**
    - Workspace evidence persistence acquires an exclusive cross-tab Web Lock and re-reads inside the critical section; failed reads or writes never mutate in-memory or durable state.
-   - The file tree identifies rows by database ID, never by path, so selection, focus and collapsed state survive a rename or a move. Folders are open unless their ID is in the saved collapsed set, so new folders appear open.
+   - The file tree identifies rows by database ID, never by path, so selection, focus and collapsed state survive a rename or a move. Folders are open unless their ID is in the saved collapsed set, so new folders appear open. The tree changes only when the document and folder lists have both finished loading. Otherwise a folder rename briefly shows two folders, because new document paths meet old folder names.
    - `WorkspaceTree` draws only the rows near the viewport, which requires every row to have the same height. It always draws the Tab stop, the row being renamed and the row being dragged. Removing the Tab stop would make a scrolled tree unreachable by keyboard, and removing the dragged row would end a touch drag.
    - `useTreeDrag` keeps its non-passive touch listeners on the viewport from mount. iOS Safari ignores a scroll-blocking `touchmove` listener that is added after the touch starts.
    - CodeMirror and the full Mermaid renderer are split into optional lazy Vite chunks.

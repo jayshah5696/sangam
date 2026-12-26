@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   documents: Array.of<DocumentSummary>(),
   folders: Array.of<Folder>(),
   ensureDocumentOpen: vi.fn(),
+  listFolders: vi.fn<() => Promise<Folder[]>>(),
   moveDocument: vi.fn(),
   renameFolder: vi.fn(),
   renameDraft: vi.fn(),
@@ -42,7 +43,7 @@ vi.mock('../api', () => ({
   writeFailureMessage: (_cause: Error, fallback: string) => fallback,
   api: {
     listDocumentsPage: async () => ({ items: state.documents, hasMore: false }),
-    listFolders: async () => state.folders,
+    listFolders: state.listFolders,
     listTags: async () => [],
     moveDocument: state.moveDocument,
     renameFolder: state.renameFolder,
@@ -143,6 +144,7 @@ beforeEach(() => {
   state.documents = [document, paper, draft]
   state.folders = [folder]
   vi.clearAllMocks()
+  state.listFolders.mockImplementation(async () => state.folders)
   state.applyOrganizationPlan.mockResolvedValue({ status: 'completed', items: [] })
 })
 
@@ -185,6 +187,20 @@ describe('FileExplorerPanel', () => {
     await act(async () => save(renamed))
     await waitFor(() => expect(globalThis.document.activeElement).toBe(row('plan.md')))
     expect(row('plan.md').dataset.id).toBe('doc-1')
+  })
+
+  it('never shows a renamed folder twice while documents and folders reload separately', async () => {
+    const { client } = await renderExplorer()
+    const renamed = { ...folder, path: 'plans', name: 'plans' }
+    let finishFolders: (folders: Folder[]) => void = () => undefined
+    state.listFolders.mockReturnValueOnce(new Promise<Folder[]>((resolve) => (finishFolders = resolve)))
+    state.documents = [{ ...document, path: 'plans/note.md' }]
+    act(() => void client.invalidateQueries())
+    await waitFor(() => expect(client.isFetching()).toBe(1))
+    expect(screen.getAllByRole('treeitem', { name: /^(plans|projects)/ })).toHaveLength(1)
+    await act(async () => finishFolders([renamed]))
+    await screen.findByRole('treeitem', { name: 'plans, 3 documents' })
+    expect(screen.getAllByRole('treeitem', { name: /^(plans|projects)/ })).toHaveLength(1)
   })
 
   it('restores the old name and reports the failure when a rename fails', async () => {

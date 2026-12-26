@@ -165,6 +165,11 @@ test('range selection starts at the open document, then at the row the keyboard 
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Shift+ArrowDown')
   expect(await selected()).toEqual(names.slice(1))
+
+  await item(tree, names[0]!).click()
+  await page.keyboard.type(names[1]!.slice(0, 6))
+  await page.keyboard.press('Shift+ArrowDown')
+  expect(await selected()).toEqual(names.slice(1))
 })
 
 test('a drag released over a frame ends, and never swallows the next click', async ({
@@ -207,6 +212,9 @@ test('a drag released over a frame ends, and never swallows the next click', asy
 
   await item(tree, names[2]!).hover()
   const options = (await item(tree, names[2]!).getByRole('button').boundingBox())!
+  await dragOverFrame()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
   await page.mouse.move(options.x + 4, options.y + 10)
   await page.mouse.down()
   await page.mouse.move(options.x + 12, options.y + 10)

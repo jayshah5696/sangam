@@ -48,6 +48,8 @@ import { queryKeys } from '../queryKeys'
 
 type CreateMode = { kind: 'file' | 'folder' } | null
 
+const noFolders: Folder[] = []
+
 type OpenMenu = { id: string; anchor: HTMLElement; rect: DOMRect }
 
 const sortStorageKey = 'sangam.explorer.sort.v1'
@@ -93,9 +95,17 @@ export function FileExplorerPanel() {
     }
   })
 
+  const folderItems = folders.data ?? noFolders
+  const [settled, setSettled] = useState({ documents: documentItems, folders: folderItems })
+  if (
+    !documents.isFetching &&
+    !folders.isFetching &&
+    (settled.documents !== documentItems || settled.folders !== folderItems)
+  )
+    setSettled({ documents: documentItems, folders: folderItems })
   const tree = useMemo(
-    () => buildWorkspaceTree(documentItems, folders.data ?? [], explorerSort),
-    [documentItems, folders.data, explorerSort],
+    () => buildWorkspaceTree(settled.documents, settled.folders, explorerSort),
+    [settled, explorerSort],
   )
   const treeRef = useRef<WorkspaceTreeHandle>(null)
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set())
@@ -510,7 +520,7 @@ export function FileExplorerPanel() {
           )}
         </div>
       )}
-      {documents.isLoading && (
+      {(documents.isLoading || folders.isLoading) && (
         <p className="sidebar-message" role="status">
           Loading files…
         </p>
