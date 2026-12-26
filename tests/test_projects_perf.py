@@ -59,6 +59,76 @@ def test_project_query_plan_uses_indexes(settings: Settings) -> None:
         )
 
 
+def test_list_projects_reads_documents_only_through_memberships(settings: Settings) -> None:
+    """Documents are looked up by ID from each project's memberships, never listed."""
+    services = build_application_services(settings)
+    with services.projects.database.session(), services.projects.database.connection() as conn:
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        services.projects.list_projects()
+        conn.set_trace_callback(None)
+        [listing] = [sql for sql in statements if "last_worked_at" in sql]
+        plan = [row["detail"] for row in conn.execute(f"EXPLAIN QUERY PLAN {listing}")]
+
+    memberships = [step for step in plan if step.split()[1] == "pd"]
+    documents = [step for step in plan if step.split()[1] == "d"]
+    assert len(memberships) == 2, plan
+    assert all("(project_id=?)" in step for step in memberships), plan
+    assert len(documents) == 4, plan
+    assert all("(document_id=?)" in step for step in documents), plan
+
+
+def test_list_projects_counts_live_documents_only(settings: Settings) -> None:
+    """Deleted documents and the brief are left out, and empty projects are kept."""
+    services = build_application_services(settings)
+    principal = Principal.trusted_human(
+        actor_id=settings.trusted_human_actor_id,
+        display_name=settings.trusted_human_display_name,
+        operation_id="list-live-documents",
+    )
+    live, deleted = (
+        services.documents.create_document(
+            title=name,
+            path=f"{name}.md",
+            content=name,
+            actor_id=principal.actor_id,
+            idempotency_key=f"create-{name}",
+        )
+        for name in ("live", "deleted")
+    )
+    projects = {
+        name: services.projects.create_project(
+            principal, CreateProject(name=name, create_brief=name == "brief only")
+        ).project_id
+        for name in ("mixed", "all deleted", "empty", "brief only")
+    }
+    for name, document in (("mixed", live), ("mixed", deleted), ("all deleted", deleted)):
+        services.projects.add_document(
+            principal,
+            projects[name],
+            AddProjectDocument(document_id=document.document_id, role="source"),
+        )
+    services.documents.delete_document(
+        document_id=deleted.document_id,
+        expected_revision_id=deleted.current_revision_id,
+        summary=None,
+        actor_id=principal.actor_id,
+        idempotency_key="delete-deleted",
+    )
+
+    listed = {
+        project.name: (project.document_count, project.last_worked_at)
+        for project in services.projects.list_projects(principal)
+    }
+
+    assert listed == {
+        "mixed": (1, live.updated_at),
+        "all deleted": (0, None),
+        "empty": (0, None),
+        "brief only": (1, None),
+    }
+
+
 def test_project_scale_and_latency_benchmarks(settings: Settings) -> None:
     """Benchmark high-cardinality project operations for sub-millisecond response times."""
     services = build_application_services(settings)
