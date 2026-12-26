@@ -2,13 +2,7 @@ import { useDeferredValue, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Bookmark, FileCode2, FileText, Search, Table2, X } from 'lucide-react'
-import {
-  api,
-  DOCUMENT_PAGE_SIZE,
-  type DocumentSummary,
-  type SearchFilters,
-  type SearchMatch,
-} from '../../api'
+import { api, type DocumentSummary, type SearchFilters, type SearchMatch } from '../../api'
 import { announceCitationNavigation, citationHref, type CitationTarget } from '../../citationNavigation'
 import { type SavedView } from '../../api'
 import {
@@ -39,6 +33,9 @@ const SORT_OPTIONS = [
   { value: 'path', label: 'Path' },
 ] as const
 
+/** Small enough that each keystroke's results stay cheap; "Show more" loads the rest. */
+const SEARCH_PAGE_SIZE = 25
+
 /** Sidebar search: located passages per result, filters, and saved views. */
 export function WorkspaceSearch() {
   const filters = useActiveSearch()
@@ -50,8 +47,9 @@ export function WorkspaceSearch() {
   const results = useInfiniteQuery({
     queryKey: queryKeys.documents.searchPanel(deferredFilters),
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => api.searchDocumentsPage(deferredFilters, pageParam),
-    getNextPageParam: (lastPage, pages) => (lastPage.hasMore ? pages.length * DOCUMENT_PAGE_SIZE : undefined),
+    queryFn: ({ pageParam, signal }) =>
+      api.searchDocumentsPage(deferredFilters, pageParam, SEARCH_PAGE_SIZE, signal),
+    getNextPageParam: (lastPage, pages) => (lastPage.hasMore ? pages.length * SEARCH_PAGE_SIZE : undefined),
   })
   const documents = results.data?.pages.flatMap((page) => page.items) ?? []
   const update = (next: Partial<SearchFilters>) => activeSearch.set({ ...filters, ...next })

@@ -999,7 +999,12 @@ export const api = {
       return (await this.searchDocumentsPage({ query, tagId, sort }, offset, limit)).items
     })
   },
-  async searchDocumentsPage(filters: SearchFilters, offset = 0, limit = PAGE_SIZE): Promise<DocumentPage> {
+  async searchDocumentsPage(
+    filters: SearchFilters,
+    offset = 0,
+    limit = PAGE_SIZE,
+    signal?: AbortSignal,
+  ): Promise<DocumentPage> {
     const params = new URLSearchParams()
     if (filters.query.trim()) params.set('q', filters.query.trim())
     if (filters.tagId) params.set('tag_id', filters.tagId)
@@ -1007,7 +1012,9 @@ export const api = {
     params.set('sort', filters.sort)
     params.set('limit', String(limit))
     params.set('offset', String(offset))
-    const page = z.array(documentSummarySchema).parse(await request(`/search?${params.toString()}`))
+    const page = z
+      .array(documentSummarySchema)
+      .parse(await request(`/search?${params.toString()}`, { signal }))
     return { items: page, hasMore: page.length === limit }
   },
   async listSavedViews(): Promise<SavedView[]> {
