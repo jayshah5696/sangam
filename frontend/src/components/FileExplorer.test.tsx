@@ -206,10 +206,13 @@ describe('FileExplorerPanel', () => {
     await waitFor(() => expect(state.renameDraft).toHaveBeenCalledWith('draft-1', 'Ideas/2026'))
   })
 
-  it('does not rename the virtual Drafts folder', async () => {
+  it('offers no rename or menu on the virtual Drafts folder', async () => {
     await renderExplorer()
     fireEvent.keyDown(row('Drafts, 1 drafts'), { key: 'F2' })
     expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Options for Drafts' })).toBeNull()
+    fireEvent.contextMenu(row('Drafts, 1 drafts'))
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('opens the ancestors of a hidden document before it is renamed from the command palette', async () => {

@@ -2,12 +2,15 @@ import type { DocumentSummary, Folder as WorkspaceFolder } from './api'
 
 export type WorkspaceSort = 'modified' | 'name-asc' | 'name-desc'
 
+/** A node is editable when it has its own record, so it can be renamed and has actions. */
 export type WorkspaceNode = {
   id: string
   name: string
   kind: 'folder' | 'document'
   parentId: string | null
   count?: number
+  countLabel: 'documents' | 'drafts'
+  editable: boolean
   updatedAt: string
   children: WorkspaceNode[]
 }
@@ -64,6 +67,8 @@ export function buildWorkspaceTree(
       name: workspaceBasename(path),
       kind: 'folder',
       parentId: parent?.id ?? null,
+      countLabel: 'documents',
+      editable: false,
       updatedAt: '',
       children: [],
     }
@@ -73,7 +78,9 @@ export function buildWorkspaceTree(
   }
   for (const folder of folders) {
     const node = folderAt(folder.path)
-    if (node) node.count = folder.document_count
+    if (!node) continue
+    node.count = folder.document_count
+    node.editable = true
   }
 
   const draftCount = documents.filter((document) => !document.path).length
@@ -83,6 +90,8 @@ export function buildWorkspaceTree(
     kind: 'folder',
     parentId: null,
     count: draftCount,
+    countLabel: 'drafts',
+    editable: false,
     updatedAt: '',
     children: [],
   }
@@ -95,6 +104,8 @@ export function buildWorkspaceTree(
         name: document.path ? workspaceBasename(document.path) : document.title.trim() || 'Untitled document',
         kind: 'document',
         parentId: parent?.id ?? null,
+        countLabel: 'documents',
+        editable: true,
         updatedAt: document.updated_at,
         children: [],
       },

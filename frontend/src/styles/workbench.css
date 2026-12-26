@@ -143,6 +143,9 @@
 .file-tree-row[aria-selected='true'] {
   background: color-mix(in srgb, var(--accent) 32%, var(--sidebar));
 }
+.file-tree-row[data-held] {
+  background: var(--sidebar-raised);
+}
 .file-tree-row:focus-visible {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
@@ -219,6 +222,7 @@
   pointer-events: none;
 }
 @media (pointer: coarse) {
+  .file-tree-count:last-child { margin-inline-end: calc(var(--control-touch) + var(--space-2)); }
   .file-tree-options {
     display: grid;
     width: var(--control-touch);

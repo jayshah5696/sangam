@@ -14,7 +14,7 @@ import {
 import { flushSync } from 'react-dom'
 import { isComposingKey } from '../keyboard'
 import { useMediaQuery } from '../useMediaQuery'
-import { DRAFTS_ID, visibleWorkspaceRows, type WorkspaceNode } from '../workspaceTree'
+import { visibleWorkspaceRows, type WorkspaceNode } from '../workspaceTree'
 import { useTreeDrag } from './useTreeDrag'
 
 export type WorkspaceTreeHandle = {
@@ -51,6 +51,8 @@ type RowProps = {
   name: string
   kind: WorkspaceNode['kind']
   count: number | undefined
+  countLabel: string
+  editable: boolean
   level: number
   position: number
   setSize: number
@@ -58,13 +60,14 @@ type RowProps = {
   selected: boolean
   tabbable: boolean
   dropTarget: boolean
+  held: boolean
   renaming: boolean
   onRenameEnd: (name: string | null) => void
 }
 
 const Row = memo(function Row(props: RowProps) {
   const { id, name, kind, count, renaming, onRenameEnd } = props
-  const countLabel = `${count} ${id === DRAFTS_ID ? 'drafts' : 'documents'}`
+  const countLabel = `${count} ${props.countLabel}`
   return (
     <div
       role="treeitem"
@@ -72,6 +75,7 @@ const Row = memo(function Row(props: RowProps) {
       data-id={id}
       data-kind={kind}
       data-drop={props.dropTarget || undefined}
+      data-held={props.held || undefined}
       aria-label={count === undefined ? name : `${name}, ${countLabel}`}
       aria-level={props.level}
       aria-posinset={props.position}
@@ -111,12 +115,14 @@ const Row = memo(function Row(props: RowProps) {
               {count}
             </span>
           )}
-          <button
-            type="button"
-            className="file-tree-options"
-            tabIndex={-1}
-            aria-label={`Options for ${name}`}
-          />
+          {props.editable && (
+            <button
+              type="button"
+              className="file-tree-options"
+              tabIndex={-1}
+              aria-label={`Options for ${name}`}
+            />
+          )}
         </>
       )}
     </div>
@@ -209,13 +215,19 @@ export function WorkspaceTree({
     else next.add(id)
     onCollapsedChange(next)
   }
+  const onlySelected = selected.size === 1 ? [...selected][0]! : null
+  useEffect(() => {
+    if (onlySelected) anchorId.current = onlySelected
+  }, [onlySelected])
   const selectOnly = (id: string) => {
     anchorId.current = id
     onSelectedChange(new Set([id]))
   }
   const selectRange = (id: string) => {
     const to = indexById.get(id) ?? 0
-    const from = indexById.get(anchorId.current ?? tabStop ?? id) ?? to
+    const anchor = [anchorId.current ?? id, ...selected].find((item) => indexById.has(item)) ?? id
+    const from = indexById.get(anchor) ?? to
+    anchorId.current = anchor
     const range = rows.slice(Math.min(from, to), Math.max(from, to) + 1)
     onSelectedChange(new Set(range.map((row) => row.node.id)))
   }
@@ -231,13 +243,14 @@ export function WorkspaceTree({
     else onOpen(node.id)
   }
   const openMenu = (id: string, point?: { x: number; y: number }) => {
+    if (!nodeAt(id)?.editable) return
     focusRow(id)
     const element = rowElement(id)
     if (!element) return
     onMenu(id, element, point ? new DOMRect(point.x, point.y) : element.getBoundingClientRect())
   }
   const startRename = (id: string) => {
-    if (id === DRAFTS_ID || !indexById.has(id)) return
+    if (!nodeAt(id)?.editable) return
     renameOpen.current = true
     setFocusedId(id)
     setRenamingId(id)
@@ -258,7 +271,7 @@ export function WorkspaceTree({
     },
   }))
 
-  const { dragging, ghostRef, onPointerDown, isTouchPress, wasDrag } = useTreeDrag({
+  const { pressed, ghostRef, onPointerDown, isTouchPress, wasDrag } = useTreeDrag({
     viewportRef,
     rowIdAt,
     idsFor: (id) => (selected.has(id) ? [...selected] : [id]),
@@ -317,10 +330,8 @@ export function WorkspaceTree({
     const goTo = (next: number) => {
       const id = rows[Math.max(0, Math.min(rows.length - 1, next))]?.node.id
       if (!id) return
-      if (event.shiftKey) {
-        anchorId.current ??= node.id
-        selectRange(id)
-      }
+      if (event.shiftKey) selectRange(id)
+      else anchorId.current = id
       focusRow(id)
     }
     if (event.key === 'ArrowDown') goTo(index + 1)
@@ -329,10 +340,10 @@ export function WorkspaceTree({
     else if (event.key === 'End') goTo(rows.length - 1)
     else if (event.key === 'ArrowRight' && node.kind === 'folder') {
       if (collapsed.has(node.id)) setOpen(node.id, true)
-      else if (node.children.length) focusRow(rows[index + 1]?.node.id)
+      else if (node.children.length) goTo(index + 1)
     } else if (event.key === 'ArrowLeft') {
       if (node.kind === 'folder' && !collapsed.has(node.id)) setOpen(node.id, false)
-      else if (node.parentId) focusRow(node.parentId)
+      else if (node.parentId) goTo(indexById.get(node.parentId) ?? index)
     } else if (event.key === 'Enter' && !command && !event.altKey) activate(node)
     else if (event.key === ' ') toggleSelected(node.id)
     else if (event.key === 'F2') startRename(node.id)
@@ -355,7 +366,7 @@ export function WorkspaceTree({
   const drawn = new Set<number>()
   for (let index = Math.max(0, span.first); index < Math.min(rows.length, span.last); index += 1)
     drawn.add(index)
-  for (const id of [tabStop, renamingId, dragging?.sourceId]) {
+  for (const id of [tabStop, renamingId, pressed?.sourceId]) {
     const index = indexById.get(id ?? '')
     if (index !== undefined) drawn.add(index)
   }
@@ -367,7 +378,7 @@ export function WorkspaceTree({
       aria-label={label}
       aria-multiselectable
       className="sangam-file-tree"
-      data-drop-root={(dragging?.target && dragging.target.folderId === null) || undefined}
+      data-drop-root={(pressed?.target && pressed.target.folderId === null) || undefined}
       // SAFETY: CSS custom variable in inline style object
       style={{ '--row-height': `${rowHeight}px` } as CSSProperties}
       onScroll={measure}
@@ -396,22 +407,25 @@ export function WorkspaceTree({
                 name={pendingName?.id === node.id ? pendingName.name : node.name}
                 kind={node.kind}
                 count={node.count}
+                countLabel={node.countLabel}
+                editable={node.editable}
                 level={level}
                 position={position}
                 setSize={setSize}
                 expanded={node.kind === 'folder' ? !collapsed.has(node.id) : undefined}
                 selected={selected.has(node.id)}
                 tabbable={node.id === tabStop}
-                dropTarget={dragging?.target?.folderId === node.id}
+                dropTarget={pressed?.target?.folderId === node.id}
+                held={pressed?.sourceId === node.id}
                 renaming={node.id === renamingId}
                 onRenameEnd={onRenameEnd}
               />
             )
           })}
       </div>
-      {dragging && (
+      {pressed?.moving && (
         <div ref={ghostRef} className="file-tree-ghost" role="presentation">
-          {dragging.ids.length === 1 ? nodeAt(dragging.sourceId)?.name : `${dragging.ids.length} items`}
+          {pressed.ids.length === 1 ? nodeAt(pressed.sourceId)?.name : `${pressed.ids.length} items`}
         </div>
       )}
     </div>

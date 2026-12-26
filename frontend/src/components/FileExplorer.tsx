@@ -127,7 +127,11 @@ export function FileExplorerPanel() {
 
   const changeCollapsed = (next: ReadonlySet<string>) => {
     setCollapsed(next)
-    localStorage.setItem(collapsedStorageKey, JSON.stringify([...next]))
+    try {
+      localStorage.setItem(collapsedStorageKey, JSON.stringify([...next]))
+    } catch {
+      setError('This browser could not save which folders are collapsed.')
+    }
   }
 
   const refresh = async () => {
@@ -369,7 +373,7 @@ export function FileExplorerPanel() {
     const editSelectedMetadata = () => openMetadataFor(selectedIds)
     const trashSelected = () => moveToTrash(selectedIds)
     const renameSelected = () => {
-      if (onlySelectedId && onlySelectedId !== DRAFTS_ID) startRename(onlySelectedId)
+      if (onlySelectedId && tree.nodeById.get(onlySelectedId)?.editable) startRename(onlySelectedId)
       else setError('Select one file or folder to rename.')
     }
     const duplicateSelected = () => {
@@ -964,13 +968,13 @@ function ExplorerContextMenu({
   }, [rect.bottom, rect.left, rect.top])
 
   useEffect(() => {
-    const handleClickOutside = (event: globalThis.MouseEvent) => {
+    const handlePressOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && menuRef.current && !menuRef.current.contains(event.target)) {
         onClose(true)
       }
     }
-    globalThis.document.addEventListener('mousedown', handleClickOutside)
-    return () => globalThis.document.removeEventListener('mousedown', handleClickOutside)
+    globalThis.document.addEventListener('pointerdown', handlePressOutside)
+    return () => globalThis.document.removeEventListener('pointerdown', handlePressOutside)
   }, [onClose])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

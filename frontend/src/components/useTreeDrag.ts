@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react'
 
 const MOUSE_THRESHOLD = 4
 const TOUCH_THRESHOLD = 10
@@ -18,7 +25,7 @@ type Session = {
   startY: number
   x: number
   y: number
-  active: boolean
+  stage: 'pressed' | 'held' | 'dragging' | 'cancelled'
   moved: boolean
   hold?: number
   frame?: number
@@ -39,8 +46,9 @@ type Options = {
 }
 
 /**
- * One drag path for mouse, pen and touch. A mouse drag starts after a small move. A touch drag starts
- * after a long press, and a long press released in place opens the row menu instead. The touch listeners
+ * One drag path for mouse, pen and touch. A mouse press drags after a small move. A touch press must
+ * first be held. If it then moves it drags, and if it is released in place it opens the row menu. A
+ * cancelled press stays tracked until release, so its click never reaches a row. The touch listeners
  * stay on the viewport because iOS Safari ignores a scroll-blocking listener added after the touch starts.
  */
 export function useTreeDrag(options: Options) {
@@ -52,9 +60,10 @@ export function useTreeDrag(options: Options) {
   const suppressClick = useRef(false)
   const clickTimer = useRef<number | undefined>(undefined)
   const ghostRef = useRef<HTMLDivElement>(null)
-  const [dragging, setDragging] = useState<{
+  const [pressed, setPressed] = useState<{
     sourceId: string
     ids: string[]
+    moving: boolean
     target: DropTarget | null
   } | null>(null)
 
@@ -64,18 +73,27 @@ export function useTreeDrag(options: Options) {
       window.clearTimeout(clickTimer.current)
       clickTimer.current = window.setTimeout(() => (suppressClick.current = false), CLICK_MS)
     }
+    const placeGhost = () => {
+      if (session.current && ghostRef.current)
+        ghostRef.current.style.transform = `translate(${session.current.x + 12}px, ${session.current.y + 12}px)`
+    }
+    const targetUnder = (current: Session) => {
+      const box = latest.current.viewportRef.current?.getBoundingClientRect()
+      if (
+        !box ||
+        current.x < box.left ||
+        current.x > box.right ||
+        current.y < box.top ||
+        current.y > box.bottom
+      )
+        return null
+      return latest.current.targetFor(latest.current.rowIdAt(document.elementFromPoint(current.x, current.y)))
+    }
     const update = () => {
       const current = session.current
-      const viewport = latest.current.viewportRef.current
-      if (!current?.active || !viewport) return
-      if (ghostRef.current)
-        ghostRef.current.style.transform = `translate(${current.x + 12}px, ${current.y + 12}px)`
-      const box = viewport.getBoundingClientRect()
-      const inside =
-        current.x >= box.left && current.x <= box.right && current.y >= box.top && current.y <= box.bottom
-      const candidate = inside
-        ? latest.current.targetFor(latest.current.rowIdAt(document.elementFromPoint(current.x, current.y)))
-        : null
+      if (current?.stage !== 'dragging') return
+      placeGhost()
+      const candidate = targetUnder(current)
       const target = candidate && latest.current.canDrop(current.ids, candidate.folderId) ? candidate : null
       const hoverId = candidate?.folderId ?? null
       if (hoverId !== current.hoverId) {
@@ -84,82 +102,72 @@ export function useTreeDrag(options: Options) {
         if (hoverId)
           current.hoverTimer = window.setTimeout(() => latest.current.onHoverFolder(hoverId), EXPAND_HOVER_MS)
       }
-      setDragging((previous) =>
-        previous &&
+      setPressed((previous) =>
+        previous?.moving &&
         previous.target?.folderId === target?.folderId &&
         Boolean(previous.target) === Boolean(target)
           ? previous
-          : { sourceId: current.id, ids: current.ids, target },
+          : { sourceId: current.id, ids: current.ids, moving: true, target },
       )
     }
     const autoScroll = () => {
       const current = session.current
       const viewport = latest.current.viewportRef.current
-      if (!current?.active || !viewport) return
+      if (current?.stage !== 'dragging' || !viewport) return
       const box = viewport.getBoundingClientRect()
       const before = viewport.scrollTop
-      if (current.y < box.top + EDGE) viewport.scrollTop -= 8
-      else if (current.y > box.bottom - EDGE) viewport.scrollTop += 8
+      if (current.x >= box.left && current.x <= box.right) {
+        if (current.y < box.top + EDGE) viewport.scrollTop -= 8
+        else if (current.y > box.bottom - EDGE) viewport.scrollTop += 8
+      }
       if (viewport.scrollTop !== before) update()
       current.frame = requestAnimationFrame(autoScroll)
     }
-    const activate = () => {
+    const hold = () => {
       const current = session.current
       if (!current) return
-      if (!latest.current.canDrag(current.ids)) {
-        if (current.touch) latest.current.onHold(current.id)
-        end()
-        return
-      }
-      current.active = true
-      setDragging({ sourceId: current.id, ids: current.ids, target: null })
-      current.frame = requestAnimationFrame(autoScroll)
+      current.stage = 'held'
+      setPressed({ sourceId: current.id, ids: current.ids, moving: false, target: null })
     }
     const move = (event: PointerEvent) => {
       const current = session.current
       if (!current || event.pointerId !== current.pointerId) return
+      if (!current.touch && event.buttons === 0) return end()
       current.x = event.clientX
       current.y = event.clientY
       const distance = Math.hypot(current.x - current.startX, current.y - current.startY)
-      if (distance > (current.touch ? TOUCH_THRESHOLD : MOUSE_THRESHOLD)) {
+      if (!current.moved && distance > (current.touch ? TOUCH_THRESHOLD : MOUSE_THRESHOLD)) {
         current.moved = true
-        if (!current.active) {
-          if (current.touch) return end()
-          activate()
+        if (current.touch && current.stage === 'pressed') return end()
+        if (current.stage !== 'cancelled' && latest.current.canDrag(current.ids)) {
+          current.stage = 'dragging'
+          if (!current.touch) latest.current.viewportRef.current?.setPointerCapture(current.pointerId)
+          current.frame = requestAnimationFrame(autoScroll)
         }
       }
-      if (current.moved) update()
+      update()
     }
     const up = (event: PointerEvent) => {
       const current = session.current
       if (!current || event.pointerId !== current.pointerId) return
-      if (!current.active) return end()
-      const box = latest.current.viewportRef.current?.getBoundingClientRect()
-      const inside =
-        box &&
-        current.x >= box.left &&
-        current.x <= box.right &&
-        current.y >= box.top &&
-        current.y <= box.bottom
-      const target =
-        current.moved && inside
-          ? latest.current.targetFor(latest.current.rowIdAt(document.elementFromPoint(current.x, current.y)))
-          : null
-      swallowClick()
-      const { ids, id, moved, touch } = current
+      const { id, ids, stage, moved } = current
+      const target = stage === 'dragging' ? targetUnder(current) : null
+      if (stage !== 'pressed') swallowClick()
       end()
       if (target && latest.current.canDrop(ids, target.folderId)) latest.current.onDrop(ids, target.folderId)
-      else if (touch && !moved) latest.current.onHold(id)
+      else if (stage === 'held' && !moved) latest.current.onHold(id)
     }
     const cancel = (event: PointerEvent) => {
       if (event.pointerId === session.current?.pointerId) end()
     }
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || !session.current?.active) return
+      const current = session.current
+      if (event.key !== 'Escape' || !current || current.stage === 'pressed') return
       event.preventDefault()
       event.stopPropagation()
-      window.addEventListener('pointerup', swallowClick, { once: true })
-      end()
+      current.stage = 'cancelled'
+      window.clearTimeout(current.hoverTimer)
+      setPressed(null)
     }
     function end() {
       const current = session.current
@@ -168,17 +176,20 @@ export function useTreeDrag(options: Options) {
         window.clearTimeout(current.hold)
         window.clearTimeout(current.hoverTimer)
         if (current.frame) cancelAnimationFrame(current.frame)
+        const viewport = latest.current.viewportRef.current
+        if (viewport?.hasPointerCapture(current.pointerId)) viewport.releasePointerCapture(current.pointerId)
       }
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)
       window.removeEventListener('keydown', escape, true)
-      setDragging(null)
+      window.removeEventListener('blur', end)
+      setPressed(null)
     }
     const start = (event: ReactPointerEvent) => {
       if (event.button !== 0 || !event.isPrimary) return
       const id = latest.current.rowIdAt(event.target)
-      if (!id || (event.target instanceof Element && event.target.closest('input'))) return
+      if (!id || (event.target instanceof Element && event.target.closest('input, button'))) return
       end()
       suppressClick.current = false
       const touch = event.pointerType === 'touch'
@@ -191,17 +202,20 @@ export function useTreeDrag(options: Options) {
         startY: event.clientY,
         x: event.clientX,
         y: event.clientY,
-        active: false,
+        stage: 'pressed',
         moved: false,
       }
-      if (touch) session.current.hold = window.setTimeout(activate, TOUCH_HOLD_MS)
+      if (touch) session.current.hold = window.setTimeout(hold, TOUCH_HOLD_MS)
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
       window.addEventListener('pointercancel', cancel)
       window.addEventListener('keydown', escape, true)
+      window.addEventListener('blur', end)
     }
-    return { start, end }
+    return { start, end, placeGhost }
   })
+
+  useLayoutEffect(() => controller.placeGhost(), [controller, pressed])
 
   useEffect(() => controller.end, [controller])
 
@@ -209,7 +223,7 @@ export function useTreeDrag(options: Options) {
     const viewport = latest.current.viewportRef.current
     if (!viewport) return
     const holdScroll = (event: TouchEvent) => {
-      if (session.current?.active) event.preventDefault()
+      if (session.current && session.current.stage !== 'pressed') event.preventDefault()
     }
     const skipClick = (event: TouchEvent) => {
       if (suppressClick.current && event.cancelable) event.preventDefault()
@@ -223,7 +237,7 @@ export function useTreeDrag(options: Options) {
   }, [])
 
   return {
-    dragging,
+    pressed,
     ghostRef,
     onPointerDown: controller.start,
     isTouchPress: () => Boolean(session.current?.touch),

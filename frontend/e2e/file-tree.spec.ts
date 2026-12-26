@@ -144,6 +144,114 @@ test('a mouse drag moves the whole selection, and Escape cancels a drag', async 
   await expect(page.getByLabel('Selected item actions')).toContainText('2 selected')
 })
 
+test('range selection starts at the open document, then at the row the keyboard reached', async ({
+  page,
+  request,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium-desktop', 'keyboard and fine pointer')
+  const { source, names, ids } = await seed(request)
+  const tree = await openTree(page, ids[0]!)
+  await scrollToRow(tree, source)
+  const selected = () =>
+    tree
+      .locator('[aria-selected="true"]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')))
+  await item(tree, names[2]!).click({ modifiers: ['Shift'] })
+  expect(await selected()).toEqual(names)
+  await item(tree, names[1]!).click({ modifiers: ['Shift'] })
+  expect(await selected()).toEqual(names.slice(0, 2))
+
+  await item(tree, names[0]!).click()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Shift+ArrowDown')
+  expect(await selected()).toEqual(names.slice(1))
+})
+
+test('a drag released over a frame ends, and never swallows the next click', async ({
+  page,
+  request,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium-desktop', 'fine-pointer drag')
+  const { source, target, names, ids, pathOf } = await seed(request)
+  const tree = await openTree(page, ids[0]!)
+  await scrollToRow(tree, source)
+  await page.evaluate(() => {
+    const frame = document.createElement('iframe')
+    frame.srcdoc = '<p>Frame</p>'
+    frame.style.cssText = 'position:fixed;left:600px;top:200px;width:500px;height:400px;z-index:999'
+    document.body.append(frame)
+  })
+  const ghost = page.locator('.file-tree-ghost')
+  const row = (await item(tree, names[1]!).boundingBox())!
+  const dragOverFrame = async () => {
+    await page.mouse.move(row.x + 80, row.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(row.x + 90, row.y + 12)
+    const ghostBox = (await ghost.boundingBox())!
+    expect(Math.abs(ghostBox.x - row.x - 102)).toBeLessThan(2)
+    await page.mouse.move(800, 400, { steps: 5 })
+  }
+  await dragOverFrame()
+  await page.mouse.up()
+  await page.mouse.move(row.x + 80, row.y + 12)
+  await expect(ghost).toHaveCount(0)
+  await item(tree, target).click()
+  expect(await pathOf(ids[1]!)).toBe(`${source}/${names[1]}`)
+
+  await dragOverFrame()
+  await page.keyboard.press('Escape')
+  await expect(ghost).toHaveCount(0)
+  await page.mouse.up()
+  await item(tree, names[2]!).click()
+  await expect(page).toHaveURL(new RegExp(ids[2]!))
+
+  await item(tree, names[2]!).hover()
+  const options = (await item(tree, names[2]!).getByRole('button').boundingBox())!
+  await page.mouse.move(options.x + 4, options.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(options.x + 12, options.y + 10)
+  await page.mouse.up()
+  await expect(page.getByRole('menu', { name: `Actions for ${names[2]}` })).toBeVisible()
+})
+
+test('a long press on a draft opens its menu, and holding at the edge does not scroll', async ({
+  page,
+  request,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium-touch-mobile', 'needs synthetic touch input')
+  const { source, ids } = await seed(request, 30)
+  const title = `Draft ${randomUUID().slice(0, 7)}`
+  const created = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { title, content: '# Draft' },
+  })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const tree = await openTree(page, ids[0]!)
+  const client = await page.context().newCDPSession(page)
+  const ghost = page.locator('.file-tree-ghost')
+  const press = async (name: string) => {
+    await scrollToRow(tree, name)
+    const box = (await item(tree, name).boundingBox())!
+    const before = await tree.evaluate((element) => element.scrollTop)
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: 120, y: box.y + 12 }],
+    })
+    await page.waitForTimeout(700)
+    await expect(item(tree, name)).toHaveAttribute('data-held', 'true')
+    await expect(ghost).toHaveCount(0)
+    expect(await tree.evaluate((element) => element.scrollTop)).toBe(before)
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(page.getByRole('menu', { name: `Actions for ${name}` })).toBeVisible()
+    await page.waitForTimeout(350)
+    await expect(page.getByRole('menu', { name: `Actions for ${name}` })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(ids[0]!))
+    await page.keyboard.press('Escape')
+  }
+  await press(title)
+  await press(source)
+})
+
 test('touch scrolls with a swipe, opens the menu with a long press, and drags after one', async ({
   page,
   request,
