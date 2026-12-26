@@ -1,4 +1,9 @@
-import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
+import {
+  autocompletion,
+  startCompletion,
+  type CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { html } from '@codemirror/lang-html'
@@ -52,6 +57,7 @@ type MarkdownEditorProps = {
   onFocused?: () => void
   onReady?: () => () => void
   availableDocuments?: DocumentSummary[]
+  onLinkCompletionChange?: (active: boolean) => void
   currentDocumentId?: string
   /** Called with pasted or dropped image files; the caller uploads and inserts them. */
   onImageFiles?: (files: File[]) => void
@@ -101,17 +107,23 @@ function settledSelection(view: EditorView): EditorSelectionAnchor | null {
   }
 }
 
+const LINK_QUERY = /\[\[([^\]]*)$/
+
+/** Suggest documents after `[[`. Report each start and end of a link so the caller can load the list. */
 function createDocumentLinkCompletionSource(
   availableDocumentsRef: React.MutableRefObject<DocumentSummary[] | undefined>,
   currentDocumentIdRef: React.MutableRefObject<string | undefined>,
+  onLinkCompletionChangeRef: React.MutableRefObject<((active: boolean) => void) | undefined>,
 ) {
   return (context: CompletionContext): CompletionResult | null => {
-    const word = context.matchBefore(/\[\[([^\]]*)$/)
+    const word = context.matchBefore(LINK_QUERY)
+    onLinkCompletionChangeRef.current?.(Boolean(word))
     if (!word) return null
     if (word.from === word.to && !context.explicit) return null
 
     const query = word.text.slice(2).trim().toLowerCase()
-    const docs = availableDocumentsRef.current ?? []
+    const docs = availableDocumentsRef.current
+    if (!docs) return null
     const currentId = currentDocumentIdRef.current
     const candidates = currentId ? docs.filter((doc) => doc.document_id !== currentId) : docs
 
@@ -124,6 +136,7 @@ function createDocumentLinkCompletionSource(
 
     return {
       from: word.from,
+      filter: false,
       options: matches.slice(0, 25).map((doc) => ({
         label: doc.title || (doc.path ?? 'Untitled'),
         detail: doc.path ?? 'Saved draft',
@@ -153,6 +166,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     onFocused,
     onReady,
     availableDocuments,
+    onLinkCompletionChange,
     currentDocumentId,
     onImageFiles,
     onSelectionSettled,
@@ -170,6 +184,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
   const initialViewStateRef = useRef(initialViewState)
   const availableDocumentsRef = useRef(availableDocuments)
   const currentDocumentIdRef = useRef(currentDocumentId)
+  const onLinkCompletionChangeRef = useRef(onLinkCompletionChange)
   const onImageFilesRef = useRef(onImageFiles)
   const onSelectionSettledRef = useRef(onSelectionSettled)
 
@@ -191,7 +206,15 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
   useEffect(() => {
     availableDocumentsRef.current = availableDocuments
     currentDocumentIdRef.current = currentDocumentId
+    const view = viewRef.current
+    if (!availableDocuments || !view?.hasFocus) return
+    const { from, head } = view.state.selection.main
+    if (LINK_QUERY.test(view.state.sliceDoc(view.state.doc.lineAt(from).from, head))) startCompletion(view)
   }, [availableDocuments, currentDocumentId])
+
+  useEffect(() => {
+    onLinkCompletionChangeRef.current = onLinkCompletionChange
+  }, [onLinkCompletionChange])
 
   useEffect(() => {
     onChangeRef.current = onChange
@@ -271,7 +294,13 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           contentType === 'text/html' ? html() : contentType === 'text/markdown' ? markdown() : [],
           contentType === 'text/markdown'
             ? autocompletion({
-                override: [createDocumentLinkCompletionSource(availableDocumentsRef, currentDocumentIdRef)],
+                override: [
+                  createDocumentLinkCompletionSource(
+                    availableDocumentsRef,
+                    currentDocumentIdRef,
+                    onLinkCompletionChangeRef,
+                  ),
+                ],
               })
             : [],
           highlightSelectionMatches(),
