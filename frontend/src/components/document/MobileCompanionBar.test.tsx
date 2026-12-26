@@ -120,7 +120,7 @@ describe('MobileCompanionBar (Issue 312)', () => {
       name: /switch to connected source/i,
     })
     expect(companionButton).toBeDefined()
-    expect(screen.getByText('Switch to source:')).toBeDefined()
+    expect(screen.getByText('Switch to source')).toBeDefined()
     expect(screen.getByText('Source Paper')).toBeDefined()
 
     fireEvent.click(companionButton)

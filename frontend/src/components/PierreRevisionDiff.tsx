@@ -46,10 +46,10 @@ export function PierreRevisionDiff({ oldFile, newFile, options }: PierreRevision
     preloadState?.oldFile === oldFile && preloadState.newFile === newFile && preloadState.options === options
 
   if (isCurrent && preloadState.error) {
-    return <p className="revision-diff-error">Revision comparison failed: {preloadState.error}</p>
+    return <p className="revision-diff-error">The versions could not be compared: {preloadState.error}</p>
   }
   if (!isCurrent || !preloadState.prerenderedHTML) {
-    return <p className="revision-diff-loading">Preparing revision comparison…</p>
+    return <p className="revision-diff-loading">Preparing comparison…</p>
   }
 
   return (

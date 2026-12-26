@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, CloudOff, LoaderCircle, SearchX } from 'lucide-react'
+import { AlertCircle, CloudOff, LoaderCircle } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 export type StateMessageKind = 'loading' | 'empty' | 'error' | 'success' | 'offline'
@@ -18,24 +18,25 @@ export function StateMessage({
 }) {
   const Icon = {
     loading: LoaderCircle,
-    empty: SearchX,
+    empty: null,
     error: AlertCircle,
-    success: CheckCircle2,
+    success: null,
     offline: CloudOff,
   }[kind]
   const role = kind === 'error' ? 'alert' : 'status'
 
   return (
     <div className={`ui-state ui-state-${kind} ${compact ? 'ui-state-compact' : ''}`} role={role}>
-      <Icon
-        className={kind === 'loading' ? 'spin' : ''}
-        size={compact ? 'var(--icon-control)' : 'var(--icon-section)'}
-      />
-      <div>
-        <strong>{title}</strong>
-        {description && <p>{description}</p>}
+      <div className="ui-state-message">
+        {Icon && (
+          <Icon className={kind === 'loading' ? 'spin' : ''} size="var(--icon-control)" aria-hidden="true" />
+        )}
+        <div>
+          <strong>{title}</strong>
+          {description && <p>{description}</p>}
+        </div>
       </div>
-      {action && <div className="ui-state-action">{action}</div>}
+      {action}
     </div>
   )
 }

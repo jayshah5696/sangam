@@ -50,7 +50,7 @@ describe('ClaimMatrixView', () => {
 
   it('renders empty notice when evidence has no sources', () => {
     render(<ClaimMatrixView evidence={[]} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />)
-    expect(screen.getByText('No sources found in kept evidence.')).toBeTruthy()
+    expect(screen.getByText('Select text in a document, then choose Keep as evidence.')).toBeTruthy()
   })
 
   it('renders matrix headers and claim rows with stance badges', () => {
@@ -78,7 +78,7 @@ describe('ClaimMatrixView', () => {
       <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
     )
 
-    const searchInput = screen.getByPlaceholderText('Filter claims or sources...')
+    const searchInput = screen.getByPlaceholderText('Filter claims')
     fireEvent.change(searchInput, { target: { value: 'Memory' } })
 
     expect(screen.getByText('Memory fits target machine')).toBeTruthy()
@@ -90,7 +90,7 @@ describe('ClaimMatrixView', () => {
       <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
     )
 
-    const addInput = screen.getByPlaceholderText('Add a new claim to evaluate...')
+    const addInput = screen.getByPlaceholderText('New claim')
     fireEvent.change(addInput, { target: { value: 'Latency under 50ms' } })
 
     const addBtn = screen.getByRole('button', { name: 'Add claim' })
@@ -114,16 +114,15 @@ describe('ClaimMatrixView', () => {
     const challengesBadge = screen.getByRole('button', { name: /Status: Challenges/i })
     fireEvent.click(challengesBadge)
 
-    expect(screen.getByText('Evidence & Stance Details')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Claim and passage' })).toBeTruthy()
     expect(screen.getByText('In local inference, the smaller model diverged on complex math.')).toBeTruthy()
     expect(screen.getByText('Divergence observed on GSM8K prompts.')).toBeTruthy()
 
-    const assumptionBtn = screen.getByRole('button', { name: 'Assumption' })
-    fireEvent.click(assumptionBtn)
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Assumption' } })
 
     expect(onUpdateClassification).toHaveBeenCalledWith('item-2', 'Assumption')
 
-    const openPassageBtn = screen.getByRole('button', { name: 'Open passage in source' })
+    const openPassageBtn = screen.getByRole('button', { name: 'Open passage' })
     fireEvent.click(openPassageBtn)
 
     expect(onOpenPassage).toHaveBeenCalledWith(expect.objectContaining({ id: 'item-2' }))
@@ -141,7 +140,7 @@ describe('ClaimMatrixView', () => {
       <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
     )
 
-    const copyBtn = screen.getByRole('button', { name: 'Copy markdown matrix' })
+    const copyBtn = screen.getByRole('button', { name: 'Copy table as Markdown' })
     fireEvent.click(copyBtn)
 
     expect(writeText).toHaveBeenCalled()
@@ -162,10 +161,10 @@ describe('ClaimMatrixView', () => {
     render(
       <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Copy markdown matrix' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy table as Markdown' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Clipboard access failed')
-    const manualCopy = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Markdown matrix table' })
+    expect((await screen.findByRole('alert')).textContent).toContain('could not be copied')
+    const manualCopy = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Table as Markdown' })
     expect(manualCopy.value).toContain('| Claim | Benchmark Paper | Local Experiment |')
   })
 
@@ -175,10 +174,10 @@ describe('ClaimMatrixView', () => {
     render(
       <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Copy markdown matrix' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy table as Markdown' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Clipboard access failed')
-    const manualCopy = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Markdown matrix table' })
+    expect((await screen.findByRole('alert')).textContent).toContain('could not be copied')
+    const manualCopy = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Table as Markdown' })
     expect(manualCopy.value).toContain('| Claim | Benchmark Paper | Local Experiment |')
   })
 
@@ -189,7 +188,7 @@ describe('ClaimMatrixView', () => {
     render(
       <ClaimMatrixView evidence={mockEvidence} onOpenPassage={vi.fn()} onUpdateClassification={vi.fn()} />,
     )
-    const copyButton = screen.getByRole('button', { name: 'Copy markdown matrix' })
+    const copyButton = screen.getByRole('button', { name: 'Copy table as Markdown' })
     fireEvent.click(copyButton)
     await screen.findByRole('alert')
 

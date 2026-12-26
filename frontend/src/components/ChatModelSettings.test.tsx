@@ -108,14 +108,12 @@ function renderPanel() {
 }
 
 describe('ChatModelSettings', () => {
-  it('shows connection, protocol, status, and model compatibility', async () => {
+  it('says what to set when AI chat cannot start and hides healthy states', async () => {
     renderPanel()
     await screen.findByText('GPT-5.4 Mini')
-    expect(screen.getAllByText('OpenRouter').length).toBeGreaterThan(0)
-    expect(screen.getByText('ready')).toBeTruthy()
-    expect(screen.getAllByText(/openai responses · verified/i).length).toBeGreaterThan(0)
-    expect(screen.getByText('ChatKit browser transport')).toBeTruthy()
-    expect(screen.getByText('Needs setup')).toBeTruthy()
+    expect(screen.getByText('OpenRouter')).toBeTruthy()
+    expect(screen.queryByText('Not tested')).toBeNull()
+    expect(screen.getByText(/AI chat cannot start yet/)).toBeTruthy()
     expect(screen.getByText('SANGAM_CHATKIT_DOMAIN_KEY', { exact: false })).toBeTruthy()
   })
 
@@ -140,11 +138,14 @@ describe('ChatModelSettings', () => {
     })
   })
 
-  it('offers private mode and saves it', async () => {
+  it('warns about Never ask and saves the chosen mode', async () => {
     renderPanel()
     await screen.findByText('GPT-5.4 Mini')
-    const select = screen.getByLabelText('Agent permission mode')
-    expect(screen.getByRole('option', { name: 'Private · ask before publishing' })).toBeTruthy()
+    const select = screen.getByLabelText('When agents ask first')
+    expect(screen.queryByText(/without asking you/)).toBeNull()
+    fireEvent.change(select, { target: { value: 'workspace' } })
+    expect(screen.getByText(/delete, and publish documents without asking you/)).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Ask before publishing' })).toBeTruthy()
     fireEvent.change(select, { target: { value: 'private' } })
     fireEvent.click(screen.getByRole('button', { name: /save ai settings/i }))
 
@@ -155,11 +156,12 @@ describe('ChatModelSettings', () => {
   it('marks a manual model as an explicit compatibility override', async () => {
     renderPanel()
     await screen.findByText('GPT-5.4 Mini')
-    fireEvent.change(screen.getByLabelText('Manual model ID'), {
+    fireEvent.change(screen.getByLabelText('Model ID'), {
       target: { value: 'meta-llama/llama-3.3-70b-instruct' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /add unknown model/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add model', hidden: true }))
     await screen.findByText('meta-llama/llama-3.3-70b-instruct')
+    expect(screen.getByText('Not tested')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /save ai settings/i }))
 
     await waitFor(() => expect(updateChatModels).toHaveBeenCalledTimes(1))
@@ -168,9 +170,9 @@ describe('ChatModelSettings', () => {
     })
   })
 
-  it('surfaces chat skills section in AI & models settings', async () => {
+  it('surfaces chat skills section in AI settings', async () => {
     renderPanel()
     await screen.findByText('Chat skills')
-    expect(screen.getByText(/No chat skills registered yet/i)).toBeTruthy()
+    expect(await screen.findByText('No chat skills yet')).toBeTruthy()
   })
 })

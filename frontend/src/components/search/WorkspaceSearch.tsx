@@ -66,7 +66,7 @@ export function WorkspaceSearch() {
           autoFocus
           type="search"
           aria-label="Search documents"
-          placeholder="Title, text, path, actor…"
+          placeholder="Search documents"
           value={filters.query}
           onChange={(event) => update({ query: event.target.value })}
         />
@@ -124,14 +124,13 @@ export function WorkspaceSearch() {
       <SavedViews views={views} activeId={activeView?.view_id} onRemove={(id) => remove.mutate(id)} />
       <div className="sidebar-section-title">
         <span>Results</span>
-        <small>{documents.length}</small>
         {hasActiveFilters(filters) && !activeView && naming === null && (
           <button
             type="button"
             className="sidebar-text-action"
             onClick={() => setNaming(describeFilters(filters, tagName))}
           >
-            <Bookmark size="var(--icon-inline)" /> Save view
+            Save view
           </button>
         )}
       </div>
@@ -180,7 +179,6 @@ export function WorkspaceSearch() {
             compact
             kind="error"
             title="Search failed"
-            description="The current results could not be loaded."
             action={
               <button type="button" onClick={() => void results.refetch()}>
                 Retry
@@ -191,7 +189,7 @@ export function WorkspaceSearch() {
         {documents.map((document) => (
           <SearchResult key={document.document_id} document={document} />
         ))}
-        {results.isFetchingNextPage && <p className="sidebar-message">Loading more results…</p>}
+        {results.isFetchingNextPage && <p className="sidebar-message">Loading…</p>}
         {results.hasNextPage && (
           <button
             className="secondary-action search-load-more"
@@ -199,7 +197,7 @@ export function WorkspaceSearch() {
             disabled={results.isFetchingNextPage}
             onClick={() => void results.fetchNextPage()}
           >
-            Load more results
+            Show more
           </button>
         )}
         {!results.isFetching && !results.isError && documents.length === 0 && (
@@ -313,10 +311,7 @@ function PassageLink({ document, match }: { document: DocumentSummary; match: Se
         void navigate({ href }).then(() => announceCitationNavigation(target))
       }}
     >
-      <span className="search-passage-where">
-        {location && <strong>{location}</strong>}
-        <span>{matchSourceLabel(match)}</span>
-      </span>
+      <span className="search-passage-where">{location ?? matchSourceLabel(match)}</span>
       <span className="search-snippet">
         <Snippet value={match.snippet} />
       </span>

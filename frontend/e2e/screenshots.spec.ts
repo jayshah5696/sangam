@@ -51,7 +51,7 @@ test('capture the README workspace and settings screenshots', async ({ page, req
         await expect(
           page
             .frameLocator('openai-chatkit iframe')
-            .getByRole('heading', { name: 'Ask about this workspace' }),
+            .getByRole('heading', { name: 'Ask about this document' }),
         ).toBeVisible({ timeout: 15_000 })
         await page.screenshot({
           path: path.join(repositoryRoot, 'docs/assets/crisp-chat-narrow.png'),
@@ -176,13 +176,13 @@ test('capture the README workspace and settings screenshots', async ({ page, req
   }
   await page.getByRole('tab', { name: 'Chat', exact: true }).click()
   await page.getByRole('button', { name: 'Open full chat' }).click()
-  await expect(page.getByRole('heading', { name: 'Workspace chat' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
   await expect(page.getByLabel('Active chat context')).toContainText('Product launch review')
   const fullChat = page.locator('.chat-panel:not(.chat-panel-compact)')
   const fullChatFrame = fullChat.locator('openai-chatkit iframe')
   await expect(fullChatFrame).toBeVisible({ timeout: 15_000 })
   await expect(
-    fullChat.frameLocator('openai-chatkit iframe').getByRole('heading', { name: 'Ask about this workspace' }),
+    fullChat.frameLocator('openai-chatkit iframe').getByRole('heading', { name: 'Ask about this document' }),
   ).toBeVisible({ timeout: 20_000 })
   await page.waitForTimeout(400)
   await page.screenshot({
@@ -191,14 +191,14 @@ test('capture the README workspace and settings screenshots', async ({ page, req
   })
 
   await page.goto('/settings?category=agents')
-  await expect(page.getByRole('heading', { name: 'Agents & access', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Agent access', exact: true })).toBeVisible()
   await expect(page).toHaveURL(/category=agents/)
-  await page.getByText('Custom capabilities and workspace boundaries').click()
-  await page.getByRole('checkbox', { name: 'publish' }).click()
-  await page.getByRole('button', { name: 'Issue token' }).click()
-  await expect(
-    page.getByText('Confirm the high-impact capabilities before issuing this token.'),
-  ).toBeVisible()
+  await page.getByRole('button', { name: 'Create access token' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create access token' })
+  await dialog.getByText('Change folders and permissions').click()
+  await dialog.getByRole('checkbox', { name: 'Publish' }).click()
+  await dialog.getByRole('button', { name: 'Create access token', exact: true }).click()
+  await expect(page.getByText('Confirm this access before you continue.')).toBeVisible()
   await page.screenshot({
     path: path.join(repositoryRoot, 'docs/assets/crisp-settings.png'),
     fullPage: false,

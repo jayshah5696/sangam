@@ -77,7 +77,7 @@ async function setup() {
     const module = await import('./host')
     unmount = () => module.hostRoot.unmount()
   })
-  fireEvent.change(screen.getByLabelText('Sangam API key'), { target: { value: 'key' } })
+  fireEvent.change(screen.getByLabelText('Access token'), { target: { value: 'key' } })
   await click('Connect')
   /** Sends a tool call from the App frame that was opened at the given position. */
   async function callFrom(index: number, workspace: Workspace) {

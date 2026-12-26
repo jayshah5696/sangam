@@ -46,7 +46,7 @@ vi.mock('../api', () => ({
   },
 }))
 
-import { ChatCompactContext, ChatPanel } from './ChatPanel'
+import { ChatPanel } from './ChatPanel'
 
 afterEach(() => {
   cleanup()
@@ -102,7 +102,6 @@ describe('browser auto-approval by permission mode', () => {
       renderPanel(['private'], capability)
       await screen.findByRole('button', { name: /cancel/i }, { timeout: 5000 })
       expect(state.decide).not.toHaveBeenCalled()
-      expect(screen.getByText('Private · asks before publishing')).toBeTruthy()
     },
   )
 
@@ -118,10 +117,13 @@ describe('browser auto-approval by permission mode', () => {
   })
 })
 
-describe('private permission badge', () => {
-  it('states that publishing asks first without the YOLO accent', () => {
-    render(<ChatCompactContext document={null} selectedText="" autonomyMode="private" />)
-    const badge = screen.getByText('Publishing asks first')
-    expect(badge.classList.contains('workspace')).toBe(false)
+describe('permission mode warning', () => {
+  it('warns only in the mode that never asks', async () => {
+    renderPanel(['workspace'], 'create_document')
+    expect(await screen.findByText('The AI can change and publish documents without asking.')).toBeTruthy()
+    cleanup()
+    renderPanel(['private'], 'create_document')
+    await screen.findByRole('button', { name: /cancel/i }, { timeout: 5000 })
+    expect(screen.queryByText('The AI can change and publish documents without asking.')).toBeNull()
   })
 })

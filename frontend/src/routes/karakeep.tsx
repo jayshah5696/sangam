@@ -1,24 +1,49 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { Archive, ExternalLink, FileText, RefreshCw, Search } from 'lucide-react'
-import { api, type KarakeepImport } from '../api'
+import { api, type KarakeepImport, type KarakeepImportDetail } from '../api'
+import { PageHeader } from '../components/ui/PageHeader'
+import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
 
-export const Route = createFileRoute('/karakeep')({ component: KarakeepConfluence })
+export const Route = createFileRoute('/karakeep')({ component: KarakeepPage })
 
-function KarakeepConfluence() {
+function KarakeepPage() {
+  const health = useQuery({ queryKey: queryKeys.karakeep.health, queryFn: api.karakeepHealth })
+  return (
+    <section className="page settings-page">
+      <PageHeader title="Karakeep imports" />
+      {health.isLoading && <StateMessage kind="loading" title="Connecting to Karakeep" />}
+      {(health.isError || (health.data?.configured && !health.data.connected)) && (
+        <StateMessage
+          kind="error"
+          title="Sangam cannot connect to Karakeep"
+          description={health.data?.message}
+          action={<button onClick={() => void health.refetch()}>Retry</button>}
+        />
+      )}
+      {health.data?.configured === false && (
+        <p>
+          Karakeep is not connected. Set <code>SANGAM_KARAKEEP_BASE_URL</code> and{' '}
+          <code>SANGAM_KARAKEEP_API_KEY</code> on the server, then restart Sangam.
+        </p>
+      )}
+      {health.data?.configured && <KarakeepImports connected={health.data.connected} />}
+    </section>
+  )
+}
+
+function KarakeepImports({ connected }: { connected: boolean }) {
   const queryClient = useQueryClient()
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedImportId, setSelectedImportId] = useState<string | null>(null)
-  const health = useQuery({ queryKey: queryKeys.karakeep.health, queryFn: api.karakeepHealth })
   const imports = useQuery({ queryKey: queryKeys.karakeep.imports, queryFn: api.listKarakeepImports })
   const effectiveImportId = selectedImportId ?? imports.data?.[0]?.import_id ?? null
   const bookmarks = useQuery({
     queryKey: queryKeys.karakeep.bookmarks(searchQuery),
     queryFn: () => api.searchKarakeep(searchQuery),
-    enabled: Boolean(searchQuery) && health.data?.connected === true,
+    enabled: Boolean(searchQuery) && connected,
   })
   const detail = useQuery({
     queryKey: queryKeys.karakeep.import(effectiveImportId),
@@ -57,154 +82,124 @@ function KarakeepConfluence() {
     if (normalized) setSearchQuery(normalized)
   }
 
+  const actionError = importBookmark.error ?? refreshImport.error ?? applyRefresh.error
   return (
-    <section className="karakeep-page">
-      <header className="karakeep-header">
-        <div>
-          <h1>Karakeep imports</h1>
-          <p>
-            Select archived sources, preserve provenance, and review refreshes before they become revisions.
-          </p>
-        </div>
-        <ConnectionState health={health.data} loading={health.isLoading} />
-      </header>
-
-      <section className="karakeep-panel" aria-labelledby="karakeep-select-heading">
-        <header>
-          <Search size="var(--icon-control)" />
-          <div>
-            <h2 id="karakeep-select-heading">Find archived content</h2>
-            <p>Search stays in Karakeep. Only bookmarks you select become Sangam documents.</p>
-          </div>
-        </header>
-        <div className="karakeep-panel-body">
-          <form className="karakeep-search" onSubmit={submitSearch}>
-            <label>
-              <span>Bookmark search</span>
-              <input
-                type="search"
-                value={searchInput}
-                placeholder="Topic, title, tag, or Karakeep query"
-                onChange={(event) => setSearchInput(event.target.value)}
-                disabled={!health.data?.connected}
-              />
-            </label>
-            <button className="secondary-action" disabled={!searchInput.trim() || bookmarks.isFetching}>
-              <Search size="var(--icon-inline)" /> {bookmarks.isFetching ? 'Searching…' : 'Search'}
-            </button>
-          </form>
-          {health.data && !health.data.configured && (
-            <p className="karakeep-message">
-              Configure the server-side base URL and API key. Credentials are never sent to the browser.
-            </p>
-          )}
-          {bookmarks.data && (
-            <div className="karakeep-bookmarks">
-              {bookmarks.data.bookmarks.map((bookmark) => (
-                <article key={bookmark.bookmark_id}>
-                  <div>
-                    <strong>{bookmark.title}</strong>
-                    <small>{bookmark.author ?? bookmark.source_url ?? bookmark.content_type}</small>
-                    <TagList tags={bookmark.tags} />
-                  </div>
-                  {bookmark.imported_document_id ? (
-                    <Link
-                      className="secondary-action"
-                      to="/documents/$documentId"
-                      params={{ documentId: bookmark.imported_document_id }}
-                    >
-                      <FileText size="var(--icon-inline)" /> Open document
-                    </Link>
-                  ) : (
-                    <button
-                      className="secondary-action"
-                      disabled={importBookmark.isPending}
-                      onClick={() => importBookmark.mutate(bookmark.bookmark_id)}
-                    >
-                      <Archive size="var(--icon-inline)" /> Import
-                    </button>
-                  )}
-                </article>
-              ))}
-              {bookmarks.data.bookmarks.length === 0 && <p className="small-muted">No bookmarks matched.</p>}
-            </div>
-          )}
-        </div>
-      </section>
-
-      <div className="karakeep-workspace">
-        <ImportList
-          imports={imports.data ?? []}
-          selected={effectiveImportId}
-          onSelect={setSelectedImportId}
-        />
-        <ImportReview
-          key={`${detail.data?.import_id ?? 'none'}:${detail.data?.updated_at ?? ''}`}
-          detail={detail.data}
-          onRefresh={() => detail.data && refreshImport.mutate(detail.data.import_id)}
-          onApply={(content) => applyRefresh.mutate(content)}
-          refreshing={refreshImport.isPending}
-          applying={applyRefresh.isPending}
-        />
-      </div>
-      {(importBookmark.isError || refreshImport.isError || applyRefresh.isError) && (
-        <p className="operation-result error-text" role="alert">
-          {(importBookmark.error ?? refreshImport.error ?? applyRefresh.error)?.message}
+    <>
+      {connected && (
+        <form className="settings-inline-form" onSubmit={submitSearch}>
+          <input
+            type="search"
+            aria-label="Search Karakeep"
+            value={searchInput}
+            placeholder="Search Karakeep"
+            onChange={(event) => setSearchInput(event.target.value)}
+          />
+          <button disabled={!searchInput.trim() || bookmarks.isFetching}>Search</button>
+        </form>
+      )}
+      {actionError && (
+        <p className="error-text" role="alert">
+          {actionError.message}
         </p>
       )}
-    </section>
-  )
-}
-
-function ConnectionState({
-  health,
-  loading,
-}: {
-  health?: { configured: boolean; connected: boolean; message: string }
-  loading: boolean
-}) {
-  const state = loading ? 'Checking' : health?.connected ? 'Connected' : 'Unavailable'
-  return (
-    <div className={`karakeep-connection ${health?.connected ? 'connected' : ''}`}>
-      <span>{state}</span>
-      <small>{health?.message ?? 'Checking Karakeep connection…'}</small>
-    </div>
-  )
-}
-
-function ImportList({
-  imports,
-  selected,
-  onSelect,
-}: {
-  imports: KarakeepImport[]
-  selected: string | null
-  onSelect: (importId: string) => void
-}) {
-  return (
-    <aside className="karakeep-import-list ui-rail ui-rail--surface">
-      <header className="ui-rail-header">
-        <div>
-          <strong>Imported sources</strong>
-          <small>{imports.length} selective imports</small>
+      {bookmarks.isLoading && <StateMessage compact kind="loading" title="Searching Karakeep" />}
+      {bookmarks.isError && (
+        <StateMessage
+          compact
+          kind="error"
+          title="The search failed"
+          description={bookmarks.error.message}
+          action={<button onClick={() => void bookmarks.refetch()}>Retry</button>}
+        />
+      )}
+      {bookmarks.data?.bookmarks.length === 0 && (
+        <StateMessage compact kind="empty" title="No bookmarks match your search" />
+      )}
+      {bookmarks.data && bookmarks.data.bookmarks.length > 0 && (
+        <ul className="page-list">
+          {bookmarks.data.bookmarks.map((bookmark) => (
+            <li className="page-row" key={bookmark.bookmark_id}>
+              <div>
+                <h2>{bookmark.title}</h2>
+                <div className="page-row-meta">
+                  <span>{bookmark.author ?? bookmark.source_url}</span>
+                  {bookmark.tags.map((tag) => (
+                    <span key={tag}>{tag}</span>
+                  ))}
+                </div>
+              </div>
+              {bookmark.imported_document_id ? (
+                <Link
+                  className="secondary-action"
+                  to="/documents/$documentId"
+                  params={{ documentId: bookmark.imported_document_id }}
+                >
+                  Open document
+                </Link>
+              ) : (
+                <button
+                  disabled={importBookmark.isPending}
+                  onClick={() => importBookmark.mutate(bookmark.bookmark_id)}
+                >
+                  Import
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {imports.isLoading && <StateMessage kind="loading" title="Loading imports" />}
+      {imports.isError && (
+        <StateMessage
+          kind="error"
+          title="Imports could not be loaded"
+          action={<button onClick={() => void imports.refetch()}>Retry</button>}
+        />
+      )}
+      {imports.data && imports.data.length > 0 && (
+        <div className="karakeep-workspace">
+          <nav className="karakeep-import-list" aria-label="Imported bookmarks">
+            {imports.data.map((item) => (
+              <button
+                key={item.import_id}
+                aria-pressed={effectiveImportId === item.import_id}
+                onClick={() => setSelectedImportId(item.import_id)}
+              >
+                <span>{item.title ?? item.bookmark_id}</span>
+                {importProblems[item.status] && <small>{importProblems[item.status]}</small>}
+              </button>
+            ))}
+          </nav>
+          {detail.isLoading && <StateMessage kind="loading" title="Loading import" />}
+          {detail.isError && (
+            <StateMessage
+              kind="error"
+              title="This import could not be loaded"
+              action={<button onClick={() => void detail.refetch()}>Retry</button>}
+            />
+          )}
+          {detail.data && (
+            <ImportReview
+              key={`${detail.data.import_id}:${detail.data.updated_at}`}
+              detail={detail.data}
+              onRefresh={connected ? () => refreshImport.mutate(detail.data.import_id) : undefined}
+              onApply={(content) => applyRefresh.mutate(content)}
+              refreshing={refreshImport.isPending}
+              applying={applyRefresh.isPending}
+            />
+          )}
         </div>
-      </header>
-      <div>
-        {imports.map((item) => (
-          <button
-            key={item.import_id}
-            className={selected === item.import_id ? 'active' : ''}
-            onClick={() => onSelect(item.import_id)}
-          >
-            <span>{item.title ?? item.bookmark_id}</span>
-            <small>{item.status.replace('_', ' ')}</small>
-          </button>
-        ))}
-        {imports.length === 0 && <p className="small-muted">No bookmarks imported yet.</p>}
-      </div>
-    </aside>
+      )}
+    </>
   )
 }
+
+const importProblems = {
+  importing: 'Importing',
+  current: null,
+  review_required: 'Update to review',
+  failed: 'Import failed',
+} satisfies Record<KarakeepImport['status'], string | null>
 
 function ImportReview({
   detail,
@@ -213,82 +208,72 @@ function ImportReview({
   refreshing,
   applying,
 }: {
-  detail: Awaited<ReturnType<typeof api.getKarakeepImport>> | undefined
-  onRefresh: () => void
+  detail: KarakeepImportDetail
+  onRefresh?: () => void
   onApply: (content: string) => void
   refreshing: boolean
   applying: boolean
 }) {
-  const [reviewDraft, setReviewDraft] = useState(detail?.pending_markdown ?? '')
-  if (!detail) {
-    return (
-      <section className="karakeep-empty empty-state">
-        Select an imported source to inspect provenance.
-      </section>
-    )
-  }
+  const [reviewDraft, setReviewDraft] = useState(detail.pending_markdown ?? '')
   return (
-    <section className="karakeep-review">
-      <header>
-        <div>
-          <span className="scope-badge">{detail.status.replace('_', ' ')}</span>
-          <h2>{detail.title ?? detail.bookmark_id}</h2>
-          <p>
-            {detail.author ?? 'Unknown author'} · archived {formatDate(detail.source_created_at)}
-          </p>
-        </div>
-        <div className="karakeep-actions">
-          {detail.source_url && (
-            <a className="secondary-action" href={detail.source_url} target="_blank" rel="noreferrer">
-              <ExternalLink size="var(--icon-inline)" /> Original
-            </a>
-          )}
-          {detail.document_id && (
-            <Link
-              className="secondary-action"
-              to="/documents/$documentId"
-              params={{ documentId: detail.document_id }}
-            >
-              <FileText size="var(--icon-inline)" /> Edit working copy
-            </Link>
-          )}
-          <button className="secondary-action" disabled={refreshing} onClick={onRefresh}>
-            <RefreshCw size="var(--icon-inline)" /> {refreshing ? 'Refreshing…' : 'Check for refresh'}
+    <section className="karakeep-review" aria-labelledby="karakeep-import-title">
+      <h2 id="karakeep-import-title">{detail.title ?? detail.bookmark_id}</h2>
+      <div className="page-row-meta">
+        {detail.author && <span>{detail.author}</span>}
+        {detail.source_created_at && (
+          <span>Saved {new Date(detail.source_created_at).toLocaleDateString()}</span>
+        )}
+        {detail.tags.map((tag) => (
+          <span key={tag}>{tag}</span>
+        ))}
+      </div>
+      <div className="settings-actions">
+        {detail.document_id && (
+          <Link
+            className="secondary-action"
+            to="/documents/$documentId"
+            params={{ documentId: detail.document_id }}
+          >
+            Open document
+          </Link>
+        )}
+        {detail.source_url && (
+          <a className="secondary-action" href={detail.source_url} target="_blank" rel="noreferrer">
+            Open original page
+          </a>
+        )}
+        {onRefresh && (
+          <button disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? 'Checking…' : 'Check for updates'}
           </button>
-        </div>
-      </header>
-      <div className="karakeep-provenance">
-        <span>
-          Karakeep ID <code>{detail.bookmark_id}</code>
-        </span>
-        <TagList tags={detail.tags} />
-        <span>{detail.assets.length} attachments recorded</span>
+        )}
       </div>
       {detail.last_error && (
-        <p className="karakeep-message error-text" role="alert">
+        <p className="error-text" role="alert">
           {detail.last_error}
         </p>
       )}
-      <div className="karakeep-comparison">
-        <SourceColumn title="Archived extraction" content={detail.accepted_markdown} />
-        <SourceColumn title="Corrected working copy" content={detail.working_copy} />
-      </div>
       {detail.pending_markdown && (
-        <div className="karakeep-refresh-review">
-          <div>
-            <strong>Changed source is waiting for review</strong>
-            <p>Edit the proposed Markdown below. Applying it creates a normal human-attributed revision.</p>
-          </div>
-          <textarea value={reviewDraft} onChange={(event) => setReviewDraft(event.target.value)} />
+        <div className="karakeep-update">
+          <label htmlFor="karakeep-update-text">The page changed. Edit the new text, then save it.</label>
+          <textarea
+            id="karakeep-update-text"
+            value={reviewDraft}
+            onChange={(event) => setReviewDraft(event.target.value)}
+          />
           <button
-            className="secondary-action"
+            className="primary-button"
             disabled={applying || !reviewDraft}
             onClick={() => onApply(reviewDraft)}
           >
-            {applying ? 'Applying…' : 'Apply reviewed revision'}
+            Save as new version
           </button>
         </div>
       )}
+      <div className="karakeep-comparison">
+        <SourceColumn title="Saved in Karakeep" content={detail.accepted_markdown} />
+        <SourceColumn title="Your document" content={detail.working_copy} />
+      </div>
     </section>
   )
 }
@@ -296,22 +281,8 @@ function ImportReview({
 function SourceColumn({ title, content }: { title: string; content: string | null }) {
   return (
     <article>
-      <strong>{title}</strong>
-      <pre>{content ?? 'Source is not available yet.'}</pre>
+      <h3>{title}</h3>
+      <pre tabIndex={0}>{content ?? 'No text yet'}</pre>
     </article>
   )
-}
-
-function TagList({ tags }: { tags: string[] }) {
-  return (
-    <span className="karakeep-tags">
-      {tags.map((tag) => (
-        <i key={tag}>{tag}</i>
-      ))}
-    </span>
-  )
-}
-
-function formatDate(value: string | null) {
-  return value ? new Date(value).toLocaleDateString() : 'unknown date'
 }

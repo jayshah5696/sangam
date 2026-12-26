@@ -105,7 +105,7 @@ test('agent settings save on their own and say what is missing', async ({ page, 
   await expect(toggle).not.toBeChecked()
   await toggle.click()
   await expect(toggle).toBeChecked()
-  await expect(page.getByText('Waiting. It starts when the permission mode')).toBeVisible()
+  await expect(page.getByText('The workspace agent starts after you choose Never ask')).toBeVisible()
   await page.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('high')
   await expect
     .poll(async () => (await request.get('/api/v1/chat/agent-settings')).json())

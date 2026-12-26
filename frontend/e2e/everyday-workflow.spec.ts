@@ -40,21 +40,32 @@ async function waitForSaved(page: Page) {
   await expect(page.locator('.save-state')).toHaveText(/^Saved/)
 }
 
+test('the sidebar marks one place at a time', async ({ page, seededWorkspace }) => {
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await showSidebar(page)
+  const selected = page.locator('.sangam-file-tree').locator('[role="treeitem"][aria-selected="true"]')
+  await expect(selected).toHaveCount(1)
+  for (const name of ['Trash', 'Review']) {
+    const link = page.getByRole('navigation', { name: 'Workspace tools' }).getByRole('link', { name })
+    await link.click()
+    await showSidebar(page)
+    await expect(link).toHaveAttribute('aria-current', 'page')
+    await expect(selected).toHaveCount(0)
+  }
+  await page.goBack()
+  await page.goBack()
+  await showSidebar(page)
+  await expect(selected).toHaveCount(1)
+})
+
 test('workspace destinations carry visible labels that match their names', async ({ page }) => {
   await page.goto('/')
   await showSidebar(page)
   const tools = page.getByRole('navigation', { name: 'Workspace tools' })
-  for (const [name, label] of [
-    ['Projects', 'Projects'],
-    ['Workspace chat', 'Chat'],
-    ['Review changes', 'Review'],
-    ['Publications', 'Publications'],
-    ['Trash', 'Trash'],
-    ['Settings', 'Settings'],
-  ]) {
+  for (const name of ['Projects', 'Chat', 'Review', 'Publications', 'Trash', 'Settings']) {
     const link = tools.getByRole('link', { name, exact: true })
     await expect(link).toBeVisible()
-    await expect(link).toContainText(label)
+    await expect(link).toHaveText(name)
   }
   const overflow = await tools.evaluate((nav) => nav.scrollWidth - nav.clientWidth)
   expect(overflow).toBeLessThanOrEqual(0)
@@ -71,8 +82,7 @@ test('a search result names the passage and opens the editor on it', async ({ pa
   await search.fill(term)
   const result = page.getByRole('article', { name: `Evaluation ${term}` })
   const passage = result.locator('.search-passage').first()
-  await expect(passage).toContainText('Hardware requirements · line 7')
-  await expect(passage).toContainText('Matched in document text')
+  await expect(passage).toContainText('Hardware requirements, line 7')
   await expect(passage.locator('mark')).toHaveText(term)
   await passage.click()
   await expect(page).toHaveURL(new RegExp(`/documents/${document.document_id}\\?line=7`))
@@ -112,7 +122,7 @@ test('a saved view keeps its query and filters and reopens from Home on another 
   await page.getByRole('tabpanel').getByLabel('Type').selectOption('text/markdown')
   await page.getByRole('button', { name: 'Save view' }).click()
   const name = page.getByRole('textbox', { name: 'Saved view name' })
-  await expect(name).toHaveValue(`“${term}” · Markdown`)
+  await expect(name).toHaveValue(`“${term}”, Markdown`)
   await name.fill(`Walrus ${term}`)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   const views = page.getByRole('region', { name: 'Saved views' })
@@ -122,12 +132,12 @@ test('a saved view keeps its query and filters and reopens from Home on another 
   )
 
   await page.reload()
-  await expect(page.locator('.welcome-saved-views')).toBeVisible()
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Saved views' })).toBeVisible()
   const sidebarDialog = page.getByRole('dialog', { name: 'Workspace sidebar' })
   if (await sidebarDialog.isVisible())
     await page.getByRole('button', { name: 'Close workspace sidebar' }).click()
   await page
-    .locator('.welcome-saved-views')
+    .getByRole('main')
     .getByRole('button', { name: `Walrus ${term}` })
     .click()
   await expect(page.getByRole('searchbox', { name: 'Search documents', exact: true })).toHaveValue(term)
@@ -136,9 +146,7 @@ test('a saved view keeps its query and filters and reopens from Home on another 
   const otherDevice = await browser.newContext({ baseURL })
   const otherPage = await otherDevice.newPage()
   await otherPage.goto('/')
-  await expect(
-    otherPage.locator('.welcome-saved-views').getByRole('button', { name: `Walrus ${term}` }),
-  ).toBeVisible()
+  await expect(otherPage.getByRole('main').getByRole('button', { name: `Walrus ${term}` })).toBeVisible()
   await otherDevice.close()
 
   await page.getByRole('button', { name: `Remove saved view Walrus ${term}` }).click()
@@ -169,15 +177,15 @@ test('the header shows when readers see an older revision and publishing is deli
   expect((await reader.json()).content).toBe('# First\n')
 
   await page.goto(`/documents/${document.document_id}`)
-  const differs = page.getByRole('button', { name: 'Published version differs' })
+  const differs = page.getByRole('button', { name: 'Unpublished changes' })
   await expect(differs).toBeVisible()
   await differs.click()
   await expect(page.locator('.revision-merge-view')).toBeVisible()
 
   await page.getByRole('tab', { name: 'Properties', exact: true }).click()
-  await expect(page.getByText('Readers see an earlier revision.')).toBeVisible()
-  await page.getByRole('button', { name: 'Publish saved draft' }).click()
-  await expect(page.getByText('Readers see the saved draft.')).toBeVisible()
+  await expect(page.getByText('Your latest changes are not published.')).toBeVisible()
+  await page.getByRole('button', { name: 'Publish changes' }).click()
+  await expect(page.getByText('Your latest changes are not published.')).toHaveCount(0)
   await closeInspectorSheet(page)
   await expect(page.getByRole('button', { name: 'Published', exact: true })).toBeVisible()
   const status = publicationSchema.parse(
@@ -263,20 +271,20 @@ test('one capture flow saves text, links, and files to the Inbox and a chosen pr
     await page.getByRole('button', { name: 'Capture', exact: true }).first().click()
     const dialog = page.getByRole('dialog', { name: 'Capture to Inbox' })
     await expect(dialog).toBeVisible()
-    await dialog.getByLabel('Text, Markdown, or link').fill(`# Idea ${suffix}\n\nTry the smaller model.`)
+    await dialog.getByLabel('Text or link').fill(`# Idea ${suffix}\n\nTry the smaller model.`)
     await dialog.getByLabel('Add files to capture').setInputFiles([
       { name: `notes-${suffix}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Notes ${suffix}\n`) },
       { name: `shot-${suffix}.png`, mimeType: 'image/png', buffer: PNG },
     ])
-    await dialog.getByLabel('Also add to project').selectOption(project.project_id)
+    await dialog.getByLabel('Add to project').selectOption(project.project_id)
     await dialog.getByRole('button', { name: 'Capture', exact: true }).click()
     const results = dialog.getByRole('list', { name: 'Capture results' })
     await expect(results.getByRole('listitem')).toHaveCount(3)
     await expect(results.getByText('Saved', { exact: true })).toHaveCount(3)
     await expect(results.getByText(`Added to Capture ${suffix}.`)).toHaveCount(3)
 
-    await dialog.getByLabel('Text, Markdown, or link').fill('https://example.com/report')
-    await expect(dialog.getByText('it does not download the page')).toBeVisible()
+    await dialog.getByLabel('Text or link').fill('https://example.com/report')
+    await expect(dialog.getByLabel('Also save the text of the page')).not.toBeChecked()
     await dialog.getByRole('button', { name: 'Capture', exact: true }).click()
     await expect(results.getByRole('listitem')).toHaveCount(4)
     await expect(results.getByText('Saved', { exact: true })).toHaveCount(4)

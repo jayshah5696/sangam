@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Trash2 } from 'lucide-react'
+import { MoreHorizontal } from 'lucide-react'
 import { api, type BackupSet } from '../api'
+import { ActionMenu, ActionMenuItem } from '../components/ActionMenu'
+import { PageHeader } from '../components/ui/PageHeader'
 import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
 import { formatDateTime } from '../formatDateTime'
@@ -17,50 +19,42 @@ function BackupsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.backups.root }),
   })
   return (
-    <section className="utility-page">
-      <header className="utility-header">
-        <div>
-          <h1>Backups</h1>
-          <p>
-            Each set contains an online SQLite snapshot, a workspace archive, checksums, and a verification
-            result. Sangam creates one nightly and retains the newest 14 sets by default.
-          </p>
-        </div>
-        <button className="primary-button" disabled={create.isPending} onClick={() => create.mutate()}>
-          {create.isPending ? 'Creating and verifying…' : 'Back up now'}
-        </button>
-      </header>
-      {backups.isLoading && <StateMessage kind="loading" title="Loading backup inventory" />}
-      {backups.data?.length === 0 && (
-        <StateMessage
-          kind="empty"
-          title="No backup sets yet"
-          description="Create a verified set now or leave Sangam running for the nightly schedule."
-          action={
-            <button className="primary-button" disabled={create.isPending} onClick={() => create.mutate()}>
-              {create.isPending ? 'Creating and verifying…' : 'Back up now'}
-            </button>
-          }
-        />
+    <section className="page settings-page">
+      <PageHeader
+        title="Backups"
+        info="Sangam also makes a backup every night. It keeps the newest 14 unless the server is set to keep more or fewer."
+        action={
+          <button className="primary-button" disabled={create.isPending} onClick={() => create.mutate()}>
+            {create.isPending ? 'Backing up…' : 'Back up now'}
+          </button>
+        }
+      />
+      {create.isError && (
+        <p className="error-text" role="alert">
+          The backup could not be made. {create.error.message}
+        </p>
       )}
-      <div className="backup-list">
-        {backups.data?.map((backup) => (
-          <BackupCard key={backup.backup_id} backup={backup} />
-        ))}
-      </div>
+      {backups.isLoading && <StateMessage kind="loading" title="Loading backups" />}
       {backups.isError && (
         <StateMessage
           kind="error"
-          title="Backup inventory could not be loaded"
-          description="No backup status has been inferred from stale data."
+          title="Backups could not be loaded"
           action={<button onClick={() => void backups.refetch()}>Retry</button>}
         />
+      )}
+      {backups.data?.length === 0 && <StateMessage kind="empty" title="No backups yet" />}
+      {backups.data && backups.data.length > 0 && (
+        <ul className="page-list">
+          {backups.data.map((backup) => (
+            <BackupRow key={backup.backup_id} backup={backup} />
+          ))}
+        </ul>
       )}
     </section>
   )
 }
 
-function BackupCard({ backup }: { backup: BackupSet }) {
+function BackupRow({ backup }: { backup: BackupSet }) {
   const queryClient = useQueryClient()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const verify = useMutation({
@@ -71,79 +65,90 @@ function BackupCard({ backup }: { backup: BackupSet }) {
     mutationFn: () => api.deleteBackup(backup.backup_id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.backups.root }),
   })
-  const deleting = confirmDelete || remove.isPending || remove.isError
+  const created = formatDateTime(backup.created_at)
   return (
-    <article className="backup-card">
+    <li className="page-row backup-row">
       <div>
-        <div>
-          <span className={backup.verified_at ? 'verification verified' : 'verification'}>
-            {backup.verified_at ? 'Verified' : 'Unverified'}
+        <h2>{created}</h2>
+        {verify.isPending ? (
+          <span className="muted" role="status">
+            Checking this backup…
           </span>
-          <h2>{formatDateTime(backup.created_at)}</h2>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <button disabled={verify.isPending} onClick={() => verify.mutate()}>
-            {verify.isPending ? 'Verifying…' : 'Verify again'}
+        ) : verify.isError ? (
+          <span className="error-text" role="alert">
+            The check failed. Do not rely on this backup.
+          </span>
+        ) : verify.isSuccess ? (
+          <span className="muted" role="status">
+            This backup is complete
+          </span>
+        ) : (
+          !backup.verified_at && <span className="muted">Not checked</span>
+        )}
+        {remove.isError && (
+          <span className="error-text" role="alert">
+            This backup could not be deleted. Try again.
+          </span>
+        )}
+        <details className="settings-disclosure">
+          <summary>Files</summary>
+          <ul className="backup-files">
+            {backup.artifacts.map((artifact) => (
+              <li key={artifact.name}>
+                <code>{artifact.name}</code>
+                <span>{formatBytes(artifact.size_bytes)}</span>
+                <code>SHA-256 {artifact.sha256}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      </div>
+      {confirmDelete ? (
+        <div className="settings-actions" role="group" aria-label="Confirm backup deletion">
+          <button className="danger-action" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            Delete backup
           </button>
-          {!deleting ? (
-            <button
-              className="danger-button secondary-action backup-delete-trigger"
-              onClick={() => setConfirmDelete(true)}
-              title="Delete this backup set"
-            >
-              <Trash2 size="var(--icon-inline)" /> Delete
-            </button>
-          ) : (
-            <div className="backup-delete-confirm" role="group" aria-label="Confirm backup deletion">
-              <button className="danger-button" disabled={remove.isPending} onClick={() => remove.mutate()}>
-                {remove.isPending ? 'Deleting…' : remove.isError ? 'Retry delete' : 'Confirm delete'}
-              </button>
-              <button
-                disabled={remove.isPending}
-                onClick={() => {
-                  remove.reset()
-                  setConfirmDelete(false)
+          <button autoFocus disabled={remove.isPending} onClick={() => setConfirmDelete(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <ActionMenu
+          className="icon-button"
+          label={`Actions for the backup from ${created}`}
+          icon={<MoreHorizontal size="var(--icon-control)" />}
+        >
+          {(close) => (
+            <>
+              <ActionMenuItem
+                disabled={verify.isPending}
+                onSelect={() => {
+                  close()
+                  verify.mutate()
                 }}
               >
-                Cancel
-              </button>
-            </div>
+                Check backup
+              </ActionMenuItem>
+              <ActionMenuItem
+                className="danger"
+                onSelect={() => {
+                  close()
+                  remove.reset()
+                  setConfirmDelete(true)
+                }}
+              >
+                Delete backup
+              </ActionMenuItem>
+            </>
           )}
-        </div>
-      </div>
-      <p>
-        {backup.document_count} documents · {backup.revision_count} revisions
-      </p>
-      <ul>
-        {backup.artifacts.map((artifact) => (
-          <li key={artifact.name}>
-            <code>{artifact.name}</code>
-            <span>{formatBytes(artifact.size_bytes)}</span>
-            <small title={artifact.sha256}>SHA-256 {artifact.sha256.slice(0, 16)}…</small>
-          </li>
-        ))}
-      </ul>
-      {verify.data && (
-        <p className="success-text">
-          SQLite integrity: {verify.data.database_integrity} · {verify.data.workspace_members} archive entries
-        </p>
+        </ActionMenu>
       )}
-      {verify.isError && (
-        <p className="error-text" role="alert">
-          Verification failed. Do not rely on this backup set.
-        </p>
-      )}
-      {remove.isError && (
-        <p className="error-text" role="alert">
-          Backup deletion failed. The set was not removed.
-        </p>
-      )}
-    </article>
+    </li>
   )
 }
 
 function formatBytes(value: number) {
   if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`
-  return `${(value / 1024 / 1024).toFixed(1)} MiB`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / 1024 / 1024).toFixed(1)} MB`
 }

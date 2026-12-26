@@ -38,18 +38,18 @@ walkthrough (requires a working provider and model configuration in Sangam).
 ### Try the MCP App step by step
 
 1. **Connect:** Open `http://127.0.0.1:8873/mcp-host.html`, paste the key
-   file's contents into **Sangam API key**, and select **Connect**. The demo key
+   file's contents into **Access token**, and select **Connect**. The demo key
    grants `read`, `search`, `create`, and `update` under `mcp-demo/`.
 2. **Search and draft:** Search for `walkthrough`, open the document, edit a
-   paragraph, and wait for **Draft backed up**. The canonical Sangam document
+   paragraph, and wait for **Draft saved**. The canonical Sangam document
    stays at its previous revision until you save.
 3. **Multi-tab drafts and restore:** Expand **Find documents**, search for
    `companion`, open **Walkthrough companion notes**, edit it, then select
-   **Reopen App**. Reopening (or reloading and reconnecting with the same actor)
+   **Reopen app**. Reopening (or reloading and reconnecting with the same actor)
    restores open tabs, active document, separate acknowledged drafts, and cursor
    and scroll locations. Reopening also restores the comparison reference.
-4. **Save and close tabs:** Select **Save** on each document until **All changes
-   saved** appears, then verify the committed revision in normal Sangam. Clean
+4. **Save and close tabs:** Select **Save** on each document until the button
+   turns off and the draft status clears, then verify the committed revision in normal Sangam. Clean
    tabs close directly; dirty tabs must be saved or explicitly discarded first.
    Arrow keys, Home, and End navigate tabs.
 5. **Compare side by side:** Select **Compare** on another tab to read it beside
@@ -63,17 +63,17 @@ walkthrough (requires a working provider and model configuration in Sangam).
    annotation service while original PDF bytes remain immutable. Reopening
    restores page, zoom, and scroll location. Save or discard an unsaved note
    before leaving the page or document.
-7. **Create and review proposals:** On a Markdown tab, open **Review proposals**
-   and choose **New proposal** to create a suggestion without altering the saved
-   document. Edit **Reviewed wording** if desired and choose **Apply proposal**
-   (or **Dismiss proposal** on a second suggestion). Save or discard any local
+7. **Create and review suggested edits:** On a Markdown tab, open **Suggested
+   edits** and choose **New suggested edit** to create a suggestion without altering the saved
+   document. Edit **Reviewed wording** if desired and choose **Apply suggested
+   edit** (or **Dismiss suggested edit** on a second suggestion). Save or discard any local
    document draft before applying.
 8. **Create a document:** Choose **New document**, enter a title, a path under
    `mcp-demo/`, and Markdown content, and select **Create document**. The new
    tab opens while existing checkpointed drafts stay intact in their tabs.
 9. **Ask Sangam (inference demo):** With `just mcp-demo 8873 true`, select **Ask
    Sangam**, pick explicit context (active saved document, saved passage, or
-   saved open-tab revisions), inspect **Included context**, and send a message.
+   saved open-tab revisions), inspect **Included text**, and send a message.
    Follow up in the same conversation or select **New conversation**. Open a
    resulting proposal with **Review**. **Cancel request** stops running work
    and leaves committed writes in place.
@@ -102,15 +102,15 @@ and style fields.
 
 ## Connect another MCP client
 
-1. In **Settings → Agents & access → MCP setup**, copy the server URL or the
+1. In **Settings → Agent access → MCP setup**, copy the server URL or the
    setup instructions. Use Streamable HTTP in your MCP client.
-2. Issue a Sangam agent token under **Agent tokens**. Start with scoped
+2. Create an access token under **Access tokens**. Start with scoped
    `read` and `search`. Add `create` or `update` for writes and `inference`
-   if the client should call Sangam's configured assistant. The token popup
-   also offers **Copy MCP setup** under **Client setup**.
+   if the client should call Sangam's configured assistant. The window
+   that shows the new token also offers **Copy MCP setup**.
 3. Store the token in your client's secret store. The client sends it as
    `Authorization: Bearer <token>`. MCP requires it even in `single_user` mode.
-4. Use **Check connection** in Settings to verify the token and discover the
+4. Open **Connect an agent** in **MCP setup** and use **Test connection** to verify the token and discover the
    tool catalog over MCP. This check uses the browser's current origin and
    does not exercise document grants, the Monty worker, or an external host.
 
@@ -119,7 +119,7 @@ For a non-loopback deployment, add the hostname and port to
 `SANGAM_MCP_ENABLED=false` and restart Sangam to disable both paths. Settings
 reports the running configuration.
 
-Use **View MCP activity** or **Activity → Filters → Made through → MCP** to
+Use **MCP activity** or **Activity → Filters → Made through → MCP** to
 review audited operations attributed to MCP. The filter works with the existing
 actor, token, outcome, date, and export controls. Older audit events without MCP
 attribution remain visible under **Anywhere**.
@@ -192,11 +192,11 @@ In the App, switch from **Source** to **Preview** to render the current draft.
 The preview uses the same sanitized, script-free HTML viewer as Sangam. Switch
 back to **Source** to keep editing. **Save** commits a document revision.
 
-With a scoped `publish` grant, open **Publication**, enter a slug, and select
-**Private (administrators)** or **Public (anyone)**. **Publish revision** publishes
+With a scoped `publish` grant, select **Publish**, enter a **Link name**, and choose
+**Only me** or **Public** under **Who can open it**. **Publish document** publishes
 the displayed saved revision. Later saves leave the published revision in place
-until you choose **Update publication**. **Unpublish** withdraws it. After a
-lost response, **Retry publication change** repeats the exact request. If
+until you choose **Update published document**. **Unpublish** withdraws it. After a
+lost response, **Retry change** repeats the exact request. If
 another client changed the publication, reload its current version before
 applying your change. Manage unlisted links in the main Sangam app.
 
@@ -272,7 +272,7 @@ file sizes, and SHA-256 digests. `skills_get(skill_id="...")` returns the latest
 snapshot, and `skills_read(uri="...", offset=0, length=1000)` reads bounded
 chunks (character offsets for text, byte offsets with base64 output for binary).
 
-Register a document via **Settings -> AI & models -> Chat skills** or
+Register a document via **Settings -> AI -> Chat skills** or
 `POST /api/v1/chat/skills`. The registered document becomes `SKILL.md`, and
 supporting canonical text or PDF documents map to package-relative paths in YAML
 frontmatter:
@@ -408,7 +408,7 @@ dependency before inference. A text selection must occur in the supplied
 revision. Saved-revision modes preserve unsaved edits.
 
 The composer displays included references before sending, retains input for
-**Retry submission** (which looks up the owned key before resubmitting), and
+**Retry message** (which looks up the owned key before resubmitting), and
 restores the last accepted request and conversation on reopen. Send or discard
 unsent messages before navigating. A forced reload can lose unsent text.
 Messages paginate
@@ -458,7 +458,7 @@ proposal = await proposals_create(
 proposal
 ```
 
-In the App, **Review proposals** loads the full proposal and base revision in
+In the App, **Suggested edits** loads the full suggested edit and base revision in
 bounded passages into the shared diff and editable wording view. Apply and
 dismiss call the same canonical service and block apply while the workspace has
 an unsaved document draft. After a lost response, the App checks the original
@@ -466,7 +466,7 @@ key. It keeps the exact arguments when the result is uncertain or committed,
 and allows corrections after confirmed rejection. Concurrent changes preserve
 local review edits until reload or discard. Unsubmitted review edits stay
 local. Finish or discard them before navigating or closing the App. External proposals without a chat thread also appear in
-main Sangam's **Review changes** inbox.
+main Sangam's **Review** page.
 
 ## Subscriptions and execution recovery
 

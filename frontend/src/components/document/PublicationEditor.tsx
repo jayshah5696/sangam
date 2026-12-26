@@ -124,69 +124,46 @@ export function PublicationEditor({
   const publicationHref = publication?.url ?? `/p/${slug}`
   if (!publication && !setupOpen) {
     return (
-      <section className="metadata-editor publication-editor publication-editor-collapsed">
-        <header className="publication-section-header">
-          <div>
-            <strong>Publish</strong>
-            <p className="small-muted">Make a stable, shareable view when this document is ready.</p>
-          </div>
-          <span className="scope-badge">Not published</span>
-        </header>
-        <button type="button" className="panel-button" onClick={() => setSetupOpen(true)}>
-          Prepare publication
+      <section className="metadata-editor publication-editor">
+        <h3>Publishing</h3>
+        <button type="button" className="secondary-action" onClick={() => setSetupOpen(true)}>
+          Set up publishing
         </button>
       </section>
     )
   }
   return (
     <section className="metadata-editor publication-editor">
-      <header className="publication-section-header">
-        <div>
-          <strong>Rendering & access</strong>
-        </div>
-        <span className={`scope-badge ${publication?.active ? 'workspace' : ''}`}>
-          {publication?.active ? 'Live' : 'Not live'}
-        </span>
-      </header>
-      {status.kind !== 'private' && (
-        <div className={`publication-revision ${status.kind}`} role="status">
-          <p>
-            {status.kind === 'current'
-              ? 'Readers see the saved draft.'
-              : 'Readers see an earlier revision. The saved draft has changes that are not published.'}
-          </p>
-          <small>
-            Published {shortRevision(status.publication.revision_id)}
-            {status.kind === 'behind' && <> · draft {shortRevision(status.draftRevisionId)}</>}
-          </small>
-          {status.kind === 'behind' && (
-            <div className="publication-actions">
-              <button
-                type="button"
-                className="secondary-action"
-                onClick={() => onCompare(status.publishedRevisionId, status.draftRevisionId)}
-              >
-                Compare with published
-              </button>
-              <button
-                type="button"
-                className="panel-button"
-                disabled={save.isPending || !draftSaved}
-                title={draftSaved ? undefined : 'Wait for the draft to finish saving'}
-                onClick={() => save.mutate(true)}
-              >
-                Publish saved draft
-              </button>
-            </div>
-          )}
+      <h3>Publishing</h3>
+      {status.kind === 'behind' && (
+        <div className="publication-behind-notice" role="status">
+          <p>Your latest changes are not published.</p>
+          <div className="publication-actions">
+            <button
+              type="button"
+              className="primary-button"
+              disabled={save.isPending || !draftSaved}
+              title={draftSaved ? undefined : 'Wait for the document to finish saving'}
+              onClick={() => save.mutate(true)}
+            >
+              Publish changes
+            </button>
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={() => onCompare(status.publishedRevisionId, status.draftRevisionId)}
+            >
+              Compare
+            </button>
+          </div>
         </div>
       )}
       <label>
-        <span>Stable slug</span>
+        <span>Link name</span>
         <input value={slug} onChange={(event) => setSlug(event.target.value)} />
       </label>
       <label>
-        <span>Access</span>
+        <span>Who can open it</span>
         <select
           value={accessPolicy}
           onChange={(event) => {
@@ -196,33 +173,30 @@ export function PublicationEditor({
             }
           }}
         >
-          <option value="private">Private</option>
-          <option value="unlisted">Unlisted</option>
+          <option value="private">Only me</option>
+          <option value="unlisted">Anyone with the link</option>
           <option value="public">Public</option>
         </select>
       </label>
       {availableEvidence.length > 0 && (
-        <fieldset className="publication-evidence-settings">
-          <legend className="evidence-settings-legend">
-            <strong>Evidence drawer</strong>
-          </legend>
+        <fieldset>
+          <legend>Evidence</legend>
           <label className="checkbox-label">
             <input
               type="checkbox"
               checked={includeEvidence}
               onChange={(event) => setIncludeEvidence(event.target.checked)}
             />
-            <span>Include reader evidence drawer ({availableEvidence.length} citations)</span>
+            <span>Show evidence to readers</span>
           </label>
           {includeEvidence && (
             <div className="publication-evidence-preview">
               <p className="small-muted">
-                Citations and passages are published for reader transparency. Private workspace sources remain
-                private.
+                Readers will see the selected passages. The source documents stay private.
               </p>
               <ul className="evidence-selection-list">
                 {availableEvidence.map((item) => (
-                  <li key={item.id} className="evidence-selection-item">
+                  <li key={item.id}>
                     <label className="checkbox-label">
                       <input
                         type="checkbox"
@@ -234,14 +208,12 @@ export function PublicationEditor({
                           setSelectedEvidenceIds(next)
                         }}
                       />
-                      <span className="evidence-preview-title">{item.sourceTitle}</span>
+                      <span>{item.sourceTitle}</span>
                     </label>
-                    <blockquote className="evidence-preview-quote">
-                      <p>
-                        {item.selectedText.slice(0, 100)}
-                        {item.selectedText.length > 100 ? '…' : ''}
-                      </p>
-                    </blockquote>
+                    <p className="evidence-preview-quote">
+                      {item.selectedText.slice(0, 100)}
+                      {item.selectedText.length > 100 ? '…' : ''}
+                    </p>
                   </li>
                 ))}
               </ul>
@@ -251,22 +223,16 @@ export function PublicationEditor({
       )}
       <button
         type="button"
-        className="panel-button publication-save"
+        className={publication?.active ? 'secondary-action' : 'primary-button'}
         disabled={save.isPending || !slug || (!publication?.active && !draftSaved)}
         onClick={() => save.mutate(false)}
       >
-        {save.isPending
-          ? 'Saving…'
-          : publication?.active
-            ? 'Update settings'
-            : publication
-              ? 'Publish saved draft'
-              : 'Publish document'}
+        {save.isPending ? 'Saving…' : publication?.active ? 'Save publishing settings' : 'Publish document'}
       </button>
       {publication?.active && (
         <div className="publication-actions">
           <a className="secondary-action" href={publicationHref} target="_blank" rel="noreferrer">
-            Open publication
+            Open published page
           </a>
           {publication.access_policy === 'unlisted' && (
             <button
@@ -275,7 +241,7 @@ export function PublicationEditor({
               disabled={rotate.isPending}
               onClick={() => rotate.mutate()}
             >
-              Rotate access token
+              Replace link
             </button>
           )}
           <button
@@ -291,8 +257,8 @@ export function PublicationEditor({
       {oneTimeToken && (
         <OneTimeSecret
           compact
-          title="Copy this unlisted link now"
-          description="Sangam will not show this access token again."
+          title="Copy this link now"
+          description="Sangam will not show it again."
           value={`${publicationHref}#token=${oneTimeToken}`}
           copyLabel="Copy link"
           dismissLabel="I saved it"
@@ -306,17 +272,13 @@ export function PublicationEditor({
           title={writeFailureMessage(
             save.error ?? remove.error ?? rotate.error,
             save.isError
-              ? 'The publication setting could not be saved.'
+              ? 'The publishing settings could not be saved.'
               : remove.isError
-                ? 'The publication could not be withdrawn.'
-                : 'The access token could not be rotated.',
+                ? 'The document could not be unpublished.'
+                : 'The link could not be replaced.',
           )}
         />
       )}
     </section>
   )
-}
-
-function shortRevision(value: string) {
-  return value.length > 12 ? `${value.slice(0, 8)}…` : value
 }

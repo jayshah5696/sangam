@@ -335,7 +335,7 @@ function McpHost() {
           >
             <h1>Connect</h1>
             <label>
-              Sangam API key
+              Access token
               <input
                 type="password"
                 autoComplete="off"
@@ -363,7 +363,7 @@ function McpHost() {
                     Find a document
                     <input value={query} onChange={(event) => setQuery(event.target.value)} required />
                   </label>
-                  <button className="primary-button" disabled={busy} type="submit">
+                  <button className="secondary-action" disabled={busy} type="submit">
                     Search documents
                   </button>
                 </form>
@@ -400,7 +400,7 @@ function McpHost() {
             )}
           </>
         )}
-        {error && <StateMessage kind="error" title="Connection or action failed" description={error} />}
+        {error && <StateMessage kind="error" title="Action failed" description={error} />}
         <label className="mcp-theme-control">
           Theme
           <select

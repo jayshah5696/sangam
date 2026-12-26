@@ -70,16 +70,16 @@ describe('DocumentLocationControl', () => {
 
     renderWithClient(<DocumentLocationControl document={draftDoc} saveState="saved" />)
 
-    const trigger = screen.getByRole('button', { name: /Document location: Saved draft/i })
+    const trigger = screen.getByRole('button', { name: 'Move document: Draft' })
     expect(trigger).toBeDefined()
-    expect(trigger.textContent).toContain('Saved draft')
+    expect(trigger.textContent).toContain('Draft')
 
     fireEvent.click(trigger)
 
-    const dialog = screen.getByRole('dialog', { name: 'Draft location' })
+    const dialog = screen.getByRole('dialog', { name: 'Move draft' })
     expect(dialog).toBeDefined()
-    expect(screen.getByLabelText('Workspace folder')).toBeDefined()
-    expect(screen.getByLabelText('Workspace filename')).toBeDefined()
+    expect(screen.getByLabelText('Folder')).toBeDefined()
+    expect(screen.getByLabelText('File name')).toBeDefined()
 
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => {
@@ -97,13 +97,13 @@ describe('DocumentLocationControl', () => {
 
     renderWithClient(<DocumentLocationControl document={fileDoc} saveState="saved" onUpdated={onUpdated} />)
 
-    const trigger = screen.getByRole('button', { name: /Document location: projects\/spec\.md/i })
+    const trigger = screen.getByRole('button', { name: 'Move document: projects/spec.md' })
     expect(trigger).toBeDefined()
 
     fireEvent.click(trigger)
-    expect(screen.getByRole('dialog', { name: 'Workspace location' })).toBeDefined()
+    expect(screen.getByRole('dialog', { name: 'Move document' })).toBeDefined()
 
-    const submit = screen.getByRole('button', { name: /Move file/i })
+    const submit = screen.getByRole('button', { name: 'Move document' })
     fireEvent.click(submit)
 
     await waitFor(() => {

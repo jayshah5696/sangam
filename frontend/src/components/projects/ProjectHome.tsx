@@ -1,129 +1,50 @@
-import { useState } from 'react'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { api, type ProjectSummary } from '../../api'
+import { ChevronRight } from 'lucide-react'
+import { api, type ProjectDetail } from '../../api'
+import { CappedList } from '../ui/CappedList'
 import { StateMessage } from '../ui/StateMessage'
 import { projectDraft, useProjectResume } from '../../projectResume'
-import { CreateProjectDialog } from '../../routes/projects'
 import { ProjectBriefing, ProjectReviews } from './ProjectAssignments'
-import { queryKeys } from '../../queryKeys'
+import { projectRoleLabels } from './projectRoles'
 import { plainExcerpt } from '../../plainExcerpt'
 
-export function ProjectHome({
-  projects,
-  selectedId,
-  onSelect,
-}: {
-  projects: ProjectSummary[]
-  selectedId: string
-  onSelect: (id: string) => void
-}) {
-  const [creating, setCreating] = useState(false)
+/** The selected project's work on Home: what to resume, what changed, and its other documents. */
+export function ProjectHome({ project, suggestions }: { project: ProjectDetail; suggestions: ReactNode }) {
   const { resume, openDocument } = useProjectResume()
-  const project = useQuery({
-    queryKey: queryKeys.projects.detail(selectedId),
-    queryFn: () => api.getProject(selectedId),
-    enabled: Boolean(selectedId),
-    refetchOnMount: 'always',
+  const resumeMutation = useMutation({
+    mutationFn: () => api.getProject(project.project_id).then(resume),
   })
-  const proposals = useQuery({
-    queryKey: queryKeys.chat.workspaceReviewProposals,
-    queryFn: () => api.listChatProposals(),
-  })
-  const resumeMutation = useMutation({ mutationFn: () => api.getProject(selectedId).then(resume) })
-  const detail = project.data
-  const draft = detail ? projectDraft(detail) : undefined
-  const reviewable = (proposals.data ?? []).filter((p) => p.status === 'pending' || p.status === 'stale')
-  const projectReviews = reviewable.filter(
-    (p) =>
-      detail?.documents.some((d) => d.document_id === p.document_id) ||
-      detail?.threads.some((t) => t.thread_id === p.thread_id),
+  const draft = projectDraft(project)
+  const thread = project.threads.find((t) => t.thread_id === project.active_thread_id)
+  const excerpt = plainExcerpt(draft?.excerpt ?? '')
+  const others = project.documents.filter(
+    (d) => d.document_id !== draft?.document_id && d.document_id !== project.brief_document_id,
   )
-  const workspaceReviews = reviewable.filter(
-    (p) => !projectReviews.some((r) => r.proposal_id === p.proposal_id),
-  )
-  const sources = detail?.documents.filter((d) => d.role === 'source' && d.source_updated) ?? []
-  const attention = (items: typeof reviewable) => {
-    const pending = items.filter((p) => p.status === 'pending').length
-    const stale = items.filter((p) => p.status === 'stale').length
-    return `${pending} proposed ${pending === 1 ? 'change' : 'changes'} to review${stale ? ` · ${stale} stale ${stale === 1 ? 'change needs' : 'changes need'} a fresh revision` : ''}`
-  }
   return (
-    <div className="project-home">
-      <header className="project-home-toolbar">
-        <label>
-          Switch project
-          <select value={selectedId} onChange={(e) => onSelect(e.target.value)}>
-            <option value="">Workspace</option>
-            {projects.map((p) => (
-              <option key={p.project_id} value={p.project_id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="secondary-action" onClick={() => setCreating(true)}>
-          New project
-        </button>
-        {selectedId && (
-          <Link className="secondary-action" to="/projects" search={{ project: selectedId }}>
-            Manage project
+    <>
+      <section className="home-resume" aria-label="Resume">
+        {(draft || thread) && (
+          <div>
+            <h2>{draft?.document_title ?? thread?.title ?? 'Chat'}</h2>
+            {excerpt && <p>{excerpt}</p>}
+          </div>
+        )}
+        {draft || project.active_thread_id ? (
+          <button
+            className="primary-button"
+            disabled={resumeMutation.isPending}
+            onClick={() => resumeMutation.mutate()}
+          >
+            {draft ? 'Resume draft' : 'Resume chat'}
+          </button>
+        ) : (
+          <Link className="primary-button" to="/projects" search={{ project: project.project_id }}>
+            Add documents
           </Link>
         )}
-      </header>
-      {selectedId && project.isPending && (
-        <StateMessage compact kind="loading" title="Loading ongoing work" />
-      )}
-      {project.isError && (
-        <StateMessage
-          compact
-          kind="error"
-          title="Could not load selected project"
-          description={project.error.message}
-          action={
-            <button className="secondary-action" onClick={() => void project.refetch()}>
-              Retry
-            </button>
-          }
-        />
-      )}
-      {detail && (
-        <section className="project-home-resume" aria-label="Resume next action">
-          <div>
-            <h2>{draft?.document_title ?? 'Choose the next step'}</h2>
-            {draft?.excerpt && <p className="project-home-excerpt">{plainExcerpt(draft.excerpt)}</p>}
-            <p>
-              {draft
-                ? `Continue the draft${detail.documents.some((d) => d.role === 'source') ? ' beside your saved sources' : ''}${detail.active_thread_id ? ' and conversation' : ''}.`
-                : 'Attach a draft or source, or create a new document.'}
-            </p>
-            {detail.documents
-              .filter((d) => d.role === 'source' && d.pinned_page)
-              .map((d) => (
-                <span key={d.document_id}>
-                  {d.document_title} · Page {d.pinned_page}{' '}
-                </span>
-              ))}
-          </div>
-          {draft ? (
-            <button
-              className="primary-button"
-              disabled={resumeMutation.isPending}
-              onClick={() => resumeMutation.mutate()}
-            >
-              Resume draft
-            </button>
-          ) : detail.active_thread_id ? (
-            <button className="primary-button" onClick={() => resumeMutation.mutate()}>
-              Resume conversation
-            </button>
-          ) : (
-            <Link className="primary-button" to="/projects" search={{ project: detail.project_id }}>
-              Add sources or a draft
-            </Link>
-          )}
-        </section>
-      )}
+      </section>
       {resumeMutation.isError && (
         <StateMessage
           compact
@@ -132,79 +53,32 @@ export function ProjectHome({
           description={resumeMutation.error.message}
         />
       )}
-      {proposals.isError && (
-        <StateMessage
-          compact
-          kind="error"
-          title="Could not load review attention"
-          description={proposals.error.message}
-          action={
-            <button className="secondary-action" onClick={() => void proposals.refetch()}>
-              Retry
-            </button>
-          }
-        />
-      )}
-      {detail && (
-        <ProjectBriefing
-          key={`briefing-${detail.project_id}`}
-          project={detail}
-          reviews={{
-            pending: projectReviews.filter((p) => p.status === 'pending').length,
-            stale: projectReviews.filter((p) => p.status === 'stale').length,
-          }}
-          updatedSources={sources}
-          onOpenDocument={(d) => void openDocument(d, undefined, selectedId)}
-        />
-      )}
-      {workspaceReviews.length > 0 && (
-        <section className="project-home-attention" aria-label="Workspace attention">
-          <h2>Workspace attention</h2>
-          <Link to="/review">{attention(workspaceReviews)}</Link>
+      {suggestions}
+      <ProjectBriefing
+        project={project}
+        updatedSources={project.documents.filter((d) => d.role === 'source' && d.source_updated)}
+        onOpenDocument={(d) => void openDocument(d, undefined, project.project_id)}
+      />
+      {others.length > 0 && (
+        <section className="page-section" aria-labelledby="home-project-documents">
+          <h2 id="home-project-documents">Project documents</h2>
+          <CappedList>
+            {others.map((d) => (
+              <li key={d.document_id} className="list-row">
+                <button
+                  className="list-row-open"
+                  onClick={() => void openDocument(d, undefined, project.project_id)}
+                >
+                  <span className="list-row-title">{d.document_title}</span>
+                  <span className="list-row-aside">{projectRoleLabels[d.role]}</span>
+                  <ChevronRight size="var(--icon-inline)" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </CappedList>
         </section>
       )}
-      {detail && (
-        <div className="project-home-categories" aria-label="Project documents">
-          {(['source', 'draft', 'note', 'decision', 'output'] as const).map((role) => {
-            const docs = detail.documents.filter(
-              (d) => d.role === role && d.document_id !== detail.brief_document_id,
-            )
-            if (!docs.length) return null
-            const label = {
-              source: 'Sources',
-              draft: 'Drafts',
-              note: 'Notes',
-              decision: 'Decisions',
-              output: 'Outputs',
-            }[role]
-            return (
-              <section key={role}>
-                <h2>{label}</h2>
-                {docs.map((d) => (
-                  <button
-                    key={d.document_id}
-                    className="project-home-document"
-                    onClick={() => void openDocument(d, undefined, selectedId)}
-                  >
-                    <span>{d.document_title}</span>
-                    <small>{d.notes ?? plainExcerpt(d.excerpt ?? '')}</small>
-                  </button>
-                ))}
-              </section>
-            )
-          })}
-        </div>
-      )}
-      {detail && <ProjectReviews key={`reviews-${detail.project_id}`} project={detail} />}
-      {creating && (
-        <CreateProjectDialog
-          onClose={() => setCreating(false)}
-          onCreated={(p) => {
-            setCreating(false)
-            onSelect(p.project_id)
-          }}
-        />
-      )}
-    </div>
+      <ProjectReviews project={project} />
+    </>
   )
 }

@@ -130,10 +130,8 @@ describe('DocumentInspector', () => {
       />,
     )
 
-    expect(screen.getByText('Create the first tag here.')).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'New tag name' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Save tags' })).toBeTruthy()
-    expect(screen.queryByText('Create tags in Workspace settings.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add tag' })).toBeTruthy()
   })
 
   it('keeps publication fields behind an explicit setup action', () => {
@@ -149,8 +147,8 @@ describe('DocumentInspector', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: 'Prepare publication' })).toBeTruthy()
-    expect(screen.queryByText('Stable slug')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Set up publishing' })).toBeTruthy()
+    expect(screen.queryByLabelText('Link name')).toBeNull()
   })
 
   it('mounts compact document chat and can expand it to the full route', async () => {
@@ -178,7 +176,6 @@ describe('DocumentInspector', () => {
       },
       state: { sangamChatContext: { selectedText: 'Selected passage' } },
     })
-    expect(screen.getByText('Document chat')).toBeTruthy()
   })
 
   it('uses modal semantics and Escape dismissal when rendered as a narrow sheet', () => {

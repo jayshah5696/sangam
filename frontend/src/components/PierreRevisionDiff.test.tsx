@@ -33,7 +33,7 @@ describe('PierreRevisionDiff', () => {
 
     render(<PierreRevisionDiff oldFile={oldFile} newFile={newFile} options={options} />)
 
-    expect(screen.getByText('Preparing revision comparison…')).toBeTruthy()
+    expect(screen.getByText('Preparing comparison…')).toBeTruthy()
     const diff = await screen.findByTestId('hydrated-diff')
     expect(diff.textContent).toContain('rendered diff')
     expect(diff.getAttribute('data-worker-pool')).toBe('true')

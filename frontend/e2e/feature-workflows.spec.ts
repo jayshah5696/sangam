@@ -87,19 +87,19 @@ test('claim matrix inspects passages, persists stance and exports the actual tab
   await page.keyboard.press('Escape')
   await inspectorTab(page, 'research')
   const card = page.getByRole('article', { name: `Evidence from ${source.title}` })
-  await card.getByRole('button', { name: '+ Attach to a claim', exact: true }).click()
+  await card.getByRole('button', { name: 'Add claim', exact: true }).click()
   await card.getByLabel('Claim statement').fill('Latency is below 15 ms.')
   await card.getByRole('button', { name: 'Save', exact: true }).click()
   await page.getByRole('button', { name: 'Claim matrix view', exact: true }).click()
   const table = page.getByRole('table', { name: 'Claims and supporting sources' })
   await table.getByRole('button', { name: /Claim: Latency is below 15 ms/ }).click()
-  const details = page.getByRole('dialog', { name: 'Evidence & Stance Details' })
+  const details = page.getByRole('dialog', { name: 'Claim and passage' })
   await expect(details).toContainText('The measured latency was 12 ms.')
-  await details.getByRole('button', { name: 'Challenges', exact: true }).click()
-  await details.getByRole('button', { name: 'Done', exact: true }).click()
+  await details.getByLabel('Status').selectOption('Challenges')
+  await details.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(table.getByRole('button', { name: /Status: Challenges/ })).toBeVisible()
   if (browserName === 'chromium') {
-    await page.getByRole('button', { name: 'Copy markdown matrix' }).click()
+    await page.getByRole('button', { name: 'Copy table as Markdown' }).click()
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(`| Claim | ${source.title} |\n| --- | --- |\n| Latency is below 15 ms. | Challenges |`)
@@ -128,19 +128,19 @@ test('alternative candidate preserves the original and applies a new persisted r
   const original = await createDocument(request, '# Original\n\nRetain this conclusion until reviewed.')
   await page.goto(`/documents/${original.document_id}`)
   await inspectorTab(page, 'history')
-  const explore = page.getByRole('button', { name: 'Explore alternative conclusions', exact: true })
+  const explore = page.getByRole('button', { name: 'Alternative drafts', exact: true })
   await explore.click()
-  const dialog = page.getByRole('dialog', { name: 'Explore alternative conclusions' })
-  await dialog.getByLabel('Alternative conclusion hypothesis').fill('Lower cost')
+  const dialog = page.getByRole('dialog', { name: 'Alternative drafts' })
+  await dialog.getByLabel('Draft name').fill('Lower cost')
   const created = page.waitForResponse(
     (response) => response.request().method() === 'POST' && response.url().endsWith('/api/v1/documents'),
   )
-  await dialog.getByRole('button', { name: 'Create candidate draft' }).click()
+  await dialog.getByRole('button', { name: 'Create draft' }).click()
   const candidate = documentSchema.parse(await (await created).json())
   expect((await readDocument(request, original.document_id)).current_revision_id).toBe(
     original.current_revision_id,
   )
-  await dialog.getByRole('button', { name: 'Open candidate', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/documents/${candidate.document_id}`))
   await expect(page.getByRole('textbox', { name: 'Document title', exact: true })).toHaveValue(
     candidate.title,
@@ -165,10 +165,10 @@ test('alternative candidate preserves the original and applies a new persisted r
   await page.goto(`/documents/${original.document_id}`)
   await inspectorTab(page, 'history')
   await explore.click()
-  await dialog.getByRole('button', { name: 'Compare assumptions and arguments' }).click()
+  await dialog.getByRole('button', { name: 'Compare', exact: true }).click()
   await expect(dialog.locator('.revision-merge-view')).toContainText('lower-cost option')
-  await dialog.getByRole('button', { name: 'Bring selected changes back to original' }).click()
-  await expect(dialog).toContainText('Changes applied to original draft')
+  await dialog.getByRole('button', { name: 'Replace original with this draft' }).click()
+  await expect(dialog).toContainText('Original document updated')
   const updated = await readDocument(request, original.document_id)
   expect(updated.content).toBe(candidateContent)
   expect(updated.current_revision_id).not.toBe(original.current_revision_id)
@@ -194,27 +194,25 @@ test('attached explanation persists source inputs and keeps untrusted scripts in
   )
   await page.goto(`/documents/${document.document_id}`)
   await inspectorTab(page, 'research')
-  await page.getByRole('button', { name: 'Attach interactive explanation' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Attach Interactive Explanation' })
-  await dialog.getByLabel('Explanation Title').fill('Cost assumption')
+  await page.getByRole('button', { name: 'Add interactive explanation' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add interactive explanation' })
+  await dialog.getByLabel('Title').fill('Cost assumption')
   await dialog
-    .getByLabel('HTML & Script Content')
+    .getByLabel('HTML')
     .fill('<p>Monthly cost: $3000</p><script>document.body.textContent="SCRIPT EXECUTED"</script>')
-  await dialog
-    .getByLabel('Input Assumption Passage')
-    .fill('Unit cost is an assumption, not a measured result.')
-  await dialog.getByRole('button', { name: 'Attach Explanation', exact: true }).click()
+  await dialog.getByLabel('Passage').fill('Unit cost is an assumption, not a measured result.')
+  await dialog.getByRole('button', { name: 'Add explanation', exact: true }).click()
   await expect(dialog).toBeHidden()
   const attachment = page.getByRole('article', { name: 'Cost assumption', exact: true })
   const frame = attachment.locator('iframe')
   await expect(frame).toHaveAttribute('sandbox', '')
   await expect(frame.contentFrame().locator('body')).toHaveText('Monthly cost: $3000')
-  await attachment.getByRole('tab', { name: 'Source Inputs (1)' }).click()
+  await attachment.getByRole('tab', { name: 'Sources' }).click()
   await expect(attachment).toContainText(document.title)
   await expect(attachment).toContainText('Unit cost is an assumption, not a measured result.')
   await page.reload()
   await inspectorTab(page, 'research')
-  await attachment.getByRole('tab', { name: 'Source Inputs (1)' }).click()
+  await attachment.getByRole('tab', { name: 'Sources' }).click()
   await expect(attachment).toContainText('Unit cost is an assumption, not a measured result.')
   await attachment.screenshot({
     path: testInfo.outputPath('explanation-source-inputs.png'),
@@ -239,7 +237,8 @@ test('document assignment start and stop persist through the real HTTP service',
   await rail.getByRole('button', { name: 'Run review', exact: true }).click()
   await expect(rail).toContainText('Check the measured CPU latency.')
   await expect(rail).toContainText('Failed')
-  await rail.getByRole('button', { name: 'Stop', exact: true }).click()
+  await rail.getByRole('button', { name: 'Review actions' }).click()
+  await page.getByRole('menuitem', { name: 'Stop', exact: true }).click()
   await expect(rail).toContainText('Stopped')
   await page.reload()
   await inspectorTab(page, 'research')
@@ -274,11 +273,11 @@ test('alternative draft controls fit narrow dialogs with long labels and comfort
     document.documentElement.setAttribute('data-ui-font', 'serif')
     document.documentElement.setAttribute('data-ui-density', 'comfortable')
   })
-  await page.getByRole('button', { name: 'Explore alternative conclusions', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Explore alternative conclusions' })
-  await dialog.getByLabel('Alternative conclusion hypothesis').fill('Hypothesis'.repeat(7))
-  await dialog.getByRole('button', { name: 'Create candidate draft' }).click()
-  const open = dialog.getByRole('button', { name: 'Open candidate', exact: true })
+  await page.getByRole('button', { name: 'Alternative drafts', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Alternative drafts' })
+  await dialog.getByLabel('Draft name').fill('Hypothesis'.repeat(7))
+  await dialog.getByRole('button', { name: 'Create draft' }).click()
+  const open = dialog.getByRole('button', { name: 'Open', exact: true })
   await expect(open).toBeVisible()
   for (const width of [769, 767, 390, 320]) {
     await page.setViewportSize({ width, height: 844 })
@@ -290,12 +289,7 @@ test('alternative draft controls fit narrow dialogs with long labels and comfort
         }),
       )
       .toBe(true)
-    for (const name of [
-      'Create candidate draft',
-      'Compare assumptions and arguments',
-      'Open candidate',
-      'Discard candidate',
-    ]) {
+    for (const name of ['Create draft', 'Compare', 'Open', 'Remove']) {
       const control = dialog.getByRole('button', { name, exact: true })
       await control.scrollIntoViewIfNeeded()
       await expect

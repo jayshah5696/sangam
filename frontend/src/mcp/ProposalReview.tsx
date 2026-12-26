@@ -12,6 +12,7 @@ import {
   type Workspace,
 } from './contracts'
 import { z } from 'zod'
+import { readable } from './labels'
 import { AppActionError as ReviewError, callAppTool } from './tool-client'
 
 type Proposal = z.infer<typeof proposalPassageSchema>
@@ -140,7 +141,7 @@ export function ProposalReview({
     try {
       await operation()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Proposal action failed.')
+      setError(failure instanceof Error ? failure.message : 'The change failed.')
     } finally {
       setBusy(false)
     }
@@ -217,7 +218,9 @@ export function ProposalReview({
       .catch((failure) => {
         if (cancelled) return
         settled = true
-        setRefreshError(failure instanceof Error ? failure.message : 'Proposal refresh failed.')
+        setRefreshError(
+          failure instanceof Error ? failure.message : 'Suggested edits could not be refreshed.',
+        )
         openInitialProposal()
       })
     return () => {
@@ -245,7 +248,7 @@ export function ProposalReview({
       )
       content += proposal.content
       if (proposal.next_offset === null) break
-      if (proposal.next_offset <= offset) throw new Error('The proposal passage did not advance.')
+      if (proposal.next_offset <= offset) throw new Error('The suggested edit could not be read completely.')
       offset = proposal.next_offset
     } while (proposal.next_offset !== null)
     if (proposal.status === 'applied' && contentKind !== 'applied') {
@@ -266,10 +269,10 @@ export function ProposalReview({
         }),
       )
       if (part.revision_id !== proposal.expected_revision_id)
-        throw new Error('The review base revision changed.')
+        throw new Error('The original version could not be read.')
       base += part.content
       if (part.next_offset === null) break
-      if (part.next_offset <= offset) throw new Error('The revision passage did not advance.')
+      if (part.next_offset <= offset) throw new Error('The original version could not be read completely.')
       offset = part.next_offset
     }
     if (generation.current !== currentGeneration) return
@@ -300,7 +303,7 @@ export function ProposalReview({
       await load(outcome.proposal_id, action.type === 'proposal_apply' ? 'applied' : 'proposed')
       await list()
     } catch (failure) {
-      setRefreshError(failure instanceof Error ? failure.message : 'Proposal refresh failed.')
+      setRefreshError(failure instanceof Error ? failure.message : 'Suggested edits could not be refreshed.')
     }
   }
 
@@ -340,20 +343,30 @@ export function ProposalReview({
     !view.changed &&
     workspace.can_update
 
+  const hasSources =
+    selected !== null &&
+    (selected.evidence_status !== 'not_recorded' ||
+      Boolean(selected.evidence || selected.citations?.length || selected.sources_retrieved?.length))
+
   return (
-    <section className="mcp-proposal-review" aria-label="Proposal review" hidden={!active}>
+    <section className="mcp-proposal-review" aria-label="Review suggested edits" hidden={!active}>
       <header className="mcp-review-toolbar">
-        <h2>Proposals</h2>
+        <h2>Suggested edits</h2>
         <div className="mcp-controls">
           <button
             className="secondary-action"
             disabled={busy || localDirty || !workspace.can_update}
             onClick={newProposal}
           >
-            New proposal
+            New suggested edit
           </button>
-          <button className="secondary-action" disabled={busy} onClick={() => void run(() => list())}>
-            Refresh proposals
+          <button
+            className="secondary-action"
+            aria-label="Refresh suggested edits"
+            disabled={busy}
+            onClick={() => void run(() => list())}
+          >
+            Refresh
           </button>
           <button className="secondary-action" disabled={busy || localDirty} onClick={onClose}>
             Close review
@@ -364,7 +377,7 @@ export function ProposalReview({
         <StateMessage
           compact
           kind="error"
-          title={error ? 'Proposal action failed' : 'Proposal refresh failed'}
+          title={error ? 'Change failed' : 'Could not refresh suggested edits'}
           description={error || refreshError}
         />
       )}
@@ -373,7 +386,7 @@ export function ProposalReview({
           compact
           kind="error"
           title="Change not confirmed"
-          description="Sangam may already have recorded this change. Retry cannot record it twice. Discarding the retry does not undo it."
+          description="Sangam may have saved it. Retrying cannot save it twice. Stopping does not undo it."
           action={
             <div className="mcp-controls">
               <button
@@ -384,16 +397,16 @@ export function ProposalReview({
                 {retryLabels[mutation.action.type]}
               </button>
               <button className="secondary-action" disabled={busy} onClick={abandonRetry}>
-                Discard retry
+                Stop retrying
               </button>
             </div>
           }
         />
       )}
       <div className="mcp-review-body">
-        <nav className="mcp-review-list" aria-label="Document proposals">
-          {!page && <StateMessage compact kind="loading" title="Loading proposals" />}
-          {page?.items.length === 0 && <StateMessage compact kind="empty" title="No proposals" />}
+        <nav className="mcp-review-list" aria-label="Suggested edits">
+          {!page && <StateMessage compact kind="loading" title="Loading suggested edits" />}
+          {page?.items.length === 0 && <StateMessage compact kind="empty" title="No suggested edits" />}
           {page?.items.map((proposal) => (
             <button
               className="secondary-action"
@@ -406,8 +419,10 @@ export function ProposalReview({
                 )
               }
             >
-              <span>{proposal.summary ?? 'Proposal'}</span>
-              <span className="scope-badge">{proposal.status}</span>
+              <span>{proposal.summary ?? 'Suggested edit'}</span>
+              {proposal.status !== 'pending' && (
+                <span className="scope-badge">{readable(proposal.status)}</span>
+              )}
             </button>
           ))}
           {page?.next_offset !== null && page?.next_offset !== undefined && (
@@ -416,15 +431,15 @@ export function ProposalReview({
               disabled={busy}
               onClick={() => void run(() => list(page.next_offset ?? 0))}
             >
-              More proposals
+              More suggested edits
             </button>
           )}
         </nav>
         <div className="mcp-review-content">
           {view.mode === 'creating' ? (
-            <div role="form" aria-label="New proposal">
+            <div role="form" aria-label="New suggested edit">
               <label className="mcp-review-field">
-                Proposal summary
+                Summary
                 <input
                   value={view.summary}
                   maxLength={500}
@@ -434,74 +449,70 @@ export function ProposalReview({
                 />
               </label>
               <label className="mcp-review-field">
-                Proposed content
+                Suggested content
                 <textarea
-                  aria-label="Proposed content"
+                  aria-label="Suggested content"
                   value={view.content}
                   disabled={busy || attempt !== null}
                   onChange={(event) => editCreation({ content: event.target.value })}
                 />
               </label>
-              <button
-                className="primary-button"
-                disabled={busy || attempt !== null || !workspace.can_update || !view.summary.trim()}
-                type="button"
-                onClick={() =>
-                  void run(() =>
-                    mutate({
-                      type: 'proposal_create',
-                      workspace_id: workspace.workspace_id,
-                      document_id: workspace.document.document_id,
-                      expected_revision_id: view.baseRevisionId,
-                      summary: view.summary,
-                      content: view.content,
-                      operation_key: crypto.randomUUID(),
-                    }),
-                  )
-                }
-              >
-                Create proposal
-              </button>
-              <button
-                className="secondary-action"
-                disabled={busy || attempt !== null}
-                type="button"
-                onClick={() => setView({ mode: 'browsing' })}
-              >
-                Discard review edits
-              </button>
+              <div className="mcp-controls">
+                <button
+                  className="primary-button"
+                  disabled={busy || attempt !== null || !workspace.can_update || !view.summary.trim()}
+                  type="button"
+                  onClick={() =>
+                    void run(() =>
+                      mutate({
+                        type: 'proposal_create',
+                        workspace_id: workspace.workspace_id,
+                        document_id: workspace.document.document_id,
+                        expected_revision_id: view.baseRevisionId,
+                        summary: view.summary,
+                        content: view.content,
+                        operation_key: crypto.randomUUID(),
+                      }),
+                    )
+                  }
+                >
+                  Create suggested edit
+                </button>
+                <button
+                  className="secondary-action"
+                  disabled={busy || attempt !== null}
+                  type="button"
+                  onClick={() => setView({ mode: 'browsing' })}
+                >
+                  Discard changes
+                </button>
+              </div>
             </div>
           ) : view.mode === 'reviewing' ? (
             <>
-              <h3>{view.proposal.summary ?? 'Proposal'}</h3>
-              <div className="mcp-review-reference">Base revision {view.proposal.expected_revision_id}</div>
+              <h3>{view.proposal.summary ?? 'Suggested edit'}</h3>
               {view.changed && (
                 <StateMessage
                   compact
                   kind="error"
-                  title="Proposal changed while you were reviewing"
-                  description="Your review edits are preserved. Reload the proposal to read its recorded wording."
+                  title="This suggested edit changed while you were reviewing"
+                  description="Your changes are kept until you reload it."
                   action={
                     <button
                       className="secondary-action"
                       disabled={busy || attempt !== null}
                       onClick={() => void run(() => load(view.proposal.proposal_id))}
                     >
-                      {localDirty ? 'Discard review edits and reload' : 'Reload proposal'}
+                      {localDirty ? 'Discard changes and reload' : 'Reload suggested edit'}
                     </button>
                   }
                 />
               )}
               {view.proposal.status === 'applied' && (
-                <StateMessage
-                  compact
-                  kind="success"
-                  title="Proposal applied"
-                  description={`Saved revision ${view.proposal.applied_revision_id}`}
-                />
+                <StateMessage compact kind="success" title="Suggested edit applied" />
               )}
               {view.proposal.status === 'dismissed' && (
-                <StateMessage compact kind="empty" title="Proposal dismissed" />
+                <StateMessage compact kind="empty" title="Suggested edit dismissed" />
               )}
               {view.proposal.rationale && <p>{view.proposal.rationale}</p>}
               {stale && view.proposal.status !== 'applied' && (
@@ -509,15 +520,15 @@ export function ProposalReview({
                   compact
                   kind="error"
                   title="Document changed"
-                  description="This proposal uses an older revision. Create a new proposal against the current document."
+                  description="This suggested edit was made for an older version. Create a new one for the current document."
                 />
               )}
               {dirtyDocument && view.proposal.status === 'pending' && (
                 <StateMessage
                   compact
                   kind="error"
-                  title="Document draft is open"
-                  description="Save or discard your document draft before applying a proposal."
+                  title="This document has an unsaved draft"
+                  description="Save or discard it before applying the suggested edit."
                 />
               )}
               <RevisionComparison
@@ -536,37 +547,29 @@ export function ProposalReview({
                   />
                 </label>
               )}
-              <details>
-                <summary>Evidence</summary>
-                {view.proposal.evidence && (
-                  <blockquote>
-                    {view.proposal.evidence.selected_text}
-                    <p>
-                      Revision {view.proposal.evidence.revision_id}
-                      {view.proposal.evidence.pdf_page_number
-                        ? `, page ${view.proposal.evidence.pdf_page_number}`
-                        : ''}
-                    </p>
-                  </blockquote>
-                )}
-                {view.proposal.evidence_status === 'not_recorded' && <p>No source evidence was recorded.</p>}
-                {view.proposal.evidence_status === 'unavailable' && (
-                  <p>Some source evidence is unavailable.</p>
-                )}
-                {view.proposal.citations?.map((citation, index) => (
-                  <blockquote key={`${citation.document_id}-${index}`}>
-                    {citation.available ? citation.snippet : 'Source unavailable'}
-                  </blockquote>
-                ))}
-                {view.proposal.sources_retrieved?.map((source, index) => (
-                  <p key={`${source.document_id}-${index}`}>
-                    {source.title} {source.path}
-                  </p>
-                ))}
-                {view.proposal.sources_retrieved_truncated && (
-                  <p>Some retrieved source references were omitted.</p>
-                )}
-              </details>
+              {hasSources && (
+                <details>
+                  <summary>Sources</summary>
+                  {view.proposal.evidence && (
+                    <blockquote>
+                      {view.proposal.evidence.selected_text}
+                      {view.proposal.evidence.pdf_page_number && (
+                        <p>Page {view.proposal.evidence.pdf_page_number}</p>
+                      )}
+                    </blockquote>
+                  )}
+                  {view.proposal.evidence_status === 'unavailable' && <p>Some sources are unavailable.</p>}
+                  {view.proposal.citations?.map((citation, index) => (
+                    <blockquote key={`${citation.document_id}-${index}`}>
+                      {citation.available ? citation.snippet : 'Source unavailable'}
+                    </blockquote>
+                  ))}
+                  {view.proposal.sources_retrieved?.map((source, index) => (
+                    <p key={`${source.document_id}-${index}`}>{source.title}</p>
+                  ))}
+                  {view.proposal.sources_retrieved_truncated && <p>Some sources are not shown.</p>}
+                </details>
+              )}
               {(view.proposal.status === 'pending' || view.proposal.status === 'stale') && (
                 <>
                   <label className="mcp-review-field">
@@ -595,7 +598,7 @@ export function ProposalReview({
                         )
                       }
                     >
-                      Apply proposal
+                      Apply suggested edit
                     </button>
                     <button
                       className="secondary-action"
@@ -612,14 +615,16 @@ export function ProposalReview({
                         )
                       }
                     >
-                      Dismiss proposal
+                      Dismiss suggested edit
                     </button>
                   </div>
                 </>
               )}
             </>
           ) : (
-            <StateMessage compact kind="empty" title="Select a proposal" />
+            Boolean(page?.items.length) && (
+              <StateMessage compact kind="empty" title="Select a suggested edit" />
+            )
           )}
           {view.mode === 'reviewing' && localDirty && !attempt && (
             <button
@@ -627,7 +632,7 @@ export function ProposalReview({
               disabled={busy}
               onClick={() => editReview({ reviewed: view.proposal.content, reason: '' })}
             >
-              Discard review edits
+              Discard changes
             </button>
           )}
         </div>

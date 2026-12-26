@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Check, RefreshCw } from 'lucide-react'
 import { api, type Document, type DocumentComment } from '../../api'
 import { announceCitationNavigation, type TextLocator } from '../../citationNavigation'
 import { remapEvidencePassage } from '../../evidenceCitation'
@@ -36,9 +35,6 @@ export function DocumentCommentsRail({ document, content }: { document: Document
   })
 
   const allComments = commentsQuery.data ?? []
-  const openCount = allComments.filter((c) => !c.resolved_at).length
-  const resolvedCount = allComments.filter((c) => Boolean(c.resolved_at)).length
-
   const filteredComments = allComments.filter((c) => {
     if (filter === 'open') return !c.resolved_at
     if (filter === 'resolved') return Boolean(c.resolved_at)
@@ -47,40 +43,28 @@ export function DocumentCommentsRail({ document, content }: { document: Document
 
   return (
     <section className="document-comments-rail" aria-label="Document comments">
-      <header className="comments-rail-header">
-        <div className="comments-rail-title">
-          <strong>Passage comments</strong>
-        </div>
+      {allComments.length > 0 && (
         <div className="comments-rail-filters" role="tablist" aria-label="Filter comments">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'open'}
-            className={`comments-filter-tab ${filter === 'open' ? 'active' : ''}`}
-            onClick={() => setFilter('open')}
-          >
-            Open ({openCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'resolved'}
-            className={`comments-filter-tab ${filter === 'resolved' ? 'active' : ''}`}
-            onClick={() => setFilter('resolved')}
-          >
-            Resolved ({resolvedCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'all'}
-            className={`comments-filter-tab ${filter === 'all' ? 'active' : ''}`}
-            onClick={() => setFilter('all')}
-          >
-            All ({allComments.length})
-          </button>
+          {(
+            [
+              ['open', 'Open'],
+              ['resolved', 'Resolved'],
+              ['all', 'All'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={filter === value}
+              className={`comments-filter-tab ${filter === value ? 'active' : ''}`}
+              onClick={() => setFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-      </header>
+      )}
 
       {commentsQuery.isLoading ? (
         <p className="small-muted">Loading comments…</p>
@@ -94,22 +78,13 @@ export function DocumentCommentsRail({ document, content }: { document: Document
           }
         />
       ) : filteredComments.length === 0 ? (
-        <StateMessage
-          compact
-          kind="empty"
-          title={
-            allComments.length === 0
-              ? 'No comments yet'
-              : filter === 'open'
-                ? 'All comments resolved'
-                : 'No comments in this view'
-          }
-          description={
-            allComments.length === 0
-              ? 'Select any text passage in the document and click Comment to anchor feedback.'
-              : undefined
-          }
-        />
+        <p className="inspector-empty">
+          {allComments.length === 0
+            ? 'Select text in the document to add a comment.'
+            : filter === 'resolved'
+              ? 'No resolved comments.'
+              : 'No open comments.'}
+        </p>
       ) : (
         <div className="comments-list" role="feed" aria-label="Document comments list">
           {filteredComments.map((comment) => (
@@ -199,26 +174,20 @@ function CommentCard({
             })}
           </time>
         </div>
-        <div className="comment-card-badges">
-          {comment.resolved_at ? (
-            <span className="scope-badge scope-badge-resolved">Resolved</span>
-          ) : isDetached ? (
-            <span
-              className="scope-badge scope-badge-detached"
-              title="Passage was modified in subsequent edits"
-            >
-              <AlertCircle size="var(--icon-inline)" /> Detached
-            </span>
-          ) : (
-            <span className="scope-badge scope-badge-anchored">Anchored</span>
-          )}
-        </div>
+        {isDetached && (
+          <span
+            className="comment-card-changed"
+            title="This text is not in the current version of the document."
+          >
+            Passage changed
+          </span>
+        )}
       </header>
 
       <blockquote
         className={`comment-card-quote ${isDetached ? 'detached' : 'interactive'}`}
         onClick={handleJump}
-        title={isDetached ? 'Original passage was modified' : 'Jump to passage in editor'}
+        title={isDetached ? undefined : 'Show in document'}
       >
         <p>{comment.exact}</p>
       </blockquote>
@@ -229,20 +198,20 @@ function CommentCard({
         {comment.resolved_at ? (
           <button
             type="button"
-            className="secondary-action button-sm"
+            className="quiet-action"
             disabled={isResolving}
             onClick={() => onResolve(false)}
           >
-            <RefreshCw size="var(--icon-inline)" /> Reopen
+            Reopen
           </button>
         ) : (
           <button
             type="button"
-            className="secondary-action button-sm"
+            className="quiet-action"
             disabled={isResolving}
             onClick={() => onResolve(true)}
           >
-            <Check size="var(--icon-inline)" /> Resolve
+            Resolve
           </button>
         )}
       </footer>

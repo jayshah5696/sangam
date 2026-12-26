@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { organizationOperationSchema, type ChatEffect, type OrganizationOperation } from '../../api'
-import { describeEffectReview, type EffectReview } from '../../chatEffectCopy'
+import { describeEffectReview, type ResourceNames } from '../../chatEffectCopy'
 import {
   ChatCreateConfirmation,
   parseCreateConfirmation,
@@ -18,7 +18,7 @@ export type ReviewView =
   | { kind: 'publish'; request: PublishConfirmationRequest }
   | { kind: 'create'; request: CreateConfirmationRequest }
   | { kind: 'organization'; operations: OrganizationOperation[] }
-  | { kind: 'generic'; review: EffectReview }
+  | { kind: 'generic' }
 export type PendingReview = { effect: ChatEffect; view: ReviewView }
 
 /** The card for an effect, or null when its preview cannot be shown exactly. */
@@ -35,18 +35,19 @@ export function reviewViewFor(effect: ChatEffect): ReviewView | null {
     const parsed = z.array(organizationOperationSchema).safeParse(effect.preview.operations)
     return parsed.success ? { kind: 'organization', operations: parsed.data } : null
   }
-  const review = describeEffectReview(effect)
-  return review && { kind: 'generic', review }
+  return describeEffectReview(effect) && { kind: 'generic' }
 }
 
 export function PendingReviewCard({
   review,
+  names,
   deciding,
   error,
   onApprove,
   onCancel,
 }: {
   review: PendingReview
+  names?: ResourceNames
   deciding: boolean
   error: boolean
   onApprove: () => void
@@ -78,16 +79,19 @@ export function PendingReviewCard({
       <OrganizationPlanConfirmation
         effect={effect}
         operations={view.operations}
+        names={names}
         pending={deciding}
         error={error}
         onApprove={onApprove}
         onCancel={onCancel}
       />
     )
+  const description = describeEffectReview(effect, names)
+  if (!description) return null
   return (
     <ChatEffectConfirmation
       effect={effect}
-      review={view.review}
+      review={description}
       pending={deciding}
       error={error}
       onApprove={onApprove}

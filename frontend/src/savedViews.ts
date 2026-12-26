@@ -36,7 +36,7 @@ export function describeFilters(filters: SearchFilters, tagName?: string): strin
     filters.tagId ? `Tag ${tagName ?? 'filter'}` : null,
     SORT_LABELS[filters.sort],
   ].filter(Boolean)
-  return parts.join(' · ') || 'All documents'
+  return parts.join(', ') || 'All documents'
 }
 
 export function useSavedViews(): SavedView[] {

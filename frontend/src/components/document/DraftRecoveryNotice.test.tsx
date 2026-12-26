@@ -11,9 +11,9 @@ afterEach(() => {
 
 describe('DraftRecoveryNotice', () => {
   it('does not claim browser durability until persistence is confirmed', () => {
-    expect(offlineRecoveryMessage('pending')).toContain('not yet confirmed')
-    expect(offlineRecoveryMessage('failed')).toContain('not yet confirmed')
-    expect(offlineRecoveryMessage('persisted')).toContain('recovery copy is stored')
+    expect(offlineRecoveryMessage('pending')).toContain('not stored yet')
+    expect(offlineRecoveryMessage('failed')).toContain('not stored yet')
+    expect(offlineRecoveryMessage('persisted')).toContain('kept in this browser')
   })
 
   it('offers retry, clipboard, and download recovery actions', async () => {
@@ -38,13 +38,13 @@ describe('DraftRecoveryNotice', () => {
       />,
     )
 
-    expect(screen.getByRole('alert').textContent).toContain('Closing this tab could lose changes')
-    fireEvent.click(screen.getByRole('button', { name: 'Retry browser storage' }))
+    expect(screen.getByRole('alert').textContent).toContain('If you close this tab')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy draft' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my text' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('# Unsaved'))
-    expect(screen.getByRole('status').textContent).toContain('Draft copied')
-    fireEvent.click(screen.getByRole('button', { name: 'Download recovery file' }))
+    expect(screen.getByRole('status').textContent).toContain('Copied')
+    fireEvent.click(screen.getByRole('button', { name: 'Download my text' }))
     expect(createObjectURL).toHaveBeenCalledOnce()
     expect(click).toHaveBeenCalledOnce()
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:recovery')

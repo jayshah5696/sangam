@@ -1,16 +1,5 @@
 import { useState } from 'react'
-import {
-  Calculator,
-  Code2,
-  ExternalLink,
-  Eye,
-  FileText,
-  GitBranch,
-  Layers,
-  Plus,
-  Sliders,
-  Trash2,
-} from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import type { Document } from '../../api'
 import {
@@ -21,9 +10,8 @@ import {
 } from '../../interactiveExplanations'
 import { HtmlPreview } from '../HtmlPreview'
 import { ModalDialog } from '../ui/ModalDialog'
-import { StateMessage } from '../ui/StateMessage'
+import { InfoTip } from '../ui/InfoTip'
 
-const QUICK_TEMPLATE_KINDS: ExplanationKind[] = ['calculator', 'comparison', 'timeline', 'diagram']
 const ALL_EXPLANATION_KINDS: ExplanationKind[] = ['calculator', 'comparison', 'timeline', 'diagram', 'custom']
 
 export function InteractiveExplanationRail({
@@ -52,7 +40,8 @@ export function InteractiveExplanationRail({
     setActiveTabMap((prev) => ({ ...prev, [id]: tab }))
   }
 
-  const handleOpenCreateModal = (kind: ExplanationKind = 'calculator') => {
+  const handleOpenCreateModal = () => {
+    const kind = 'calculator'
     const template = EXPLANATION_TEMPLATES[kind]
     setSelectedKind(kind)
     setFormTitle(template.defaultTitle)
@@ -107,86 +96,41 @@ export function InteractiveExplanationRail({
     setModalOpen(false)
   }
 
-  const getKindIcon = (kind: ExplanationKind) => {
-    switch (kind) {
-      case 'calculator':
-        return <Calculator size="var(--icon-detail)" />
-      case 'comparison':
-        return <Sliders size="var(--icon-detail)" />
-      case 'timeline':
-        return <GitBranch size="var(--icon-detail)" />
-      case 'diagram':
-        return <Layers size="var(--icon-detail)" />
-      case 'custom':
-        return <FileText size="var(--icon-detail)" />
-    }
-  }
-
   return (
-    <section className="interactive-explanation-rail" aria-label="Attached interactive explanations">
-      <header className="explanation-rail-header">
-        <div>
-          <strong>Explorable attachments</strong>
-        </div>
+    <section className="interactive-explanation-rail" aria-label="Interactive explanations">
+      <header className="inspector-section-title">
+        <h3>Interactive explanations</h3>
+        <InfoTip label="About interactive explanations">
+          Calculators, comparisons, timelines, and diagrams that you attach to this document.
+        </InfoTip>
         <button
           type="button"
-          className="secondary-action button-sm"
-          onClick={() => handleOpenCreateModal('calculator')}
-          aria-label="Attach interactive explanation"
+          className="quiet-action"
+          onClick={handleOpenCreateModal}
+          aria-label="Add interactive explanation"
         >
-          <Plus size="var(--icon-detail)" />
-          <span>Attach</span>
+          <Plus size="var(--icon-inline)" /> Add
         </button>
       </header>
 
-      {explanations.length === 0 ? (
-        <div className="explanation-rail-empty">
-          <StateMessage
-            compact
-            kind="empty"
-            title="No interactive explanations attached"
-            description="Turn document sections into interactive calculators, comparison tools, timelines, or diagrams."
-            action={
-              <div className="template-quick-buttons">
-                {QUICK_TEMPLATE_KINDS.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className="secondary-action button-sm"
-                    onClick={() => handleOpenCreateModal(kind)}
-                  >
-                    {getKindIcon(kind)}
-                    <span>{kind}</span>
-                  </button>
-                ))}
-              </div>
-            }
-          />
-        </div>
-      ) : (
+      {explanations.length > 0 && (
         <div className="explanation-items-list" role="feed" aria-label="Interactive explanation list">
           {explanations.map((item) => {
             const currentTab = getActiveTab(item.id)
             return (
               <article key={item.id} className="explanation-card" aria-label={item.title}>
                 <header className="explanation-card-header">
-                  <div className="explanation-card-meta">
-                    <span className="explanation-kind-badge">
-                      {getKindIcon(item.kind)}
-                      <span>{item.kind}</span>
-                    </span>
-                    <strong className="explanation-card-title">{item.title}</strong>
-                  </div>
+                  <strong className="explanation-card-title">{item.title}</strong>
 
                   <div className="explanation-card-actions">
                     <button
                       type="button"
                       className="icon-button-sm"
                       onClick={() => handleOpenEditModal(item)}
-                      title="Edit explanation and assumptions"
+                      title="Edit explanation"
                       aria-label="Edit explanation"
                     >
-                      <Code2 size="var(--icon-detail)" />
+                      <Pencil size="var(--icon-inline)" />
                     </button>
                     <button
                       type="button"
@@ -195,45 +139,33 @@ export function InteractiveExplanationRail({
                       title="Remove explanation"
                       aria-label="Remove explanation"
                     >
-                      <Trash2 size="var(--icon-detail)" />
+                      <Trash2 size="var(--icon-inline)" />
                     </button>
                   </div>
                 </header>
 
                 <div className="explanation-tab-bar" role="tablist" aria-label="Explanation view modes">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={currentTab === 'preview'}
-                    className={`explanation-tab-btn ${currentTab === 'preview' ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.id, 'preview')}
-                  >
-                    <Eye size="var(--icon-detail)" />
-                    <span>Interactive view</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={currentTab === 'assumptions'}
-                    className={`explanation-tab-btn ${currentTab === 'assumptions' ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.id, 'assumptions')}
-                  >
-                    <FileText size="var(--icon-detail)" />
-                    <span>Source Inputs ({item.assumptions.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={currentTab === 'code'}
-                    className={`explanation-tab-btn ${currentTab === 'code' ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.id, 'code')}
-                  >
-                    <Code2 size="var(--icon-detail)" />
-                    <span>HTML Spec</span>
-                  </button>
+                  {(
+                    [
+                      ['preview', 'Preview'],
+                      ['assumptions', 'Sources'],
+                      ['code', 'Code'],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="tab"
+                      aria-selected={currentTab === value}
+                      className={`explanation-tab-btn ${currentTab === value ? 'active' : ''}`}
+                      onClick={() => setActiveTab(item.id, value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
-                <div className="explanation-body">
+                <div>
                   {currentTab === 'preview' && (
                     <div className="explanation-preview-pane">
                       <HtmlPreview content={item.htmlContent} />
@@ -242,27 +174,19 @@ export function InteractiveExplanationRail({
 
                   {currentTab === 'assumptions' && (
                     <div className="explanation-assumptions-pane">
-                      <p className="assumptions-lead">
-                        Underlying assumptions and source inputs tied to this interactive model:
-                      </p>
                       {item.assumptions.length === 0 ? (
-                        <p className="assumptions-empty">No explicit source documents linked yet.</p>
+                        <p className="assumptions-empty">No sources added.</p>
                       ) : (
                         <div className="assumptions-list">
                           {item.assumptions.map((assump, index) => (
                             <div key={index} className="assumption-item">
-                              <div className="assumption-header">
-                                <strong>{assump.sourceTitle}</strong>
-                                {assump.revisionId && (
-                                  <span className="scope-badge">rev {assump.revisionId.slice(0, 8)}</span>
-                                )}
-                              </div>
+                              <strong>{assump.sourceTitle}</strong>
                               {assump.passage && (
                                 <blockquote className="assumption-quote">{assump.passage}</blockquote>
                               )}
                               <button
                                 type="button"
-                                className="secondary-action button-sm"
+                                className="quiet-action"
                                 onClick={() => {
                                   if (onNavigateSource) {
                                     onNavigateSource(assump.sourceDocumentId, assump.revisionId)
@@ -274,8 +198,7 @@ export function InteractiveExplanationRail({
                                   }
                                 }}
                               >
-                                <ExternalLink size="var(--icon-detail)" />
-                                <span>Inspect in source</span>
+                                Open source
                               </button>
                             </div>
                           ))}
@@ -285,7 +208,7 @@ export function InteractiveExplanationRail({
                   )}
 
                   {currentTab === 'code' && (
-                    <div className="explanation-code-pane">
+                    <div>
                       <pre className="explanation-code-block">
                         <code>{item.htmlContent}</code>
                       </pre>
@@ -301,47 +224,46 @@ export function InteractiveExplanationRail({
       {modalOpen && (
         <ModalDialog
           onClose={() => setModalOpen(false)}
-          title={editingId ? 'Edit Interactive Explanation' : 'Attach Interactive Explanation'}
+          title={editingId ? 'Edit interactive explanation' : 'Add interactive explanation'}
           className="explanation-edit-dialog"
         >
           <form className="explanation-modal-form" onSubmit={handleSaveExplanation}>
             <div className="form-group">
-              <label htmlFor="exp-title">Explanation title</label>
+              <label htmlFor="exp-title">Title</label>
               <input
                 id="exp-title"
                 type="text"
                 value={formTitle}
                 onChange={(e) => setFormTitle(e.target.value)}
-                placeholder="e.g. Model VRAM Memory Estimator"
                 required
               />
             </div>
 
             {!editingId && (
               <div className="form-group">
-                <label>Template type</label>
-                <div className="kind-picker" role="radiogroup" aria-label="Template type">
+                <label htmlFor="exp-kind">Template</label>
+                <select
+                  id="exp-kind"
+                  value={selectedKind}
+                  onChange={(event) => {
+                    const kind = ALL_EXPLANATION_KINDS.find((candidate) => candidate === event.target.value)
+                    if (!kind) return
+                    setSelectedKind(kind)
+                    setFormTitle(EXPLANATION_TEMPLATES[kind].defaultTitle)
+                    setFormHtml(EXPLANATION_TEMPLATES[kind].sampleHtml)
+                  }}
+                >
                   {ALL_EXPLANATION_KINDS.map((kind) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      className={`kind-picker-btn ${selectedKind === kind ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedKind(kind)
-                        setFormTitle(EXPLANATION_TEMPLATES[kind].defaultTitle)
-                        setFormHtml(EXPLANATION_TEMPLATES[kind].sampleHtml)
-                      }}
-                    >
-                      {getKindIcon(kind)}
-                      <span>{kind}</span>
-                    </button>
+                    <option key={kind} value={kind}>
+                      {`${kind.charAt(0).toUpperCase()}${kind.slice(1)}`}
+                    </option>
                   ))}
-                </div>
+                </select>
               </div>
             )}
 
             <div className="form-group">
-              <label htmlFor="exp-html">HTML &amp; Script Content</label>
+              <label htmlFor="exp-html">HTML</label>
               <textarea
                 id="exp-html"
                 rows={10}
@@ -353,33 +275,31 @@ export function InteractiveExplanationRail({
             </div>
 
             <div className="form-group">
-              <label htmlFor="exp-source">Source Document Title (Assumptions)</label>
+              <label htmlFor="exp-source">Source document</label>
               <input
                 id="exp-source"
                 type="text"
                 value={formSourceTitle}
                 onChange={(e) => setFormSourceTitle(e.target.value)}
-                placeholder="Source document or experiment name"
               />
             </div>
 
             <div className="form-group">
-              <label htmlFor="exp-passage">Input assumption passage</label>
+              <label htmlFor="exp-passage">Passage</label>
               <textarea
                 id="exp-passage"
                 rows={3}
                 value={formPassage}
                 onChange={(e) => setFormPassage(e.target.value)}
-                placeholder="Key assumptions, formula inputs, or baseline parameters..."
               />
             </div>
 
-            <div className="modal-actions">
+            <div className="dialog-actions">
               <button type="button" className="secondary-action" onClick={() => setModalOpen(false)}>
                 Cancel
               </button>
-              <button type="submit" className="panel-button">
-                {editingId ? 'Save Changes' : 'Attach Explanation'}
+              <button type="submit" className="primary-button">
+                {editingId ? 'Save explanation' : 'Add explanation'}
               </button>
             </div>
           </form>

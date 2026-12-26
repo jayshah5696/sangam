@@ -228,6 +228,7 @@ function PdfReader({
           <div className="pdf-page-controls">
             <button
               className="icon-button"
+              title="Previous page"
               aria-label="Previous PDF page"
               disabled={pageNumber <= 1}
               onClick={() => scrollToPage(pageNumber - 1)}
@@ -235,7 +236,7 @@ function PdfReader({
               <ChevronLeft size="var(--icon-control)" />
             </button>
             <label>
-              Page
+              <span className="pdf-page-word">Page</span>
               <input
                 inputMode="numeric"
                 aria-label="PDF page number"
@@ -256,6 +257,7 @@ function PdfReader({
             </label>
             <button
               className="icon-button"
+              title="Next page"
               aria-label="Next PDF page"
               disabled={!pdf || pageNumber >= pdf.numPages}
               onClick={() => scrollToPage(pageNumber + 1)}
@@ -266,6 +268,7 @@ function PdfReader({
           <div className="pdf-zoom-controls">
             <button
               className="icon-button"
+              title="Zoom out"
               aria-label="Zoom out"
               disabled={effectiveScale <= 0.4}
               onClick={() => chooseScale(Math.max(0.4, Number((effectiveScale - 0.2).toFixed(1))))}
@@ -275,6 +278,7 @@ function PdfReader({
             <output aria-label="PDF zoom">{Math.round(effectiveScale * 100)}%</output>
             <button
               className="icon-button"
+              title="Zoom in"
               aria-label="Zoom in"
               disabled={effectiveScale >= 2.4}
               onClick={() => chooseScale(Math.min(2.4, Number((effectiveScale + 0.2).toFixed(1))))}
@@ -282,28 +286,30 @@ function PdfReader({
               <ZoomIn size="var(--icon-control)" />
             </button>
             <button
-              className={pdfState.zoomMode === 'fit-width' ? 'active' : ''}
+              className={pdfState.zoomMode === 'fit-width' ? 'icon-button active' : 'icon-button'}
               type="button"
               aria-label="Fit PDF to width"
               title="Fit to width"
               onClick={fitWidth}
             >
-              <Maximize2 size="var(--icon-inline)" /> <span className="pdf-action-text">Fit width</span>
+              <Maximize2 size="var(--icon-control)" />
             </button>
           </div>
         </div>
         <div className="pdf-toolbar-actions">
           <button
-            className={isSelectingArea ? 'active' : ''}
+            className={isSelectingArea ? 'icon-button active' : 'icon-button'}
             type="button"
+            title={isSelectingArea ? 'Cancel area selection' : 'Highlight an area'}
             aria-label={isSelectingArea ? 'Cancel area selection' : 'Area highlight'}
             onClick={toggleArea}
           >
-            <MapIcon size="var(--icon-inline)" />
-            <span className="pdf-action-text">{isSelectingArea ? 'Cancel area' : 'Area highlight'}</span>
+            <MapIcon size="var(--icon-control)" />
           </button>
           <button
             type="button"
+            className="icon-button"
+            title="Copy page link"
             aria-label="Copy page link"
             onClick={() =>
               void navigator.clipboard.writeText(
@@ -311,25 +317,21 @@ function PdfReader({
               )
             }
           >
-            <Copy size="var(--icon-inline)" /> <span className="pdf-action-text">Copy page link</span>
+            <Copy size="var(--icon-control)" />
           </button>
         </div>
       </div>
       {document.pdf_extraction_status !== 'ready' && (
         <div className={`pdf-extraction-state ${document.pdf_extraction_status ?? 'pending'}`}>
-          <div>
-            <strong>
-              {document.pdf_extraction_status === 'failed'
-                ? 'Text extraction failed'
-                : 'Extracting searchable text…'}
-            </strong>
-            <small>
-              {document.pdf_extraction_error ?? 'The PDF remains readable while extraction runs.'}
-            </small>
-          </div>
+          <span>
+            {document.pdf_extraction_status === 'failed'
+              ? 'The text of this PDF could not be read. You cannot search it.'
+              : 'Reading the text of this PDF…'}
+          </span>
+          {document.pdf_extraction_error && <small>{document.pdf_extraction_error}</small>}
           {document.pdf_extraction_status === 'failed' && (
             <button disabled={retryExtraction.isPending} onClick={() => retryExtraction.mutate()}>
-              Retry extraction
+              Retry
             </button>
           )}
         </div>
@@ -560,6 +562,7 @@ const PdfPage = memo(function PdfPage({
       pageNumber,
       selectedText: selection.toString().trim(),
       geometry,
+      readerTop: hostRef.current?.closest('.pdf-page-scroll')?.getBoundingClientRect().top ?? 0,
       anchor: {
         left: bounds.left,
         right: bounds.right,

@@ -1,7 +1,7 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, MessageSquareText } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { z } from 'zod'
 import { api, type Document } from '../api'
 import { adoptDocumentInCache } from '../documentCache'
@@ -41,6 +41,7 @@ function WorkspaceChat() {
   const pdfPageNumber = search.document ? location.state.sangamChatContext?.pdfPageNumber : undefined
   const annotationId = search.document ? location.state.sangamChatContext?.annotationId : undefined
   const navigate = useNavigate({ from: '/chat' })
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null)
   const queryClient = useQueryClient()
   const documentQuery = useQuery({
     queryKey: queryKeys.document.detail(search.document),
@@ -89,35 +90,31 @@ function WorkspaceChat() {
   return (
     <section className="workspace-chat-page">
       <header className="workspace-chat-header">
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={search.returnTo ? 'Return to document' : 'Return to workspace'}
-          title={search.returnTo ? 'Return to document' : 'Return to workspace'}
-          onClick={() => void navigate({ href: safeReturnPath(search.returnTo) })}
-        >
-          <ArrowLeft size="var(--icon-control)" />
-        </button>
-        <div>
-          <h1>Workspace chat</h1>
-          <p>
-            {document ? `Asking about ${document.title}` : 'Search, compare, and create across your notes.'}
-          </p>
-        </div>
-        <MessageSquareText size="var(--icon-page)" />
+        {search.returnTo && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Return to document"
+            title="Return to document"
+            onClick={() => void navigate({ href: safeReturnPath(search.returnTo) })}
+          >
+            <ArrowLeft size="var(--icon-control)" />
+          </button>
+        )}
+        <h1>Chat</h1>
+        <div ref={setToolbar} className="workspace-chat-toolbar" />
       </header>
       <div className="workspace-chat-surface">
         {documentQuery.isLoading ||
         historyQuery.isLoading ||
         (Boolean(search.document) && !documentQuery.isFetchedAfterMount) ? (
-          <StateMessage kind="loading" title="Attaching document context" />
+          <StateMessage kind="loading" title="Loading document" />
         ) : documentQuery.isError || (search.document && !document) ? (
           <StateMessage
             kind="error"
-            title="Document context could not be loaded"
-            description="The conversation is paused so a prompt cannot be sent against the wrong document."
+            title="The document could not be loaded"
             action={
-              <button type="button" className="secondary-action" onClick={() => void clearContext()}>
+              <button type="button" onClick={() => void clearContext()}>
                 Continue without document
               </button>
             }
@@ -125,12 +122,11 @@ function WorkspaceChat() {
         ) : !contextIsCurrent ? (
           <StateMessage
             kind="error"
-            title="The document changed before chat opened"
-            description="Return to the document and attach its current revision before sending a prompt."
+            title="The document changed. Open chat from it again."
             action={
               <button
                 type="button"
-                className="secondary-action"
+
                 onClick={() => void navigate({ href: safeReturnPath(search.returnTo) })}
               >
                 Return to document
@@ -138,8 +134,9 @@ function WorkspaceChat() {
             }
           />
         ) : (
-          <Suspense fallback={<StateMessage kind="loading" title="Preparing workspace chat" />}>
+          <Suspense fallback={<StateMessage kind="loading" title="Loading chat" />}>
             <ChatPanel
+              toolbarContainer={toolbar}
               key={`${search.thread ?? ''}:${search.proposal ?? ''}:${search.project ?? ''}:${search.message ?? ''}`}
               initialPrompt={initialPrompt}
               initialThreadId={search.thread}

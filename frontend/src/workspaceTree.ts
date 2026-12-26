@@ -178,7 +178,7 @@ function compareWorkspaceHierarchy(
 }
 
 /**
- * Builds a comparator that sorts siblings Z–A (reverse alphabetical),
+ * Builds a comparator that sorts siblings Z to A (reverse alphabetical),
  * with directories before documents while keeping each subtree contiguous.
  */
 export function buildNameDescSortComparator(): (a: FileTreeSortEntry, b: FileTreeSortEntry) => number {

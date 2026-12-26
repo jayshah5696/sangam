@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
-import { AlertTriangle, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react'
 import type { ChatEffect, ChatEffectsSummary } from '../api'
-import { shortId } from '../chatEffectCopy'
-
-export { shortId }
+const plural = (count: number, one: string) => (count === 1 ? one : `${one}s`)
 
 export function formatAttentionSummary(summary: {
   recovering_active: number
@@ -12,87 +10,69 @@ export function formatAttentionSummary(summary: {
   terminal_failures: number
 }): string {
   const parts: string[] = []
-  if (summary.recovering_active > 0) {
-    parts.push(
-      `${summary.recovering_active} active recovery${summary.recovering_active === 1 ? '' : ' items'}`,
-    )
-  }
-  if (summary.retryable_failures > 0) {
-    parts.push(`${summary.retryable_failures} retry available`)
-  }
-  if (summary.terminal_failures > 0) {
-    parts.push(`${summary.terminal_failures} failed plan${summary.terminal_failures === 1 ? '' : 's'}`)
-  }
-  return parts.join(', ') || 'Pending attention'
+  if (summary.recovering_active > 0)
+    parts.push(`${summary.recovering_active} unfinished ${plural(summary.recovering_active, 'change')}`)
+  if (summary.retryable_failures > 0)
+    parts.push(`${summary.retryable_failures} ${plural(summary.retryable_failures, 'change')} to retry`)
+  if (summary.terminal_failures > 0)
+    parts.push(`${summary.terminal_failures} failed ${plural(summary.terminal_failures, 'change')}`)
+  return parts.join(', ') || 'Needs attention'
 }
 
 type EffectCopy = {
-  /** Names the effect in "<noun> completed" and "<noun> failed". */
+  /** Names the change in "<noun> completed" and "<noun> failed". */
   noun: string
   /** Counts completed effects in the history summary. */
   history: (count: number) => string
   /** What to tell someone when the effect failed for good. */
   failed: string
-  /** What to tell someone when it completed. */
-  completed: string
 }
-
-const plural = (count: number, one: string, many = `${one}s`) => (count === 1 ? one : many)
 
 const EFFECT_COPY = {
   create_document: {
     noun: 'Document creation',
     history: (n) => `${n} ${plural(n, 'document')} created`,
-    failed: 'The document could not be created at that path. Check for collisions or invalid extensions.',
-    completed: 'The document was created and is open in the workspace.',
+    failed: 'Another file may already use that path.',
   },
   publish_document: {
     noun: 'Publication',
     history: (n) => `${n} ${plural(n, 'publication')} completed`,
-    failed: 'The document could not be published at that slug. Check permissions and slug availability.',
-    completed: 'The document is published.',
+    failed: 'Another page may already use that address.',
   },
   apply_workspace_organization_plan: {
-    noun: 'Organization plan',
-    history: (n) => `${n} organization ${plural(n, 'plan')} applied`,
-    failed: 'The workspace changed or the plan was invalid. Inspect current state and prepare a new request.',
-    completed: 'The organization plan was applied successfully.',
+    noun: 'Organizing documents',
+    history: (n) => `${n} organizing ${plural(n, 'plan')} applied`,
+    failed: 'The documents or folders may have changed.',
   },
   update_project: {
     noun: 'Project change',
     history: (n) => `${n} project ${plural(n, 'change')} made`,
-    failed: 'The project or document may have changed. Inspect the project and prepare a new request.',
-    completed: 'The project was updated.',
+    failed: 'The project or document may have changed.',
   },
   update_chat_profile: {
     noun: 'Instruction change',
     history: (n) => `${n} instruction ${plural(n, 'change')} saved`,
-    failed: 'The instructions may have changed. Inspect the saved version and prepare a new request.',
-    completed: 'The instructions were saved for future turns.',
+    failed: 'The instructions may have changed.',
   },
   update_chat_memory: {
     noun: 'Memory change',
     history: (n) => `${n} memory ${plural(n, 'change')} completed`,
-    failed: 'The memory may have changed. Inspect the current version and prepare a new request.',
-    completed: 'The requested memory change was completed.',
+    failed: 'The saved fact may have changed.',
   },
   correct_task_state: {
     noun: 'Task correction',
     history: (n) => `${n} task ${plural(n, 'correction')} saved`,
-    failed: 'The task summary changed. Inspect the current version and prepare a new correction.',
-    completed: 'The task summary was corrected.',
+    failed: 'The task summary may have changed.',
   },
   update_publication: {
     noun: 'Publication change',
     history: (n) => `${n} publication ${plural(n, 'change')} made`,
-    failed: 'The publication may have changed. Read the document again and prepare a new request.',
-    completed: 'The publication was updated.',
+    failed: 'The publication may have changed.',
   },
   annotate_pdf: {
     noun: 'PDF annotation',
     history: (n) => `${n} PDF ${plural(n, 'annotation change')} made`,
-    failed: 'The annotation may have changed. Read the page again and prepare a new request.',
-    completed: 'The PDF annotation was saved.',
+    failed: 'The annotation may have changed.',
   },
 } satisfies Record<ChatEffect['capability_id'], EffectCopy>
 
@@ -114,7 +94,7 @@ export function formatHistorySummary(
   const parts = EFFECT_ORDER.filter((id) => completed[id]).map((id) =>
     EFFECT_COPY[id].history(completed[id] ?? 0),
   )
-  return parts.join(' · ') || 'Recorded history'
+  return parts.join(', ') || 'Past changes'
 }
 
 export function DurableEffectStatus({
@@ -147,14 +127,9 @@ export function DurableEffectStatus({
 
   let failureDetail = ''
   if (failed) {
-    const rawMessage = String(effect.failure?.message ?? 'The effect could not be completed.')
-    failureDetail = retrySafe
-      ? `${rawMessage} This transient failure is safe to retry with the same approved parameters.`
-      : `${rawMessage} ${copy.failed} A new review is required.`
+    const rawMessage = String(effect.failure?.message ?? 'The change could not be made.')
+    failureDetail = retrySafe ? rawMessage : `${rawMessage} ${copy.failed} Ask the AI again.`
   }
-
-  const recorded = `Recorded effect ${shortId(effect.effect_id)}`
-  const completedDetail = effect.status === 'completed' ? `${copy.completed} ${recorded}` : recorded
 
   return (
     <div
@@ -164,22 +139,18 @@ export function DurableEffectStatus({
     >
       <div className="chat-effect-complete-copy">
         <strong>
-          {interrupted ? 'Approved effect ready to resume' : failed ? `${noun} failed` : `${noun} completed`}
+          {interrupted ? 'Approved change did not finish' : failed ? `${noun} failed` : `${noun} completed`}
         </strong>
-        <span>
-          {resumeFailed
-            ? 'Resume failed. The stored operation key makes another attempt safe.'
-            : interrupted
-              ? 'An interrupted effect must be resumed or retried before continuing. The exact approval is stored. Resume with the original operation key.'
-              : failed
-                ? failureDetail
-                : completedDetail}
-        </span>
+        {(resumeFailed || failed) && (
+          <span>
+            {resumeFailed ? 'It did not finish. You can try again; it cannot run twice.' : failureDetail}
+          </span>
+        )}
       </div>
       <div className="chat-effect-complete-actions">
         {canResume && (
           <button type="button" className="secondary-action" disabled={resuming} onClick={onResume}>
-            {resuming ? 'Resuming…' : failed ? 'Retry safely' : 'Resume safely'}
+            {resuming ? 'Working…' : failed ? 'Retry' : 'Continue'}
           </button>
         )}
         {failed && onDismiss && (
@@ -189,8 +160,7 @@ export function DurableEffectStatus({
         )}
         {href && (
           <a className="secondary-action" href={href}>
-            <ExternalLink size="var(--icon-inline)" />
-            Open result
+            Open
           </a>
         )}
       </div>
@@ -255,9 +225,7 @@ export function ChatEffectTray({
     )
     if (unannounced.length > 0) {
       unannounced.forEach((effect) => announcedFailureIdsRef.current.add(effect.effect_id))
-      setAnnouncement(
-        `${unannounced.length} new failed effect${unannounced.length === 1 ? '' : 's'} require attention`,
-      )
+      setAnnouncement(`${unannounced.length} ${plural(unannounced.length, 'change')} failed`)
     }
   }, [attentionEffects])
 
@@ -388,12 +356,12 @@ export function ChatEffectTray({
                 onClick={handleClearResolved}
                 disabled={clearingResolved}
               >
-                {clearingResolved ? 'Clearing…' : 'Clear resolved failures'}
+                {clearingResolved ? 'Dismissing…' : 'Dismiss all'}
               </button>
             )}
           </div>
           {isOpen && (
-            <div className="chat-effect-tray-scroll" role="region" aria-label="Attention effects list">
+            <div className="chat-effect-tray-scroll" role="region" aria-label="Changes that need attention">
               {sortedAttention.map((effect) => (
                 <DurableEffectStatus
                   key={effect.effect_id}
@@ -422,10 +390,7 @@ export function ChatEffectTray({
           }}
         >
           <summary>
-            <span>
-              <strong>{historySummaryText}</strong>
-              <small>Completed effects are collapsed to keep the conversation visible.</small>
-            </span>
+            <span>{historySummaryText}</span>
             <ChevronDown size="var(--icon-inline)" aria-hidden="true" />
           </summary>
           <div>
@@ -445,7 +410,7 @@ export function ChatEffectTray({
                 onClick={onLoadMoreHistory}
                 disabled={loadingHistory}
               >
-                {loadingHistory ? 'Loading…' : 'Load older history'}
+                {loadingHistory ? 'Loading…' : 'Show more'}
               </button>
             )}
           </div>

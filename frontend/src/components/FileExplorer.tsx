@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { z } from 'zod'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import type {
   ContextMenuItem,
   ContextMenuOpenContext,
@@ -9,8 +9,6 @@ import type {
   FileTreeDropResult,
   FileTreeRenameEvent,
   FileTreeRenamingItem,
-  FileTreeRowDecoration,
-  FileTreeRowDecorationContext,
 } from '@pierre/trees'
 import { prepareFileTreeInput } from '@pierre/trees'
 import { FileTree as PierreFileTree, useFileTree } from '@pierre/trees/react'
@@ -66,7 +64,6 @@ type TreeCallbacks = {
   onDropComplete: (event: FileTreeDropResult) => void
   canRename: (item: FileTreeRenamingItem) => boolean
   onRename: (event: FileTreeRenameEvent) => void
-  renderRowDecoration: (context: FileTreeRowDecorationContext) => FileTreeRowDecoration | null
 }
 
 type ExplorerSort = 'modified' | 'name-asc' | 'name-desc'
@@ -85,7 +82,10 @@ export function FileExplorerPanel() {
   const workbench = useWorkbench()
   const sessions = useDocumentSessions()
   const workbenchActions = useWorkbenchActions()
-  const activeDocumentId = findGroup(workbench.root, workbench.activeGroupId)?.activeTabId
+  const showingDocument = useLocation({ select: ({ pathname }) => pathname.startsWith('/documents/') })
+  const activeDocumentId = showingDocument
+    ? findGroup(workbench.root, workbench.activeGroupId)?.activeTabId
+    : undefined
   const documents = useInfiniteQuery({
     queryKey: queryKeys.documents.tree,
     initialPageParam: 0,
@@ -240,7 +240,7 @@ export function FileExplorerPanel() {
     onSuccess: async (result) => {
       if (result.status !== 'completed') {
         const problem = result.items.find((item) => item.status !== 'completed')
-        setError(problem?.message ?? 'The metadata change did not complete.')
+        setError(problem?.message ?? 'The tags and category were not fully updated.')
       } else {
         setError(null)
         setMetadataPickerOpen(false)
@@ -248,7 +248,7 @@ export function FileExplorerPanel() {
       await refresh()
     },
     onError: async (cause) => {
-      setError(writeFailureMessage(cause, 'The selected metadata could not be updated.'))
+      setError(writeFailureMessage(cause, 'The tags and category could not be updated.'))
       await refresh()
     },
   })
@@ -346,20 +346,6 @@ export function FileExplorerPanel() {
         return
       }
     },
-    renderRowDecoration: ({ item }) => {
-      const normalizedPath = workspacePathFromTreePath(item.path)
-      const folder = adapterRef.current.folderByTreePath.get(normalizedPath)
-      if (folder)
-        return {
-          text: ` ${folder.document_count}`,
-          title: `${folder.document_count} documents`,
-        }
-      if (normalizedPath === adapterRef.current.draftsRootPath) {
-        const count = adapterRef.current.draftCount
-        return { text: ` ${count}`, title: `${count} drafts` }
-      }
-      return null
-    },
   }
   const callbacksRef = useRef(callbacks)
   useEffect(() => {
@@ -377,10 +363,6 @@ export function FileExplorerPanel() {
     unsafeCSS: `
       [data-truncate-priority] {
         display: inline;
-      }
-      [data-item-section="decoration"] {
-        flex: 0 0 auto;
-        margin-inline-start: auto;
       }
       [data-item-section="decoration"]:empty {
         display: none;
@@ -410,7 +392,6 @@ export function FileExplorerPanel() {
       onError: (message) => setError(message),
     },
     onSelectionChange: (paths) => callbacksRef.current.onSelectionChange(paths),
-    renderRowDecoration: (context) => callbacksRef.current.renderRowDecoration(context),
   })
 
   useEffect(() => {
@@ -445,6 +426,13 @@ export function FileExplorerPanel() {
     makeScrollFocusable()
     return model.subscribe(makeScrollFocusable)
   }, [model])
+
+  useEffect(() => {
+    if (showingDocument) return
+    suppressOpenRef.current = true
+    for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect()
+    suppressOpenRef.current = false
+  }, [model, showingDocument])
 
   useEffect(() => {
     if (!activeDocumentId) return
@@ -579,7 +567,7 @@ export function FileExplorerPanel() {
   const moveToTrash = (paths: readonly string[]) => {
     const operations = trashOperationsForPaths(paths, adapter)
     if (!operations.length) {
-      setError('Select one or more materialized documents to move to Trash.')
+      setError('Drafts cannot be moved to Trash. Select a document in a folder.')
       return
     }
     if (!window.confirm(`Move ${operations.length} document${operations.length === 1 ? '' : 's'} to Trash?`))
@@ -594,7 +582,7 @@ export function FileExplorerPanel() {
     const renameSelected = () => {
       const path = effectiveSelectedTreePaths.length === 1 ? effectiveSelectedTreePaths[0] : null
       if (path && model.getItem(path)) model.startRenaming(path)
-      else setError('Select one file or folder to rename.')
+      else setError('Select one document or folder to rename.')
     }
     const duplicateSelected = () => {
       const path = effectiveSelectedTreePaths.length === 1 ? effectiveSelectedTreePaths[0] : null
@@ -640,13 +628,14 @@ export function FileExplorerPanel() {
     <div className="sidebar-content file-explorer-panel">
       <div className="sidebar-actions">
         <button
+          aria-label="New document in workspace"
           onClick={() => {
             const initialPath = selectedFolderPath ? `${selectedFolderPath}/` : ''
             setCreateMode({ kind: 'file' })
             setCreatePath(initialPath)
           }}
         >
-          <FilePlus2 size="var(--icon-inline)" /> New file
+          <FilePlus2 size="var(--icon-inline)" /> New document
         </button>
         <button
           aria-label="New folder"
@@ -657,7 +646,22 @@ export function FileExplorerPanel() {
             setCreatePath(initialPath)
           }}
         >
-          <FolderPlus size="var(--icon-page)" />
+          <FolderPlus size="var(--icon-control)" />
+        </button>
+        <button
+          type="button"
+          aria-label={`Sort: ${sortLabel(explorerSort)}. Click to change.`}
+          title={sortLabel(explorerSort)}
+          onClick={() => {
+            const order: ExplorerSort[] = ['modified', 'name-asc', 'name-desc']
+            const next = order[(order.indexOf(explorerSort) + 1) % order.length]!
+            setExplorerSort(next)
+            localStorage.setItem(sortStorageKey, next)
+          }}
+        >
+          {explorerSort === 'modified' && <Clock size="var(--icon-control)" />}
+          {explorerSort === 'name-asc' && <ArrowDownAZ size="var(--icon-control)" />}
+          {explorerSort === 'name-desc' && <ArrowUpZA size="var(--icon-control)" />}
         </button>
       </div>
       {createMode && (
@@ -670,8 +674,7 @@ export function FileExplorerPanel() {
         >
           <input
             autoFocus
-            aria-label={`New ${createMode.kind} path`}
-            title="Workspace-relative path. Edit or remove the folder prefix to create at the workspace root."
+            aria-label={`New ${createMode.kind === 'file' ? 'document' : 'folder'} path`}
             placeholder={createMode.kind === 'file' ? 'notes/note.md' : 'notes/archive'}
             value={createPath}
             onChange={(event) => setCreatePath(event.target.value)}
@@ -685,28 +688,6 @@ export function FileExplorerPanel() {
           <button disabled={create.isPending}>Create</button>
         </form>
       )}
-      <div className="sidebar-section-title">
-        <span>Workspace</span>
-        <span className="explorer-heading-actions">
-          <button
-            className="explorer-sort"
-            type="button"
-            aria-label={`Sort: ${sortLabel(explorerSort)}. Click to change.`}
-            title={sortLabel(explorerSort)}
-            onClick={() => {
-              const order: ExplorerSort[] = ['modified', 'name-asc', 'name-desc']
-              const next = order[(order.indexOf(explorerSort) + 1) % order.length]!
-              setExplorerSort(next)
-              localStorage.setItem(sortStorageKey, next)
-            }}
-          >
-            {explorerSort === 'modified' && <Clock size="var(--icon-detail)" />}
-            {explorerSort === 'name-asc' && <ArrowDownAZ size="var(--icon-detail)" />}
-            {explorerSort === 'name-desc' && <ArrowUpZA size="var(--icon-detail)" />}
-          </button>
-          <small>{documentItems.length}</small>
-        </span>
-      </div>
       {error && (
         <div className="explorer-error" role="alert">
           <span>{error}</span>
@@ -752,12 +733,12 @@ export function FileExplorerPanel() {
       )}
       {documents.isLoading && (
         <p className="sidebar-message" role="status">
-          Loading files…
+          Loading documents…
         </p>
       )}
       {documents.isError && (
         <p className="sidebar-message error-text" role="alert">
-          Files could not be loaded.
+          Documents could not be loaded.
         </p>
       )}
       <div className="pierre-tree-shell">
@@ -794,7 +775,7 @@ export function FileExplorerPanel() {
           disabled={documents.isFetchingNextPage}
           onClick={() => void documents.fetchNextPage()}
         >
-          {documents.isFetchingNextPage ? 'Loading more files…' : 'Load more files'}
+          {documents.isFetchingNextPage ? 'Loading…' : 'Load more documents'}
         </button>
       )}
       {movePickerOpen && (
@@ -1007,18 +988,17 @@ function MetadataDialog({
       >
         <header>
           <div>
-            <p>Workspace metadata</p>
             <h2 id="metadata-dialog-title">
               Edit {targets.length} item{targets.length === 1 ? '' : 's'}
             </h2>
           </div>
-          <button type="button" aria-label="Close metadata dialog" onClick={onCancel}>
+          <button type="button" aria-label="Close tags dialog" onClick={onCancel}>
             <X size="var(--icon-control)" />
           </button>
         </header>
-        <p className="metadata-dialog-note">Selected tags become the exact tag set for every item.</p>
+        <p className="metadata-dialog-note">Saving replaces the current tags on every selected item.</p>
         <fieldset>
-          <legend>Existing tags</legend>
+          <legend>Tags</legend>
           <div className="metadata-tag-list">
             {availableTags.map((tag) => (
               <label key={tag.tag_id}>
@@ -1037,7 +1017,7 @@ function MetadataDialog({
                 {tag.name}
               </label>
             ))}
-            {!availableTags.length && <p>No tags exist yet. Create tags in Workspace settings.</p>}
+            {!availableTags.length && <p>No tags exist yet. Create tags in settings.</p>}
           </div>
         </fieldset>
         <label className="metadata-category-toggle">
@@ -1046,7 +1026,7 @@ function MetadataDialog({
             checked={changeCategory}
             onChange={(event) => setChangeCategory(event.target.checked)}
           />
-          Set one category for every selected item
+          Change category
         </label>
         {changeCategory && (
           <label>
@@ -1064,7 +1044,7 @@ function MetadataDialog({
             Cancel
           </button>
           <button type="submit" disabled={busy || !targets.length}>
-            {busy ? 'Applying…' : 'Apply exact metadata'}
+            {busy ? 'Saving…' : 'Save tags and category'}
           </button>
         </footer>
       </form>
@@ -1110,7 +1090,6 @@ function MoveDestinationDialog({
       >
         <header>
           <div>
-            <p>Workspace organizer</p>
             <h2 id="move-destination-title">
               Move {selectedPaths.length} item{selectedPaths.length === 1 ? '' : 's'}
             </h2>
@@ -1120,7 +1099,7 @@ function MoveDestinationDialog({
           </button>
         </header>
         <label>
-          Find destination
+          Find a folder
           <input
             autoFocus
             type="search"
@@ -1142,7 +1121,7 @@ function MoveDestinationDialog({
               <span>{path || 'Workspace root'}</span>
             </button>
           ))}
-          {!options.length && <p>No matching destination.</p>}
+          {!options.length && <p>No matching folders.</p>}
         </div>
         <footer>
           <button type="button" onClick={onCancel}>
@@ -1251,7 +1230,7 @@ function ExplorerContextMenu({
   const menuItems = folder ? (
     <>
       <button type="button" role="menuitem" onClick={() => run(() => onCreate('file', folder.path))}>
-        <FilePlus2 size="var(--icon-inline)" /> New file
+        <FilePlus2 size="var(--icon-inline)" /> New document
       </button>
       <button type="button" role="menuitem" onClick={() => run(() => onCreate('folder', folder.path))}>
         <FolderPlus size="var(--icon-inline)" /> New folder

@@ -165,7 +165,7 @@ afterEach(() => {
 describe('WorkspaceEvidenceRail', () => {
   it('displays empty message when no evidence is kept in workspace', () => {
     render(<WorkspaceEvidenceRail document={activeDraftDoc} />)
-    expect(screen.getByText(/No evidence kept yet/i)).toBeTruthy()
+    expect(screen.getByText('Select text in a document, then choose Keep as evidence.')).toBeTruthy()
   })
 
   it('renders kept evidence and inserts it into the draft at cursor', async () => {
@@ -204,7 +204,7 @@ describe('WorkspaceEvidenceRail', () => {
 
     render(<WorkspaceEvidenceRail document={activeDraftDoc} />)
 
-    const attachClaimBtn = screen.getByRole('button', { name: /\+ Attach to a claim/i })
+    const attachClaimBtn = screen.getByRole('button', { name: 'Add claim' })
     fireEvent.click(attachClaimBtn)
 
     const claimInput = screen.getByRole('textbox', { name: 'Claim statement' })
@@ -236,7 +236,7 @@ describe('WorkspaceEvidenceRail', () => {
     fireEvent.click(compareBtn)
 
     expect(screen.getByRole('dialog', { name: 'Compare source versions' })).toBeTruthy()
-    expect(screen.getByText(/Pinned revision \(rev-pinn\)/i)).toBeTruthy()
+    expect(screen.getByText('Cited version')).toBeTruthy()
   })
 
   it('compares two kept evidence excerpts side by side', async () => {
@@ -260,12 +260,12 @@ describe('WorkspaceEvidenceRail', () => {
     const compareButtons = screen.getAllByRole('button', { name: 'Compare' })
     fireEvent.click(compareButtons[0]!)
 
-    expect(screen.getByText(/Select another excerpt below to compare side by side/i)).toBeTruthy()
+    expect(screen.getByText('Choose a second passage to compare.')).toBeTruthy()
 
     const remainingCompareButtons = screen.getAllByRole('button', { name: 'Compare' })
     fireEvent.click(remainingCompareButtons[1]!)
 
-    const dialog = screen.getByRole('dialog', { name: 'Compare evidence excerpts' })
+    const dialog = screen.getByRole('dialog', { name: 'Compare passages' })
     expect(dialog).toBeTruthy()
     expect(within(dialog).getByText('Passage from paper A.')).toBeTruthy()
     expect(within(dialog).getByText('Passage from paper B.')).toBeTruthy()
@@ -285,7 +285,7 @@ describe('WorkspaceEvidenceRail', () => {
 
     render(<WorkspaceEvidenceRail document={activeDraftDoc} />)
     fireEvent.click(screen.getByRole('button', { name: 'Compare source versions' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Update to current head revision' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cite the current version' }))
 
     expect(await screen.findByText('QuotaExceededError')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: 'Compare source versions' })).toBeTruthy()

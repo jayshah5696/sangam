@@ -167,7 +167,7 @@ describe('turn context', () => {
 })
 
 describe('turn state', () => {
-  const working = () => screen.queryByText('Agent is working')
+  const working = () => screen.queryByText('The AI is working')
 
   async function sendTurn() {
     const api = state.options?.api

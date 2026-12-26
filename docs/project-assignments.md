@@ -66,12 +66,12 @@ attempt counts toward the elapsed-time budget.
 
 ## Recover a stale proposal
 
-When a proposal in **Review changes** becomes stale because the target document
+When a suggested edit in **Review** becomes stale because the target document
 changed, its warning panel offers two steps:
 
-1. **Compare edits:** Diff the proposal's base revision against the current
-   document.
-2. **Request a revision -> Generate fresh candidate:** Starts a durable
+1. **Show document changes:** Compares the version the edit was based on with the
+   current document.
+2. **Request changes -> Create another suggestion:** Starts a durable
    assignment using the current target revision, your exact reviewed wording,
    your feedback, and the original cited sources.
 
@@ -99,8 +99,8 @@ recorded at your last visit.
   to review.
 
 **Resume draft** restores the project's saved workbench layout, source pages,
-and attached conversation. Use **Snapshot current layout** from the project
-view to update that layout. Return briefings rely on recorded revisions
+and attached conversation. Use **Save open tabs for resuming** in the project
+menu to update that layout. Return briefings rely on recorded revisions
 and events, never on generated summaries.
 
 ## API and verification

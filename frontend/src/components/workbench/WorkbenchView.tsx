@@ -9,6 +9,7 @@ import {
   ListTree,
   MessageSquare,
   MessageSquareText,
+  LayoutPanelLeft,
   MoreHorizontal,
   NotebookTabs,
   PanelRightClose,
@@ -245,8 +246,7 @@ function EditorGroupView({ group }: { group: GroupNode }) {
             />
           ) : (
             <div className="empty-editor-group">
-              <strong>Empty group</strong>
-              <p>Open a file from the explorer or close this group.</p>
+              <p>Open a document from the sidebar.</p>
             </div>
           )}
         </EditorGroupErrorBoundary>
@@ -332,11 +332,78 @@ function GroupInspector({ documentId }: { documentId: string }) {
     }
     return (
       <aside className="right-rail" aria-label="Collapsed inspector tools">
-        <ActionMenu
-          label="Workspace layouts"
-          icon={<MoreHorizontal size="var(--icon-control)" />}
-          className="workspace-layout-trigger"
+        <button
+          className="icon-button"
+          aria-label="Open document inspector"
+          data-tooltip="Show panel"
+          onClick={() => openToTab(preferences.rightTab)}
         >
+          <PanelRightOpen size="var(--icon-control)" />
+        </button>
+        <div className="right-rail-group">
+          <button
+            className="icon-button"
+            aria-label="Document properties"
+            data-tooltip="Properties"
+            onClick={() => openToTab('properties')}
+          >
+            <SlidersHorizontal size="var(--icon-control)" />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="Document research"
+            data-tooltip="Research"
+            onClick={() => openToTab('research')}
+          >
+            <NotebookTabs size="var(--icon-control)" />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="Document outline"
+            data-tooltip="Outline"
+            onClick={() => openToTab('outline')}
+          >
+            <ListTree size="var(--icon-control)" />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="Document history"
+            data-tooltip="History"
+            onClick={() => openToTab('history')}
+          >
+            <History size="var(--icon-control)" />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="Document comments"
+            data-tooltip="Comments"
+            onClick={() => openToTab('comments')}
+          >
+            <MessageSquareText size="var(--icon-control)" />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="Ask about this document"
+            data-tooltip="Chat"
+            onClick={() => {
+              if (!isNarrow) {
+                openToTab('chat')
+                return
+              }
+              void navigate({
+                to: '/chat',
+                search: {
+                  document: document.document_id,
+                  revision: document.current_revision_id,
+                  returnTo: `/documents/${document.document_id}`,
+                },
+              })
+            }}
+          >
+            <MessageSquare size="var(--icon-control)" />
+          </button>
+        </div>
+        <ActionMenu label="Workspace layouts" icon={<LayoutPanelLeft size="var(--icon-control)" />}>
           {(close) =>
             workspaceLayoutPresets.map((preset) => (
               <button
@@ -350,81 +417,11 @@ function GroupInspector({ documentId }: { documentId: string }) {
                   close()
                 }}
               >
-                <strong>{preset.label}</strong>
-                <small>{preset.description}</small>
+                {preset.label}
               </button>
             ))
           }
         </ActionMenu>
-        <button
-          className="icon-button"
-          aria-label="Open document inspector"
-          data-tooltip="Open document inspector"
-          onClick={() => openToTab(preferences.rightTab)}
-        >
-          <PanelRightOpen size="var(--icon-control)" />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="Document properties"
-          data-tooltip="Document properties"
-          onClick={() => openToTab('properties')}
-        >
-          <SlidersHorizontal size="var(--icon-control)" />
-        </button>
-        <button
-          className="icon-button"
-          aria-label={document.content_type === 'application/pdf' ? 'PDF research' : 'Workspace evidence'}
-          data-tooltip={document.content_type === 'application/pdf' ? 'PDF research' : 'Workspace evidence'}
-          onClick={() => openToTab('research')}
-        >
-          <NotebookTabs size="var(--icon-control)" />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="Document outline"
-          data-tooltip="Document outline"
-          onClick={() => openToTab('outline')}
-        >
-          <ListTree size="var(--icon-control)" />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="Revision history"
-          data-tooltip="Revision history"
-          onClick={() => openToTab('history')}
-        >
-          <History size="var(--icon-control)" />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="Document comments"
-          data-tooltip="Document comments"
-          onClick={() => openToTab('comments')}
-        >
-          <MessageSquareText size="var(--icon-control)" />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="Ask about this document"
-          data-tooltip="Ask about this document"
-          onClick={() => {
-            if (!isNarrow) {
-              openToTab('chat')
-              return
-            }
-            void navigate({
-              to: '/chat',
-              search: {
-                document: document.document_id,
-                revision: document.current_revision_id,
-                returnTo: `/documents/${document.document_id}`,
-              },
-            })
-          }}
-        >
-          <MessageSquare size="var(--icon-control)" />
-        </button>
       </aside>
     )
   }
@@ -518,7 +515,7 @@ function TabStrip({
         ))}
       </div>
       <ActionMenu
-        label="Editor group actions"
+        label="Tab actions"
         icon={<MoreHorizontal size="var(--icon-control)" />}
         className="tab-actions-trigger"
       >
@@ -578,7 +575,7 @@ function TabStrip({
                   close()
                 }}
               >
-                <PanelRightClose size="var(--icon-inline)" /> Close editor group
+                <PanelRightClose size="var(--icon-inline)" /> Close pane
               </ActionMenuItem>
             )}
           </>
@@ -663,15 +660,15 @@ function DocumentLoader({
     return (
       <StateMessage
         kind="error"
-        title="Document could not be opened"
-        description="The saved tab may refer to another workspace, or the document may have been removed."
+        title="This document could not be opened"
+        description="It may have been deleted."
         action={
           <div className="state-actions">
             <button type="button" onClick={() => void documentQuery.refetch()}>
               Retry
             </button>
             <button type="button" className="secondary-action" onClick={onDeleted}>
-              Close stale tab
+              Close tab
             </button>
           </div>
         }
@@ -732,8 +729,8 @@ function MobileSurfaceTabItem({
   const doc = docQuery.data
   const isPdf = doc?.content_type === 'application/pdf'
   const isDraft = !isPdf && (doc?.path?.startsWith('drafts/') || !doc?.path?.startsWith('sources/'))
-  const roleLabel = isPdf ? 'Source' : isDraft ? 'Draft' : `Surface ${index + 1}`
-  const title = doc?.title || doc?.path || `Surface ${index + 1}`
+  const roleLabel = isPdf ? 'Source' : isDraft ? 'Draft' : `Pane ${index + 1}`
+  const title = doc?.title || doc?.path || `Pane ${index + 1}`
 
   const handleClick = async (restoreFocus: boolean) => {
     workbench.setActiveGroup(group.id)
@@ -763,7 +760,7 @@ function MobileSurfaceTabItem({
       ) : (
         <FileText size="var(--icon-detail)" aria-hidden="true" />
       )}
-      <span className="mobile-surface-role">{roleLabel}:</span>
+      <span className="mobile-surface-role">{roleLabel}</span>
       <span className="mobile-surface-title">{title}</span>
     </button>
   )

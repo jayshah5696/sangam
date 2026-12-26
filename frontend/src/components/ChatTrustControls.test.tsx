@@ -54,17 +54,19 @@ describe('chat trust controls', () => {
         onCancel={onCancel}
       />,
     )
-    expect(screen.getByText('No publication is created unless you approve this exact request.')).toBeTruthy()
+    expect(screen.getByRole('alertdialog', { name: 'Publish “Release notes”?' })).toBeTruthy()
     expect(onApprove).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onCancel).toHaveBeenCalledOnce()
     expect(onApprove).not.toHaveBeenCalled()
   })
 
-  it('labels whole-workspace chat when no document is pinned', () => {
-    render(<ChatContextBanner document={null} selectedText="" />)
-    expect(screen.getByText('Whole workspace')).toBeTruthy()
-    expect(screen.getByText('No document pinned')).toBeTruthy()
+  it('names the document in use and lets the user remove it', () => {
+    const onClear = vi.fn()
+    render(<ChatContextBanner document={{ title: 'Release notes' }} onClear={onClear} />)
+    expect(screen.getByText('About Release notes')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove document context' }))
+    expect(onClear).toHaveBeenCalledOnce()
   })
 
   it('shows when the current head differs from a pinned citation', () => {
@@ -79,8 +81,6 @@ describe('chat trust controls', () => {
         onClose={vi.fn()}
       />,
     )
-    expect(screen.getByText('Source changed since the answer')).toBeTruthy()
-    expect(screen.getByText(/PDF page 8/)).toBeTruthy()
-    expect(screen.getByText(/annotation note-3/)).toBeTruthy()
+    expect(screen.getByText('This source changed after the answer.')).toBeTruthy()
   })
 })

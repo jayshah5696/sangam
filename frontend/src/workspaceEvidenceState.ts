@@ -75,7 +75,7 @@ export type EvidenceRevisionResult =
   { status: 'remapped' } | { status: 'passage-not-found' } | { status: 'evidence-not-found' }
 
 export const EVIDENCE_STAYS_PINNED_MESSAGE =
-  'The passage is not in the new revision, so the evidence excerpt stays pinned to the old revision.'
+  'This passage is not in the new version. The evidence still shows the old version.'
 
 export const workspaceEvidenceStore = {
   getEvidence: readItems,

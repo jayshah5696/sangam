@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Copy, ExternalLink, Filter, Plus, X } from 'lucide-react'
-import { type ClaimClassification, type EvidenceItem, shortRevision } from '../../evidenceCitation'
+import { type ClaimClassification, type EvidenceItem } from '../../evidenceCitation'
 import { ModalDialog } from '../ui/ModalDialog'
 import { StateMessage } from '../ui/StateMessage'
 
@@ -74,23 +73,6 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
     return map
   }, [evidence])
 
-  const statusCounts = useMemo(() => {
-    const counts = {
-      Supports: 0,
-      Challenges: 0,
-      'Not checked': 0,
-      Assumption: 0,
-      'No evidence': 0,
-    } satisfies Record<ClaimClassification, number>
-    for (const item of evidence) {
-      const status = item.claimClassification ?? 'Supports'
-      if (status in counts) {
-        counts[status]++
-      }
-    }
-    return counts
-  }, [evidence])
-
   const handleAddClaim = (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = newClaimInput.trim()
@@ -148,36 +130,23 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
     <div className="claim-matrix-view" aria-label="Claim-versus-source matrix">
       <div className="claim-matrix-toolbar">
         <div className="claim-matrix-search">
-          <Filter size="var(--icon-detail)" />
           <input
-            type="text"
-            placeholder="Filter claims or sources..."
+            type="search"
+            placeholder="Filter claims"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            aria-label="Filter claims or sources"
+            aria-label="Filter claims"
           />
-          {filterQuery && (
-            <button
-              type="button"
-              className="icon-button-sm"
-              onClick={() => setFilterQuery('')}
-              aria-label="Clear filter"
-            >
-              <X size="var(--icon-detail)" />
-            </button>
-          )}
         </div>
 
         <button
           type="button"
-          className="claim-matrix-export-btn"
+          className="quiet-action"
           onClick={() => void handleCopyMarkdown()}
           disabled={claims.length === 0 || sources.length === 0}
-          title="Copy GFM matrix table to clipboard"
-          aria-label="Copy markdown matrix"
+          aria-label="Copy table as Markdown"
         >
-          {copied ? <Check size="var(--icon-detail)" /> : <Copy size="var(--icon-detail)" />}
-          <span>{copied ? 'Copied!' : 'Copy table'}</span>
+          {copied ? 'Copied' : 'Copy table'}
         </button>
       </div>
 
@@ -186,55 +155,40 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
           <StateMessage
             compact
             kind="error"
-            title="Clipboard access failed"
-            description="Select the table text below and copy it by hand."
+            title="The table could not be copied"
+            description="Select the text below and copy it."
           />
           <textarea
             readOnly
             rows={6}
-            aria-label="Markdown matrix table"
+            aria-label="Table as Markdown"
             value={copyFallback}
             onFocus={(event) => event.currentTarget.select()}
           />
         </div>
       )}
 
-      <div className="claim-matrix-stats" aria-label="Claim stance counts">
-        <span className="stat-pill status-supports">Supports: {statusCounts.Supports}</span>
-        <span className="stat-pill status-challenges">Challenges: {statusCounts.Challenges}</span>
-        <span className="stat-pill status-assumption">Assumption: {statusCounts.Assumption}</span>
-        <span className="stat-pill status-no-evidence">No evidence: {statusCounts['No evidence']}</span>
-      </div>
-
       <form className="claim-matrix-add-form" onSubmit={handleAddClaim}>
         <input
           type="text"
-          placeholder="Add a new claim to evaluate..."
+          placeholder="New claim"
           value={newClaimInput}
           onChange={(e) => setNewClaimInput(e.target.value)}
-          aria-label="New claim text"
+          aria-label="New claim"
         />
-        <button
-          type="submit"
-          className="claim-matrix-add-btn"
-          disabled={!newClaimInput.trim()}
-          aria-label="Add claim"
-        >
-          <Plus size="var(--icon-detail)" />
-          <span>Add claim</span>
+        <button type="submit" className="secondary-action" disabled={!newClaimInput.trim()}>
+          Add claim
         </button>
       </form>
 
       {sources.length === 0 ? (
-        <div className="claim-matrix-empty" role="status">
-          <p>No sources found in kept evidence.</p>
-          <small>Keep excerpts from workspace documents or PDFs to build the matrix.</small>
-        </div>
+        <p className="inspector-empty" role="status">
+          Select text in a document, then choose Keep as evidence.
+        </p>
       ) : filteredClaims.length === 0 ? (
-        <div className="claim-matrix-empty" role="status">
-          <p>No claims match the filter or none have been added yet.</p>
-          <small>Assign a claim to an evidence excerpt or add one above.</small>
-        </div>
+        <p className="inspector-empty" role="status">
+          {filterQuery.trim() ? 'No matching claims.' : 'Add a claim to start.'}
+        </p>
       ) : (
         <div className="claim-matrix-table-wrap">
           <table className="claim-matrix-table" aria-label="Claims and supporting sources">
@@ -244,7 +198,7 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
                   Claim
                 </th>
                 {sources.map((src) => (
-                  <th key={src.documentId} scope="col" className="matrix-th-source" title={src.title}>
+                  <th key={src.documentId} scope="col" title={src.title}>
                     <span className="source-header-title">{src.title}</span>
                   </th>
                 ))}
@@ -253,28 +207,24 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
             <tbody>
               {filteredClaims.map((claim) => (
                 <tr key={claim}>
-                  <td className="matrix-td-claim">
-                    <strong>{claim}</strong>
-                  </td>
+                  <td className="matrix-td-claim">{claim}</td>
                   {sources.map((src) => {
                     const item = cellMap.get(`${claim}:${src.documentId}`)
                     const classification: ClaimClassification = item?.claimClassification ?? 'Not checked'
                     return (
-                      <td key={src.documentId} className="matrix-td-cell">
+                      <td key={src.documentId}>
                         {item ? (
                           <button
                             type="button"
                             className={`claim-cell-badge ${getBadgeClass(classification)}`}
                             onClick={() => setActiveCellItem(item)}
-                            title={`Click to inspect passage (${classification})`}
+                            title="Show passage"
                             aria-label={`Claim: ${claim}, Source: ${src.title}, Status: ${classification}`}
                           >
                             {classification}
                           </button>
                         ) : (
-                          <span className="claim-cell-empty" title="Not checked for this source">
-                            Not checked
-                          </span>
+                          <span className="claim-cell-empty">Not checked</span>
                         )}
                       </td>
                     )
@@ -289,78 +239,70 @@ export function ClaimMatrixView({ evidence, onOpenPassage, onUpdateClassificatio
       {activeCellItem && (
         <ModalDialog
           onClose={() => setActiveCellItem(null)}
-          title="Evidence & Stance Details"
+          title="Claim and passage"
           className="claim-matrix-dialog"
         >
           <div className="claim-cell-modal-content">
             <div className="claim-modal-row">
               <span className="claim-modal-label">Claim</span>
-              <p className="claim-modal-claim-text">{activeCellItem.claim || 'Unlabeled claim'}</p>
+              <p>{activeCellItem.claim}</p>
             </div>
 
             <div className="claim-modal-row">
               <span className="claim-modal-label">Source</span>
-              <p className="claim-modal-source-meta">
-                <strong>{activeCellItem.sourceTitle}</strong>
-                {activeCellItem.pageNumber ? (
-                  <span> (p. {activeCellItem.pageNumber})</span>
-                ) : activeCellItem.pinnedRevisionId ? (
-                  <span> (rev. {shortRevision(activeCellItem.pinnedRevisionId)})</span>
-                ) : null}
+              <p>
+                {activeCellItem.sourceTitle}
+                {activeCellItem.pageNumber ? `, page ${activeCellItem.pageNumber}` : null}
               </p>
             </div>
 
             <div className="claim-modal-row">
-              <span className="claim-modal-label">Classification stance</span>
-              <div
-                className="claim-stance-selector"
-                role="radiogroup"
-                aria-label="Change classification stance"
+              <label className="claim-modal-label" htmlFor="claim-status">
+                Status
+              </label>
+              <select
+                id="claim-status"
+                value={activeCellItem.claimClassification ?? 'Supports'}
+                onChange={(event) => {
+                  const status = CLASSIFICATIONS.find((candidate) => candidate === event.target.value)
+                  if (!status) return
+                  onUpdateClassification(activeCellItem.id, status)
+                  setActiveCellItem((prev) => (prev ? { ...prev, claimClassification: status } : null))
+                }}
               >
                 {CLASSIFICATIONS.map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    className={`stance-btn ${getBadgeClass(status)} ${
-                      (activeCellItem.claimClassification ?? 'Supports') === status ? 'active' : ''
-                    }`}
-                    onClick={() => {
-                      onUpdateClassification(activeCellItem.id, status)
-                      setActiveCellItem((prev) => (prev ? { ...prev, claimClassification: status } : null))
-                    }}
-                  >
+                  <option key={status} value={status}>
                     {status}
-                  </button>
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
 
             <div className="claim-modal-row">
-              <span className="claim-modal-label">Verbatim passage excerpt</span>
+              <span className="claim-modal-label">Passage</span>
               <blockquote className="claim-modal-passage">{activeCellItem.selectedText}</blockquote>
             </div>
 
             {activeCellItem.note && (
               <div className="claim-modal-row">
-                <span className="claim-modal-label">Context note</span>
-                <p className="claim-modal-note">{activeCellItem.note}</p>
+                <span className="claim-modal-label">Note</span>
+                <p>{activeCellItem.note}</p>
               </div>
             )}
 
-            <div className="claim-modal-actions">
+            <div className="dialog-actions">
+              <button type="button" className="secondary-action" onClick={() => setActiveCellItem(null)}>
+                Close
+              </button>
               <button
                 type="button"
-                className="claim-modal-open-btn"
+                className="primary-button"
                 onClick={() => {
                   onOpenPassage(activeCellItem)
                   setActiveCellItem(null)
                 }}
               >
-                <ExternalLink size="var(--icon-detail)" />
-                <span>Open passage in source</span>
-              </button>
-              <button type="button" className="claim-modal-close-btn" onClick={() => setActiveCellItem(null)}>
-                Done
+                Open passage
               </button>
             </div>
           </div>

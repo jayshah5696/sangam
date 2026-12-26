@@ -10,7 +10,7 @@ import {
 } from './chatEffectCopy'
 
 describe('organization plan copy', () => {
-  it('shows the revision a restore starts from and the one it restores', () => {
+  it('shows the version a restore brings back', () => {
     const operation: OrganizationOperation = {
       kind: 'restore_document',
       document_id: 'doc-aaaa-bbbb-cccc',
@@ -18,8 +18,7 @@ describe('organization plan copy', () => {
       revision_id: 'rev-earlier-0009',
     }
     expect(organizationOperationTitle(operation)).toBe('Restore document doc-aaaa…cccc')
-    expect(organizationOperationDetail(operation)).toContain('rev-earl…0009')
-    expect(organizationOperationDetail(operation)).toContain('rev-curr…0001')
+    expect(organizationOperationDetail(operation)).toEqual(['Brings back version rev-earl…0009'])
   })
 
   it('names the copy a duplicate will create, including when it is an unsaved draft', () => {
@@ -31,9 +30,8 @@ describe('organization plan copy', () => {
       destination_path: 'notes/copy.md',
     }
     const draft: OrganizationOperation = { ...titled, title: null, destination_path: null }
-    expect(organizationOperationDetail(titled)).toContain('notes/copy.md')
-    expect(organizationOperationDetail(titled)).toContain('Copy of notes')
-    expect(organizationOperationDetail(draft)).toContain('unsaved draft')
+    expect(organizationOperationDetail(titled)).toEqual(['To notes/copy.md', 'Titled "Copy of notes"'])
+    expect(organizationOperationDetail(draft)).toEqual(['To an unsaved draft'])
   })
 })
 
@@ -63,22 +61,22 @@ describe('project change review', () => {
     })
     if (!add) throw new Error('add_document should parse')
     expect(projectChangeTitle(add)).toBe('Add document doc-aaaa…cccc to project project-…bbbb')
-    expect(projectChangeDetail(add)).toBe('Role draft · pinned to page 4 · note: Start here')
+    expect(projectChangeDetail(add)).toEqual(['Role: draft', 'Page 4', 'Note: Start here'])
 
     const create = parseProjectChange({
       change: { kind: 'create_project', name: 'Atlas', description: 'Q4 review', create_brief: false },
     })
     if (!create) throw new Error('create_project should parse')
     expect(projectChangeTitle(create)).toBe('Create project "Atlas"')
-    expect(projectChangeDetail(create)).toBe('Q4 review · without a purpose brief')
+    expect(projectChangeDetail(create)).toEqual(['Q4 review', 'No brief'])
   })
 })
 
 describe('plan operation copy for tags', () => {
-  it('names the tag and its color, and says nothing is applied yet', () => {
+  it('names the tag and its color', () => {
     const operation: OrganizationOperation = { kind: 'create_tag', name: 'Legal', color: '#527ea3' }
     expect(organizationOperationTitle(operation)).toBe('Create tag "Legal"')
-    expect(organizationOperationDetail(operation)).toBe('Color #527ea3 · not applied to anything yet')
+    expect(organizationOperationDetail(operation)).toEqual(['Color #527ea3'])
   })
 })
 
@@ -107,7 +105,7 @@ function effectWith(capabilityId: ChatEffect['capability_id'], preview: ChatEffe
 
 describe('effect review copy', () => {
   it('describes every project change the server can request', () => {
-    const cases: Array<[ChatEffect['preview'], string, string]> = [
+    const cases: Array<[ChatEffect['preview'], string, string[], string]> = [
       [
         {
           change: {
@@ -118,7 +116,8 @@ describe('effect review copy', () => {
           },
         },
         'Update project project-…bbbb',
-        'Name "After" · purpose "Why"',
+        ['Name: After', 'Purpose: Why'],
+        'Update project',
       ],
       [
         {
@@ -131,12 +130,14 @@ describe('effect review copy', () => {
           },
         },
         'Change document doc-aaaa…cccc in project project-…bbbb',
-        'Role draft · pinned to page 2',
+        ['Role: draft', 'Page 2'],
+        'Change document',
       ],
       [
         { change: { kind: 'add_thread', project_id: 'project-aaaa-bbbb', thread_id: 'thread-aaaa-bbbb' } },
-        'Attach conversation thread-a…bbbb to project project-…bbbb',
-        'The conversation appears in the project; it is not changed',
+        'Add chat thread-a…bbbb to project project-…bbbb',
+        [],
+        'Add chat',
       ],
       [
         {
@@ -146,17 +147,18 @@ describe('effect review copy', () => {
             annotation_id: 'annot-aaaa-bbbb',
           },
         },
-        'Detach annotation annot-aa…bbbb from project project-…bbbb',
-        'Membership only; the annotation itself is not changed',
+        'Remove annotation annot-aa…bbbb from project project-…bbbb',
+        ['The annotation itself is kept.'],
+        'Remove annotation',
       ],
     ]
-    for (const [preview, title, detail] of cases) {
+    for (const [preview, title, detail, approveLabel] of cases) {
       const review = describeEffectReview(effectWith('update_project', preview))
-      expect(review).toMatchObject({ title, detail, approveLabel: 'Approve project change' })
+      expect(review).toMatchObject({ title, detail, approveLabel })
     }
   })
 
-  it('describes publication changes with the version the reviewer is approving', () => {
+  it('describes publication changes in terms of what readers can open', () => {
     const withdraw = describeEffectReview(
       effectWith('update_publication', {
         change: { kind: 'unpublish', publication_id: 'pub-aaaa-bbbb-cccc', expected_version: 3 },
@@ -174,14 +176,14 @@ describe('effect review copy', () => {
       }),
     )
     expect(withdraw).toMatchObject({
-      title: 'Withdraw publication pub-aaaa…cccc',
-      detail: 'Readers lose access at once · publication version 3',
-      approveLabel: 'Approve withdrawal',
+      title: 'Unpublish pub-aaaa…cccc',
+      detail: ['Readers lose access immediately.'],
+      approveLabel: 'Unpublish',
     })
     expect(change).toMatchObject({
       title: 'Change publication pub-aaaa…cccc',
-      detail: 'Slug new-slug · access private · publication version 3',
-      approveLabel: 'Approve publication change',
+      detail: ['Address: /p/new-slug', 'Who can open it: Only me'],
+      approveLabel: 'Change publication',
     })
   })
 
@@ -199,7 +201,7 @@ describe('effect review copy', () => {
       }),
     )
     expect(add?.title).toBe('Add a page note to page 4 of document doc-aaaa…cccc')
-    expect(add?.detail).toBe(`${'x'.repeat(160)}…`)
+    expect(add?.detail).toEqual([`${'x'.repeat(160)}…`])
     const remove = describeEffectReview(
       effectWith('annotate_pdf', {
         change: { kind: 'delete', annotation_id: 'annot-aaaa-bbbb', expected_version: 2 },
@@ -207,9 +209,19 @@ describe('effect review copy', () => {
     )
     expect(remove).toMatchObject({
       title: 'Delete annotation annot-aa…bbbb',
-      detail: 'annotation version 2',
-      approveLabel: 'Approve annotation change',
+      detail: [],
+      approveLabel: 'Delete annotation',
     })
+  })
+
+  it('uses the names it is given in place of IDs', () => {
+    const review = describeEffectReview(
+      effectWith('update_publication', {
+        change: { kind: 'unpublish', publication_id: 'pub-aaaa-bbbb-cccc', expected_version: 3 },
+      }),
+      new Map([['pub-aaaa-bbbb-cccc', 'Release notes']]),
+    )
+    expect(review?.title).toBe('Unpublish Release notes')
   })
 
   it('has nothing to say about an effect it does not own, or a malformed preview', () => {

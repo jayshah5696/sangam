@@ -1,11 +1,15 @@
 import { useId } from 'react'
-import { ChevronDown, FolderInput } from 'lucide-react'
 import type { ChatEffect, OrganizationOperation } from '../../api'
-import { organizationOperationDetail, organizationOperationTitle } from '../../chatEffectCopy'
+import {
+  organizationOperationDetail,
+  organizationOperationTitle,
+  type ResourceNames,
+} from '../../chatEffectCopy'
 
 export function OrganizationPlanConfirmation({
   effect,
   operations,
+  names,
   pending,
   error,
   onApprove,
@@ -13,6 +17,7 @@ export function OrganizationPlanConfirmation({
 }: {
   effect: ChatEffect
   operations: OrganizationOperation[]
+  names?: ResourceNames
   pending: boolean
   error: boolean
   onApprove: () => void
@@ -30,39 +35,37 @@ export function OrganizationPlanConfirmation({
       aria-labelledby={titleId}
     >
       <header>
-        <p className="section-label">Workspace effect</p>
         <h3 id={titleId}>
-          Review {operations.length} organization change{operations.length === 1 ? '' : 's'}
+          Apply {operations.length} change{operations.length === 1 ? '' : 's'}?
         </h3>
-        <p>
-          Requested by {effect.requested_by} · expires at {expires}
-        </p>
+        <p className="page-row-meta">Expires at {expires}</p>
       </header>
       <details open={operations.length <= 6}>
-        <summary>
-          <FolderInput size="var(--icon-inline)" /> Inspect exact plan
-          <ChevronDown size="var(--icon-inline)" />
-        </summary>
+        <summary>Changes</summary>
         <ol className="organization-plan-operations">
           {operations.map((operation, index) => (
             <li key={`${operation.kind}-${index}`}>
-              <strong>{organizationOperationTitle(operation)}</strong>
-              <span>{organizationOperationDetail(operation)}</span>
+              {organizationOperationTitle(operation, names)}
+              <div className="page-row-meta">
+                {organizationOperationDetail(operation, names).map((fact) => (
+                  <span key={fact}>{fact}</span>
+                ))}
+              </div>
             </li>
           ))}
         </ol>
       </details>
       {error && (
         <p className="error-text" role="alert">
-          The decision could not be completed. Refresh the plan before trying again.
+          Your decision could not be saved. Try again.
         </p>
       )}
       <div className="chat-effect-actions">
-        <button type="button" className="secondary-action" disabled={pending} onClick={onCancel}>
-          Cancel task
-        </button>
         <button autoFocus type="button" className="primary-button" disabled={pending} onClick={onApprove}>
-          {pending ? 'Applying…' : 'Approve exact plan'}
+          {pending ? 'Applying…' : `Apply ${operations.length} change${operations.length === 1 ? '' : 's'}`}
+        </button>
+        <button type="button" disabled={pending} onClick={onCancel}>
+          Cancel
         </button>
       </div>
     </section>

@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Trash2, AlertTriangle, Terminal, Sparkles, Check } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import { MoreHorizontal } from 'lucide-react'
 import { api, writeFailureMessage, type SkillSummary } from '../api'
+import { ActionMenu, ActionMenuItem } from './ActionMenu'
 import { StateMessage } from './ui/StateMessage'
 import { queryKeys } from '../queryKeys'
 
@@ -21,9 +23,7 @@ export function ChatSkills({ projectId }: { projectId?: string }) {
       setErrorMessage(null)
       await queryClient.invalidateQueries({ queryKey: queryKeys.chat.skillsRoot })
     },
-    onError: (error) => {
-      setErrorMessage(writeFailureMessage(error, 'Could not unregister skill.'))
-    },
+    onError: (error) => setErrorMessage(writeFailureMessage(error, 'The skill could not be removed.')),
   })
 
   const copySlashCommand = async (name: string) => {
@@ -37,124 +37,87 @@ export function ChatSkills({ projectId }: { projectId?: string }) {
     }
   }
 
+  if (skillsQuery.isPending) return <StateMessage compact kind="loading" title="Loading skills" />
+  if (skillsQuery.isError) {
+    return (
+      <StateMessage
+        compact
+        kind="error"
+        title="Skills could not be loaded"
+        action={<button onClick={() => void skillsQuery.refetch()}>Retry</button>}
+      />
+    )
+  }
   return (
-    <div className="chat-skills-panel">
-      <div className="chat-skills-header-intro">
-        <p>
-          Skills are reusable user-authored procedures defined in Markdown documents starting with standard
-          YAML frontmatter (<code>name</code> and <code>description</code>).
-        </p>
-        <p>
-          When a skill description matches your request, or when you explicitly type <code>/skill-name</code>{' '}
-          in chat, the assistant loads its exact procedure and pinned resources.
-        </p>
-      </div>
-
+    <>
       {errorMessage && (
+        <p className="error-text" role="alert">
+          {errorMessage}
+        </p>
+      )}
+      {skillsQuery.data.length === 0 ? (
         <StateMessage
           compact
-          kind="error"
-          title={errorMessage}
-          action={
-            <button className="secondary-action" onClick={() => setErrorMessage(null)}>
-              Dismiss
-            </button>
-          }
+          kind="empty"
+          title="No chat skills yet"
+          description="Open a Markdown document that starts with a name and description. Then register it in its properties."
         />
-      )}
-
-      {skillsQuery.isPending ? (
-        <StateMessage compact kind="loading" title="Loading registered skills" />
-      ) : skillsQuery.isError ? (
-        <StateMessage compact kind="error" title="Could not load skills" />
-      ) : !skillsQuery.data || skillsQuery.data.length === 0 ? (
-        <div className="empty-skills-notice">
-          <Sparkles size="var(--icon-page)" className="empty-skills-icon" />
-          <p>
-            <strong>No chat skills registered yet</strong>
-          </p>
-          <p className="dimmed">
-            To register a skill, create a Markdown document starting with YAML frontmatter, then click
-            &ldquo;Register as chat skill&rdquo; in the document properties panel.
-          </p>
-        </div>
       ) : (
-        <div className="chat-skills-list">
+        <ul className="page-list">
           {skillsQuery.data.map((skill: SkillSummary) => (
-            <article key={skill.skill_id} className={`chat-skill-card ${!skill.valid ? 'invalid' : ''}`}>
-              <div className="chat-skill-header">
-                <div className="chat-skill-title-group">
-                  <h4 className="chat-skill-name">
-                    <code>/{skill.name}</code>
-                  </h4>
-                  <span
-                    className={`badge ${skill.origin === 'project' ? 'badge-project' : 'badge-personal'}`}
-                  >
-                    {skill.origin === 'project'
-                      ? skill.project_id
-                        ? `Project ${skill.project_id}`
-                        : 'Project'
-                      : 'Personal'}
+            <li key={skill.skill_id} className="page-row chat-skill">
+              <div>
+                <p>{skill.description}</p>
+                {skill.origin === 'project' && <span className="muted">Project skill</span>}
+                {skill.has_scripts && <span className="muted">Scripts in this skill do not run</span>}
+                {skill.diagnostics?.map((diagnostic) => (
+                  <span key={diagnostic} className="error-text" role="note">
+                    {diagnostic}
                   </span>
-                  {skill.has_scripts && (
-                    <span
-                      className="badge badge-warning"
-                      title="Scripts declared in frontmatter are not supported in chat"
+                ))}
+              </div>
+              <button className="chat-skill-command" onClick={() => void copySlashCommand(skill.name)}>
+                {copiedSkill === skill.name ? 'Copied' : `/${skill.name}`}
+              </button>
+              <ActionMenu
+                className="icon-button"
+                label={`Actions for ${skill.name}`}
+                icon={<MoreHorizontal size="var(--icon-control)" />}
+              >
+                {(close) => (
+                  <>
+                    <OpenDocumentItem documentId={skill.document_id} onSelect={close} />
+                    <ActionMenuItem
+                      aria-label={`Remove ${skill.name}`}
+                      disabled={unregisterMutation.isPending}
+                      onSelect={() => {
+                        close()
+                        unregisterMutation.mutate(skill.skill_id)
+                      }}
                     >
-                      No script execution
-                    </span>
-                  )}
-                </div>
-                <div className="chat-skill-actions">
-                  <button
-                    className="secondary-action compact-button"
-                    onClick={() => void copySlashCommand(skill.name)}
-                    title={`Copy /${skill.name}`}
-                  >
-                    {copiedSkill === skill.name ? (
-                      <Check size="var(--icon-inline)" />
-                    ) : (
-                      <Terminal size="var(--icon-inline)" />
-                    )}
-                    {copiedSkill === skill.name ? 'Copied' : `/${skill.name}`}
-                  </button>
-                  <button
-                    className="icon-button danger"
-                    aria-label={`Unregister ${skill.name}`}
-                    title="Unregister skill"
-                    disabled={unregisterMutation.isPending}
-                    onClick={() => unregisterMutation.mutate(skill.skill_id)}
-                  >
-                    <Trash2 size="var(--icon-control)" />
-                  </button>
-                </div>
-              </div>
-
-              <p className="chat-skill-description">{skill.description}</p>
-
-              <div className="chat-skill-meta">
-                <span className="dimmed-meta">
-                  ID: <code>{skill.skill_id}</code>
-                </span>
-                <span className="dimmed-meta">
-                  Doc: <code>{skill.document_id.slice(0, 8)}</code>
-                </span>
-              </div>
-
-              {skill.diagnostics && skill.diagnostics.length > 0 && (
-                <div className="chat-skill-diagnostics">
-                  {skill.diagnostics.map((diag: string, i: number) => (
-                    <div key={i} className="skill-diagnostic-item">
-                      <AlertTriangle size="var(--icon-inline)" className="warning-icon" />
-                      <span>{diag}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </article>
+                      Remove skill
+                    </ActionMenuItem>
+                  </>
+                )}
+              </ActionMenu>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
-    </div>
+    </>
+  )
+}
+
+function OpenDocumentItem({ documentId, onSelect }: { documentId: string; onSelect: () => void }) {
+  const navigate = useNavigate()
+  return (
+    <ActionMenuItem
+      onSelect={() => {
+        onSelect()
+        void navigate({ to: '/documents/$documentId', params: { documentId } })
+      }}
+    >
+      Open document
+    </ActionMenuItem>
   )
 }

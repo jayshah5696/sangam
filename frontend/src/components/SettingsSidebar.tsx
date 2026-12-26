@@ -2,17 +2,7 @@ import { isComposingKey } from '../keyboard'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import {
-  ArrowLeft,
-  Cpu,
-  FolderTree,
-  MonitorCog,
-  Paintbrush,
-  Search,
-  SearchCheck,
-  ShieldCheck,
-  Wrench,
-} from 'lucide-react'
+import { ArrowLeft, Cpu, FolderTree, MonitorCog, Paintbrush, Search, ShieldCheck, Wrench } from 'lucide-react'
 import { api } from '../api'
 import { queryKeys } from '../queryKeys'
 
@@ -22,197 +12,164 @@ export type SettingsCategory =
 export const settingsCategories: Array<{
   id: SettingsCategory
   label: string
-  description: string
   icon: typeof Paintbrush
 }> = [
-  { id: 'appearance', label: 'Appearance', description: 'Theme, typography, and contrast', icon: Paintbrush },
-  { id: 'workbench', label: 'Workbench', description: 'Panels and editor groups', icon: MonitorCog },
-  { id: 'organization', label: 'Organization', description: 'Tags and folder metadata', icon: FolderTree },
-  { id: 'models', label: 'AI & models', description: 'Connections and model policy', icon: Cpu },
-  {
-    id: 'agents',
-    label: 'Agents & access',
-    description: 'Tokens, permissions, and access health',
-    icon: ShieldCheck,
-  },
-  { id: 'operations', label: 'Operations', description: 'Integrity and recovery', icon: Wrench },
+  { id: 'appearance', label: 'Appearance', icon: Paintbrush },
+  { id: 'workbench', label: 'Editor', icon: MonitorCog },
+  { id: 'organization', label: 'Tags and folders', icon: FolderTree },
+  { id: 'models', label: 'AI', icon: Cpu },
+  { id: 'agents', label: 'Agent access', icon: ShieldCheck },
+  { id: 'operations', label: 'System', icon: Wrench },
 ]
 
 export const settingsSearchIndex: Array<{
   id: string
   category: SettingsCategory
   label: string
-  description: string
   keywords: string
 }> = [
   {
     id: 'appearance',
     category: 'appearance',
     label: 'Theme',
-    description: 'Color and contrast for this browser',
-    keywords: 'appearance river midnight parchment cobalt',
+    keywords: 'appearance river midnight parchment cobalt color contrast browser',
   },
   {
     id: 'typography',
     category: 'appearance',
     label: 'Typography',
-    description: 'Fonts and text density for this browser',
-    keywords: 'appearance font family typeface text size density',
+    keywords: 'appearance font family typeface text size density fonts browser',
   },
   {
     id: 'typography-ui-font',
     category: 'appearance',
     label: 'Interface font',
-    description: 'Font family for application chrome and controls',
-    keywords: 'appearance typography font family inter geist plex serif system',
+    keywords: 'appearance typography font family inter geist plex serif system application chrome controls',
   },
   {
     id: 'create-theme',
     category: 'appearance',
     label: 'Create theme',
-    description: 'Build a custom accent theme from a base palette',
-    keywords: 'appearance create custom theme accent color builder',
+    keywords: 'appearance create custom theme accent color builder base palette',
   },
   {
     id: 'typography-density',
     category: 'appearance',
     label: 'Interface density',
-    description: 'Scale interface text between compact and comfortable',
     keywords: 'appearance typography density text size scale compact comfortable',
   },
   {
     id: 'typography-editor-size',
     category: 'appearance',
     label: 'Editor text size',
-    description: 'Text size for editable document content',
-    keywords: 'appearance typography editor text size',
+    keywords: 'appearance typography editor text size editable document content',
   },
   {
     id: 'typography-reset',
     category: 'appearance',
     label: 'Reset typography',
-    description: 'Return fonts, density, and editor size to their defaults',
-    keywords: 'appearance typography reset defaults font density editor size',
+    keywords: 'appearance typography reset defaults font density editor size return fonts',
   },
   {
     id: 'workspace-sidebar',
     category: 'workbench',
     label: 'Workspace sidebar',
-    description: 'Show files and search beside the document',
-    keywords: 'left panel rail visible hidden',
+    keywords: 'left panel rail visible hidden show files search document',
   },
   {
     id: 'editor-groups',
     category: 'workbench',
-    label: 'Editor groups',
-    description: 'Reset the current split arrangement',
-    keywords: 'split layout reset tabs',
+    label: 'Editor layout',
+    keywords: 'groups split layout reset tabs arrangement',
   },
   {
     id: 'html-javascript',
     category: 'workbench',
     label: 'HTML JavaScript',
-    description: 'Run saved HTML scripts in the isolated runtime',
-    keywords: 'html javascript scripts interactive preview sandbox',
+    keywords: 'html javascript scripts interactive preview sandbox saved isolated runtime',
   },
   {
     id: 'tag-settings',
     category: 'organization',
     label: 'Tags',
-    description: 'Create shared workspace tags',
-    keywords: 'taxonomy labels color',
+    keywords: 'taxonomy labels color create shared workspace',
   },
   {
     id: 'folder-settings',
     category: 'organization',
-    label: 'Folder metadata',
-    description: 'Set folder categories and tags',
-    keywords: 'files category taxonomy',
+    label: 'Folder categories and tags',
+    keywords: 'metadata files category taxonomy categories tags',
   },
   {
     id: 'chat-models',
     category: 'models',
-    label: 'AI connections and models',
-    description: 'Configure providers and model policy',
-    keywords: 'openrouter openai endpoint credential inference',
+    label: 'AI models',
+    keywords: 'connections openrouter openai endpoint credential inference configure providers policy',
   },
   {
     id: 'agent-permission-mode',
     category: 'models',
-    label: 'Agent permission mode',
-    description: 'Review every effect or allow immediate execution',
-    keywords: 'agent permission mode autonomy private yolo approval publishing policy',
+    label: 'When agents ask first',
+    keywords:
+      'review ask before agent permission mode autonomy private yolo approval publishing policy review every effect allow immediate execution',
   },
   {
     id: 'chat-skills',
     category: 'models',
     label: 'Chat skills',
-    description: 'Reusable procedures and slash commands for workspace chat',
-    keywords: 'skills chat skills slash commands procedures prompts markdown',
+    keywords: 'skills chat skills slash commands procedures prompts markdown reusable workspace',
   },
   {
     id: 'agent-access',
     category: 'agents',
-    label: 'Agent tokens',
-    description: 'Issue, scope, rotate, and revoke workspace tokens',
+    label: 'Access tokens',
     keywords:
-      'agent access capability token prefix read write publish revoke revoked expired expiring scope permission denied access health',
+      'agent tokens agent access capability token prefix read write publish revoke revoked expired expiring scope permission denied access health issue rotate workspace',
   },
   {
     id: 'mcp-setup',
     category: 'agents',
     label: 'MCP setup',
-    description: 'Copy the MCP server URL, check a token, or view MCP activity',
-    keywords: 'mcp model context protocol streamable http connect token tools monitoring',
-  },
-  {
-    id: 'access-health',
-    category: 'agents',
-    label: 'Access health',
-    description: 'Review attention items, token revocations, and rate limit health',
-    keywords: 'health audit attention rate limit revocations',
+    keywords:
+      'mcp model context protocol streamable http connect token tools monitoring copy server check view activity',
   },
   {
     id: 'agent-activity',
     category: 'agents',
     label: 'Agent activity',
-    description: 'Review agent operations and outcomes',
-    keywords: 'audit accepted denied conflicted conflict failed publication activity operation',
+    keywords:
+      'access health attention audit accepted denied conflicted conflict failed publication activity operation review operations outcomes',
   },
   {
     id: 'workspace-integrity',
     category: 'operations',
-    label: 'Workspace integrity',
-    description: 'Resolve external file changes and conflicts',
-    keywords: 'reconciliation disk database conflict external changes',
+    label: 'External file changes',
+    keywords:
+      'workspace integrity reconciliation disk database conflict external changes resolve file conflicts',
   },
   {
     id: 'workspace-backups',
     category: 'operations',
     label: 'Backups',
-    description: 'Create and verify recovery sets',
-    keywords: 'backup recovery restore verify archive',
+    keywords: 'backup recovery restore verify archive create sets',
   },
   {
     id: 'karakeep-imports',
     category: 'operations',
     label: 'Karakeep imports',
-    description: 'Import archived sources while preserving provenance',
-    keywords: 'karakeep imports bookmarks archived provenance',
+    keywords: 'karakeep imports bookmarks archived provenance sources preserving',
   },
   {
     id: 'maintenance',
     category: 'operations',
     label: 'Search index',
-    description: 'Rebuild full-text search from canonical data',
-    keywords: 'maintenance reindex fts recovery',
+    keywords: 'maintenance reindex fts recovery rebuild full text canonical data',
   },
   {
     id: 'app-version',
     category: 'operations',
-    label: 'Server status',
-    description: 'Installed Sangam server version and health',
-    keywords: 'version status health refresh build',
+    label: 'Version',
+    keywords: 'version status health refresh build installed sangam',
   },
 ]
 
@@ -245,9 +202,7 @@ export function SettingsSidebar({
   const searchResults = normalizedQuery
     ? settingsSearchIndex
         .filter((item) => item.id !== 'karakeep-imports' || Boolean(health.data?.karakeep_configured))
-        .filter((item) =>
-          `${item.label} ${item.description} ${item.keywords}`.toLowerCase().includes(normalizedQuery),
-        )
+        .filter((item) => `${item.label} ${item.keywords}`.toLowerCase().includes(normalizedQuery))
     : []
 
   useEffect(() => {
@@ -330,18 +285,14 @@ export function SettingsSidebar({
                 onMouseMove={() => setSelectedIndex(index)}
                 onClick={() => openDestination(item.category, item.id)}
               >
-                <SearchCheck size="var(--icon-inline)" />
-                <span>
-                  <strong>{item.label}</strong>
-                  <small>{item.description}</small>
-                </span>
+                {item.label}
               </button>
             ))}
             {searchResults.length === 0 && <p>No matching settings.</p>}
           </div>
         ) : (
           <nav className="settings-nav-items" aria-label="Settings pages">
-            {settingsCategories.map(({ id, label, description, icon: Icon }) => (
+            {settingsCategories.map(({ id, label, icon: Icon }) => (
               <button
                 type="button"
                 key={id}
@@ -350,10 +301,7 @@ export function SettingsSidebar({
                 onClick={() => openDestination(id)}
               >
                 <Icon size="var(--icon-control)" />
-                <span>
-                  <strong>{label}</strong>
-                  <small>{description}</small>
-                </span>
+                <span>{label}</span>
                 {id === 'agents' && (accessHealth.data?.access_health.attention_count ?? 0) > 0 && (
                   <span
                     className="settings-attention-badge"

@@ -25,7 +25,7 @@ describe('EditorGroupErrorBoundary', () => {
 
     expect(screen.getByText('Healthy group')).toBeTruthy()
     expect(screen.getByRole('alert')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Close this group' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close this pane' }))
     expect(recover).toHaveBeenCalledTimes(1)
     consoleError.mockRestore()
   })

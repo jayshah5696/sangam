@@ -10,6 +10,7 @@ const selection = {
   pageNumber: 1,
   selectedText: 'passage',
   geometry: [],
+  readerTop: 0,
   anchor: { left: 0, right: 0, top: 0, bottom: 0, width: 0 },
 }
 const point = { x: 0.2, y: 0.2 }

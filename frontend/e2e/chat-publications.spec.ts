@@ -59,23 +59,22 @@ async function createChatThread(request: import('@playwright/test').APIRequestCo
 
 test('workspace chat opens without a document and reports transport setup truthfully', async ({ page }) => {
   await page.goto('/')
-  const chat = page.getByRole('link', { name: 'Workspace chat', exact: true })
+  const chat = page.getByRole('link', { name: 'Chat', exact: true })
   const reveal = page.getByRole('button', { name: 'Show workspace sidebar', exact: true })
   await expect(chat.or(reveal)).toBeVisible()
   if (await reveal.isVisible()) await reveal.click()
   await chat.click()
   await expect(page).toHaveURL(/\/chat$/)
-  await expect(page.getByRole('heading', { name: 'Workspace chat' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
   const runtime = await page.request.get('/api/v1/chat/config')
   expect(runtime.ok(), await runtime.text()).toBeTruthy()
   // SAFETY: GET /api/v1/chat/config returns ChatConfig response
   const config = (await runtime.json()) as { transport_status: 'ready' | 'misconfigured' }
   if (config.transport_status === 'misconfigured') {
-    await expect(page.getByRole('alert')).toContainText('ChatKit browser transport needs setup')
+    await expect(page.getByRole('alert')).toContainText('Chat needs setup on the server')
     await expect(page.locator('openai-chatkit')).toHaveCount(0)
   } else {
-    await expect(page.getByLabel('Active chat context')).toContainText('Whole workspace')
-    await expect(page.getByLabel('Active chat context')).toContainText('No document pinned')
+    await expect(page.getByLabel('Active chat context')).toHaveCount(0)
   }
   const proposals = await page.request.get('/api/v1/chat/proposals')
   expect(proposals.ok(), await proposals.text()).toBeTruthy()
@@ -94,12 +93,11 @@ test('document chat hands exact context to the full-page route', async ({
   await page.getByRole('button', { name: 'Open document inspector' }).click()
   await page.getByRole('tab', { name: 'Chat', exact: true }).click()
   if (!isMobileLayout) {
-    await expect(page.getByText('Document chat', { exact: true })).toBeVisible()
     await expect(page.locator('.inspector-chat-surface .chat-panel-compact')).toBeVisible()
     await page.getByRole('button', { name: 'Open full chat' }).click()
   }
   await expect(page).toHaveURL(/\/chat\?document=/)
-  await expect(page.getByRole('heading', { name: 'Workspace chat' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
   await expect(page.getByLabel('Active chat context')).toContainText(seededWorkspace.documentTitle)
   await expect(page.getByRole('button', { name: 'Return to document' })).toBeVisible()
   if (isMobileLayout) {
@@ -156,7 +154,7 @@ test('compact chat exposes shared new-chat and history controls', async ({
   await page.getByRole('tab', { name: 'Chat', exact: true }).click()
 
   const compact = page.locator('.inspector-chat-surface')
-  await expect(compact.getByRole('alertdialog', { name: /Create Markdown document/ })).toBeVisible()
+  await expect(compact.getByRole('alertdialog', { name: /Create / })).toBeVisible()
   const newChat = compact.getByRole('button', { name: 'New chat' })
   const history = compact.getByRole('button', { name: 'Chat history' })
   await expect(newChat).toBeVisible()
@@ -232,7 +230,6 @@ test('compact document chat stays contained across supported inspector widths an
   const handle = page.locator('.resize-handle[aria-label="Resize right sidebar"]')
   await expect(handle).toBeVisible()
 
-  const toolbar = page.locator('.inspector-chat-toolbar')
   const breakpoint = await chatSurface.evaluate((surface) => {
     const rail = surface.closest('.document-inspector')
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize)
@@ -248,7 +245,6 @@ test('compact document chat stays contained across supported inspector widths an
     await page.reload()
     await expect(handle).toHaveAttribute('aria-valuenow', String(width))
     await expectChatToFit()
-    await expect(toolbar).toHaveCSS('flex-wrap', width < breakpoint ? 'wrap' : 'nowrap')
     await expect(chatSurface.getByRole('button', { name: 'Open full chat' })).toBeInViewport()
     if (width === 290) {
       await chatSurface.screenshot({
@@ -333,7 +329,7 @@ test('durable effect review restores exact pending and completed state', async (
   })
   await page.addInitScript((value) => localStorage.setItem('sangam.chat-thread.workspace', value), threadId)
   await page.goto('/chat')
-  const review = page.getByRole('alertdialog', { name: /Create Markdown document/ })
+  const review = page.getByRole('alertdialog', { name: /Create / })
   await expect(review).toBeVisible()
   await expect(review.getByLabel('Document content to create')).toHaveText(
     '# Exact source\n\nThis is the complete approved content.',
@@ -365,12 +361,8 @@ test('durable effect review restores exact pending and completed state', async (
   }
   await page.reload()
   await expect(page.getByText('1 document created', { exact: true })).toBeVisible()
-  await expect(
-    page.getByText('Completed effects are collapsed to keep the conversation visible.'),
-  ).toBeVisible()
   await page.getByText('1 document created', { exact: true }).click()
   await expect(page.getByText('Document creation completed', { exact: true })).toBeVisible()
-  await expect(page.getByText('Recorded effect effect-b', { exact: false })).toBeVisible()
   const evidenceDir = process.env.SANGAM_EVIDENCE_DIR
   if (evidenceDir) {
     await page.locator('.chat-panel').screenshot({
@@ -481,12 +473,12 @@ test('sequential creation approvals clear permanently after both effects complet
   await page.addInitScript((value) => localStorage.setItem('sangam.chat-thread.workspace', value), threadId)
   await page.goto('/chat')
 
-  const firstReview = page.getByRole('alertdialog', { name: 'Create HTML document "Sequential alpha"?' })
+  const firstReview = page.getByRole('alertdialog', { name: /Sequential alpha/ })
   await expect(firstReview).toBeVisible()
-  await firstReview.getByRole('button', { name: 'Approve HTML document creation' }).click()
-  const secondReview = page.getByRole('alertdialog', { name: 'Create HTML document "Sequential beta"?' })
+  await firstReview.getByRole('button', { name: 'Create document' }).click()
+  const secondReview = page.getByRole('alertdialog', { name: /Sequential beta/ })
   await expect(secondReview).toBeVisible()
-  await secondReview.getByRole('button', { name: 'Approve HTML document creation' }).click()
+  await secondReview.getByRole('button', { name: 'Create document' }).click()
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
 
   await page.reload()
@@ -575,13 +567,12 @@ test('completed effects stay grouped and organization review shows exact operati
   expect(stackBounds).not.toBeNull()
   expect(stackBounds!.height).toBeLessThan(100)
 
-  const review = page.getByRole('alertdialog', { name: 'Review 2 organization changes' })
+  const review = page.getByRole('alertdialog', { name: 'Apply 2 changes?' })
   await expect(review).toBeVisible()
-  await expect(review.getByText('Inspect exact plan')).toBeVisible()
   await expect(review.getByText('Create folder archive')).toBeVisible()
-  await expect(review.getByText('inbox/review.md → archive/review.md', { exact: false })).toBeVisible()
-  await expect(review.getByRole('button', { name: 'Approve exact plan' })).toBeVisible()
-  await expect(review.getByRole('button', { name: 'Cancel task' })).toBeVisible()
+  await expect(review.getByText('From inbox/review.md to archive/review.md', { exact: false })).toBeVisible()
+  await expect(review.getByRole('button', { name: 'Apply 2 changes' })).toBeVisible()
+  await expect(review.getByRole('button', { name: 'Cancel' })).toBeVisible()
 
   const evidenceDir = process.env.SANGAM_EVIDENCE_DIR
   if (evidenceDir) {
@@ -649,9 +640,10 @@ test('project change review shows the exact change and its reviewer actions', as
     name: /Add document document…cccc to project project-…bbbb/,
   })
   await expect(review).toBeVisible()
-  await expect(review).toContainText('Role draft · pinned to page 4')
-  await expect(review.getByRole('button', { name: 'Approve project change' })).toBeVisible()
-  await expect(review.getByRole('button', { name: 'Cancel task' })).toBeVisible()
+  await expect(review).toContainText('Role: draft')
+  await expect(review).toContainText('Page 4')
+  await expect(review.getByRole('button', { name: 'Add document' })).toBeVisible()
+  await expect(review.getByRole('button', { name: 'Cancel' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
 })
 
@@ -676,11 +668,12 @@ test('organization review names restore and duplicate operations exactly', async
     }),
   )
 
-  const review = page.getByRole('alertdialog', { name: 'Review 2 organization changes' })
+  const review = page.getByRole('alertdialog', { name: 'Apply 2 changes?' })
   await expect(review.getByText('Restore document document…cccc')).toBeVisible()
-  await expect(review.getByText('Content of revision revision…0009', { exact: false })).toBeVisible()
+  await expect(review.getByText('Brings back version revision…0009', { exact: false })).toBeVisible()
   await expect(review.getByText('Duplicate document document…cccc')).toBeVisible()
-  await expect(review.getByText('notes/copy.md titled "Copy of notes"', { exact: false })).toBeVisible()
+  await expect(review.getByText('To notes/copy.md')).toBeVisible()
+  await expect(review.getByText('Titled "Copy of notes"')).toBeVisible()
 })
 
 test('failed chat effects are recoverable, dismissible, bounded, and save evidence', async ({
@@ -816,10 +809,10 @@ test('failed chat effects are recoverable, dismissible, bounded, and save eviden
 
   const tray = page.locator('.chat-effect-tray')
   await expect(tray).toBeVisible()
-  const disclosure = tray.getByRole('button', { name: /Attention required/i })
+  const disclosure = tray.getByRole('button', { name: /change/i })
   await expect(disclosure).toBeVisible()
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
-  await expect(disclosure).toContainText('1 retry available, 2 failed plans')
+  await expect(disclosure).toContainText('1 change to retry, 2 failed changes')
 
   await disclosure.click()
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
@@ -836,18 +829,18 @@ test('failed chat effects are recoverable, dismissible, bounded, and save eviden
 
   await expect(retryableCard.getByText('Publication failed')).toBeVisible()
   await expect(retryableCard.getByText(/The publishing service timed out/)).toBeVisible()
-  await expect(retryableCard.getByRole('button', { name: 'Retry safely' })).toBeVisible()
+  await expect(retryableCard.getByRole('button', { name: 'Retry' })).toBeVisible()
   await expect(retryableCard.getByRole('button', { name: 'Dismiss' })).toBeVisible()
 
-  await expect(terminalCard1.getByText('Organization plan failed')).toBeVisible()
+  await expect(terminalCard1.getByText('Organizing documents failed')).toBeVisible()
   await expect(terminalCard1.getByText(/The destination folder already contains documents/)).toBeVisible()
-  await expect(terminalCard1.getByRole('button', { name: 'Retry safely' })).toHaveCount(0)
+  await expect(terminalCard1.getByRole('button', { name: 'Retry' })).toHaveCount(0)
   await expect(terminalCard1.getByRole('button', { name: 'Dismiss' })).toBeVisible()
 
   await expect(terminalCard2.getByText('Document creation failed')).toBeVisible()
   await expect(terminalCard2.getByRole('button', { name: 'Dismiss' })).toBeVisible()
 
-  const clearBtn = tray.getByRole('button', { name: 'Clear resolved failures' })
+  const clearBtn = tray.getByRole('button', { name: 'Dismiss all' })
   await expect(clearBtn).toBeVisible()
 
   if (testInfo.project.name.includes('touch-mobile')) {
@@ -881,36 +874,36 @@ test('failed chat effects are recoverable, dismissible, bounded, and save eviden
 test('publication dashboard filters and manages workspace publications', async ({ page, request }) => {
   const published = await createPublication(request)
   const other = await createPublication(request)
-  await page.goto('/publications')
-  const card = page.locator('.publication-card').filter({ hasText: published.title })
+  await page.goto('/publications?access=unlisted')
+  const card = page.getByRole('listitem').filter({ hasText: published.title })
   await expect(card).toBeVisible()
-  await expect(card).toContainText('Unlisted')
-  await expect(card).toContainText('Live')
-  await expect(card).toContainText('Token active')
+  await expect(card).toContainText('Anyone with the link')
+  await expect(card.locator('.scope-badge')).toHaveCount(0)
 
-  await page.getByLabel('Publication access policy').selectOption('public')
+  await page.getByLabel('Who can open it').selectOption('public')
   await expect(card).toBeHidden()
-  await page.getByLabel('Publication access policy').selectOption('unlisted')
-  await card.getByRole('button', { name: 'Edit' }).click()
-  const dialog = page.getByRole('dialog', { name: /Edit Publication evidence/ })
+  await page.getByLabel('Who can open it').selectOption('unlisted')
+  await card.getByRole('button', { name: /^Actions for/ }).click()
+  await page.getByRole('menuitem', { name: 'Edit publication' }).click()
+  const dialog = page.getByRole('dialog', { name: /Edit publication of Publication evidence/ })
   await expect(dialog).toBeVisible()
-  const slug = dialog.getByRole('textbox', { name: 'Slug' })
+  const slug = dialog.getByRole('textbox', { name: 'Page address' })
   await slug.fill('invalid slug')
-  await dialog.getByRole('button', { name: 'Save publication' }).click()
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(slug).toBeFocused()
   await expect(slug).toHaveAccessibleDescription(/Use 1 to 64 lowercase letters/)
   await slug.fill(other.slug)
-  await dialog.getByRole('button', { name: 'Save publication' }).click()
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(slug).toBeFocused()
-  await expect(slug).toHaveAccessibleDescription('That publication slug is already in use')
+  await expect(slug).toHaveAccessibleDescription('This address is already in use.')
   await slug.fill(published.slug)
   await expect(slug).toHaveAttribute('aria-invalid', 'false')
-  await dialog.getByLabel('Access policy').selectOption('private')
-  await dialog.getByRole('button', { name: 'Save publication' }).click()
+  await dialog.getByLabel('Who can open it').selectOption('private')
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(dialog).toBeHidden()
   await expect(card).toBeHidden()
-  await page.getByLabel('Publication access policy').selectOption('private')
-  await expect(card).toContainText('Private')
+  await page.getByLabel('Who can open it').selectOption('private')
+  await expect(card).toContainText('Only me')
 
   const evidenceDir = process.env.SANGAM_EVIDENCE_DIR
   if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, 'publications.png') })

@@ -61,7 +61,6 @@ describe('ConflictRecoveryNotice', () => {
       <ConflictRecoveryNotice
         document={document}
         localContent="my local draft"
-        baseRevisionId="rev-base"
         serverHead={serverHead}
         loading={false}
         error={false}
@@ -72,16 +71,16 @@ describe('ConflictRecoveryNotice', () => {
       />,
     )
 
-    expect(screen.getByText('Save conflict · local draft preserved')).toBeTruthy()
+    expect(screen.getByText('This document was changed somewhere else')).toBeTruthy()
     expect(screen.getByTestId('comparison').textContent).toContain('server version -> my local draft')
-    fireEvent.click(screen.getByRole('button', { name: 'Copy local draft' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy my text' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('my local draft'))
-    fireEvent.click(screen.getByRole('button', { name: 'Discard local draft…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use the other version…' }))
     expect(onDiscard).not.toHaveBeenCalled()
-    expect(screen.getByText('Discard this local draft?')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Keep local draft' }))
+    expect(screen.getByText('Discard your changes?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onDiscard).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Use local draft as next revision' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my version' }))
     expect(onRebase).toHaveBeenCalledOnce()
   })
 
@@ -90,7 +89,6 @@ describe('ConflictRecoveryNotice', () => {
       <ConflictRecoveryNotice
         document={document}
         localContent="my local draft"
-        baseRevisionId="rev-base"
         loading={false}
         error
         retrying={false}
@@ -99,12 +97,8 @@ describe('ConflictRecoveryNotice', () => {
         onDiscard={vi.fn()}
       />,
     )
-    expect(
-      screen.getByRole('button', { name: 'Use local draft as next revision' }).hasAttribute('disabled'),
-    ).toBe(true)
-    expect(screen.getByRole('button', { name: 'Discard local draft…' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: 'Retry loading server head' }).hasAttribute('disabled')).toBe(
-      false,
-    )
+    expect(screen.getByRole('button', { name: 'Keep my version' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Use the other version…' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Retry' }).hasAttribute('disabled')).toBe(false)
   })
 })

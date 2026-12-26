@@ -2,12 +2,10 @@ import { useState } from 'react'
 import type { Document } from '../../api'
 import { RevisionMergeView } from '../RevisionMergeView'
 import { downloadRecoveryFile, recoveryFilename } from './DraftRecoveryNotice'
-import { formatDateTime } from '../../formatDateTime'
 
 export function ConflictRecoveryNotice({
   document,
   localContent,
-  baseRevisionId,
   serverHead,
   loading,
   error,
@@ -18,7 +16,6 @@ export function ConflictRecoveryNotice({
 }: {
   document: Document
   localContent: string
-  baseRevisionId?: string
   serverHead?: Document
   loading: boolean
   error: boolean
@@ -46,90 +43,50 @@ export function ConflictRecoveryNotice({
       aria-labelledby="conflict-title"
     >
       <div className="conflict-recovery-copy">
-        <strong id="conflict-title">Save conflict · local draft preserved</strong>
-        <span>
-          The server changed after your editing base. Review both versions before choosing what becomes the
-          next revision.
-        </span>
-        <dl className="conflict-metadata">
-          <div>
-            <dt>Editing base</dt>
-            <dd>{shortId(baseRevisionId) ?? 'Unknown'}</dd>
-          </div>
-          <div>
-            <dt>Server head</dt>
-            <dd>{loading ? 'Loading…' : (shortId(serverHead?.current_revision_id) ?? 'Unavailable')}</dd>
-          </div>
-          <div>
-            <dt>Local draft</dt>
-            <dd>{localContent.length.toLocaleString()} characters</dd>
-          </div>
-          {serverHead && (
-            <div>
-              <dt>Server updated</dt>
-              <dd>{formatDateTime(serverHead.updated_at)}</dd>
-            </div>
-          )}
-        </dl>
+        <strong id="conflict-title">This document was changed somewhere else</strong>
+        <span>Your changes are not saved. Choose which version to keep.</span>
         {serverHead && (
           <details className="conflict-comparison">
-            <summary>Compare server head with local draft</summary>
-            <p className="small-muted">
-              Server head is the original; your preserved local draft is modified.
-            </p>
+            <summary>Compare versions</summary>
             <RevisionMergeView original={serverHead.content} modified={localContent} />
           </details>
         )}
         {error && (
           <p className="error-text" role="alert">
-            Sangam could not load the latest server head. Your local draft is unchanged; retry before rebasing
-            or discarding.
+            The other version could not be loaded. Your text is unchanged.
           </p>
         )}
-        {copyStatus === 'copied' && <small role="status">Local draft copied.</small>}
+        {copyStatus === 'copied' && <small role="status">Copied.</small>}
         {copyStatus === 'failed' && (
-          <small role="status">Clipboard access failed. Download the recovery file instead.</small>
+          <small role="status">Your text could not be copied. Download it instead.</small>
         )}
         {confirmDiscard && (
           <div
             className="conflict-discard-confirmation"
             role="group"
-            aria-label="Confirm local draft discard"
+            aria-label="Confirm use of the other version"
           >
-            <strong>Discard this local draft?</strong>
-            <span>
-              The server head will replace the editor. Export first if you may need this text later.
-            </span>
+            <strong>Discard your changes?</strong>
+            <span>The other version replaces your text. You cannot undo this.</span>
             <div className="conflict-actions">
               <button type="button" className="danger-button" onClick={onDiscard}>
-                Discard draft and reload
+                Discard my changes
               </button>
               <button type="button" onClick={() => setConfirmDiscard(false)}>
-                Keep local draft
+                Cancel
               </button>
             </div>
           </div>
         )}
       </div>
       <div className="conflict-actions">
-        {error && (
-          <button type="button" disabled={loading} onClick={onRefresh}>
-            Retry loading server head
-          </button>
-        )}
-        <button type="button" onClick={() => void copyDraft()}>
-          Copy local draft
-        </button>
         <button
           type="button"
-          onClick={() =>
-            downloadRecoveryFile(localContent, recoveryFilename(document.title, document.content_type))
-          }
+          className="primary-button"
+          disabled={!serverHead || loading || retrying}
+          onClick={onRebaseAndRetry}
         >
-          Download local draft
-        </button>
-        <button type="button" disabled={!serverHead || loading || retrying} onClick={onRebaseAndRetry}>
-          {retrying ? 'Retrying…' : 'Use local draft as next revision'}
+          {retrying ? 'Saving…' : 'Keep my version'}
         </button>
         {!confirmDiscard && (
           <button
@@ -138,14 +95,26 @@ export function ConflictRecoveryNotice({
             disabled={!serverHead || loading}
             onClick={() => setConfirmDiscard(true)}
           >
-            Discard local draft…
+            Use the other version…
           </button>
         )}
+        {error && (
+          <button type="button" disabled={loading} onClick={onRefresh}>
+            Retry
+          </button>
+        )}
+        <button type="button" onClick={() => void copyDraft()}>
+          Copy my text
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            downloadRecoveryFile(localContent, recoveryFilename(document.title, document.content_type))
+          }
+        >
+          Download my text
+        </button>
       </div>
     </section>
   )
-}
-
-function shortId(value?: string) {
-  return value && value.length > 12 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value
 }

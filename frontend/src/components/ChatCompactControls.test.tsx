@@ -60,7 +60,7 @@ it('offers a safe recovery action only when the durable effect permits it', () =
   }
 
   render(<DurableEffectStatus effect={effect} resuming={false} resumeFailed={false} onResume={onResume} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Resume safely' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   expect(onResume).toHaveBeenCalledOnce()
   cleanup()
 
@@ -72,8 +72,8 @@ it('offers a safe recovery action only when the durable effect permits it', () =
       onResume={onResume}
     />,
   )
-  expect(screen.queryByRole('button', { name: 'Retry safely' })).toBeNull()
-  expect(screen.getByText(/A new review is required/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  expect(screen.getByText(/Ask the AI again/)).toBeTruthy()
 })
 
 it('tells the server which project the conversation started from, and stops when there is none', () => {

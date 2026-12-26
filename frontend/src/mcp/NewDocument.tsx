@@ -100,7 +100,7 @@ export function NewDocument({
             onClose()
           }}
         >
-          {created || !dirty ? 'Close creation' : 'Discard creation'}
+          {created || !dirty ? 'Close new document' : 'Discard new document'}
         </button>
       </header>
       <div className="mcp-action-content">
@@ -114,12 +114,7 @@ export function NewDocument({
         )}
         {created ? (
           <>
-            <StateMessage
-              compact
-              kind="success"
-              title="Document created"
-              description={`Saved revision ${created.created_revision_id}`}
-            />
+            <StateMessage compact kind="success" title="Document created" />
             <button className="primary-button" disabled={busy} onClick={() => void open()}>
               Open document
             </button>

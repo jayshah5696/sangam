@@ -1,18 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import {
-  Bookmark,
-  BookmarkCheck,
-  Check,
-  Copy,
-  Highlighter,
-  MessageSquare,
-  Quote,
-  Search,
-  StickyNote,
-  X,
-} from 'lucide-react'
+import { Bookmark, MessageSquare, Quote, Search, StickyNote, X } from 'lucide-react'
 import { evidenceCitationMarkdown } from '../evidenceCitation'
 import { useDocumentSessions } from '../documentSessions'
 import { workspaceEvidenceStore } from '../workspaceEvidenceState'
@@ -117,84 +106,7 @@ export function PdfResearchRail({ document }: { document: Document }) {
 
   return (
     <section className="pdf-research-rail" aria-label="PDF research">
-      {error && <StateMessage compact kind="error" title="Evidence action failed" description={error} />}
-      <div className="pdf-research-summary">
-        <div>
-          <strong>Page {research.pageNumber}</strong>
-        </div>
-        <span className="scope-badge">{research.annotations.length} notes</span>
-      </div>
-      <section className="research-handoff" aria-labelledby="research-handoff-title">
-        <p className="section-label" id="research-handoff-title">
-          Source and draft
-        </p>
-        <p className="small-muted">Keep this source beside a writing document while you work.</p>
-        <label>
-          <span>Writing document</span>
-          <select value={draftId} onChange={(event) => setDraftId(event.target.value)}>
-            <option value="">Choose a draft…</option>
-            {(documentsQuery.data ?? [])
-              .filter(
-                (candidate) =>
-                  candidate.document_id !== document.document_id &&
-                  candidate.content_type !== 'application/pdf',
-              )
-              .map((candidate) => (
-                <option key={candidate.document_id} value={candidate.document_id}>
-                  {candidate.path ?? candidate.title}
-                </option>
-              ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          className="panel-button"
-          disabled={!draftId}
-          onClick={() => {
-            const draft = documentsQuery.data?.find((candidate) => candidate.document_id === draftId)
-            if (!draft) return
-            const newGroupId = workbench.splitGroup(
-              workbench.activeGroupId,
-              'horizontal',
-              document.document_id,
-            )
-            workbench.ensureDocumentOpen(draft.document_id, draft.title, newGroupId)
-            void navigate({ to: '/documents/$documentId', params: { documentId: draft.document_id } })
-          }}
-        >
-          Open draft beside source
-        </button>
-        <button
-          type="button"
-          className="secondary-action"
-          disabled={!draftId || !selectedAnnotation}
-          onClick={() => void handleInsertCitation()}
-        >
-          {inserted ? (
-            <>
-              <Check size="var(--icon-inline)" /> Inserted at cursor
-            </>
-          ) : (
-            'Insert selected evidence'
-          )}
-        </button>
-        <button
-          type="button"
-          className="secondary-action"
-          disabled={!selectedAnnotation}
-          onClick={() => void handleKeepEvidence()}
-        >
-          {kept ? (
-            <>
-              <Check size="var(--icon-inline)" /> Kept as evidence
-            </>
-          ) : (
-            <>
-              <BookmarkCheck size="var(--icon-inline)" /> Keep as evidence
-            </>
-          )}
-        </button>
-      </section>
+      {error && <StateMessage compact kind="error" title="This did not work" description={error} />}
       <form
         className="pdf-search"
         onSubmit={(event) => {
@@ -247,14 +159,16 @@ export function PdfResearchRail({ document }: { document: Document }) {
           onClose={() => research.setDraft(null)}
         />
       )}
-      <label className="annotation-filter">
-        <span>Filter annotations</span>
+      {(research.annotations.length > 0 || research.annotationQuery) && (
         <input
+          type="search"
+          className="annotation-filter"
+          aria-label="Filter annotations"
           value={research.annotationQuery}
-          placeholder="Notes, selected text, tags"
+          placeholder="Filter annotations"
           onChange={(event) => research.setAnnotationQuery(event.target.value)}
         />
-      </label>
+      )}
       <div className="pdf-annotation-list">
         {research.annotations.map((annotation) => (
           <button
@@ -267,10 +181,12 @@ export function PdfResearchRail({ document }: { document: Document }) {
           >
             <span>
               <i style={{ background: annotation.color }} />
-              {annotationTypeLabel(annotation.annotation_type)} · p. {annotation.page_number}
+              <span>{annotationTypeLabel(annotation.annotation_type)}</span>{' '}
+              <span>p. {annotation.page_number}</span>
             </span>
-            <strong>{annotation.note ?? annotation.selected_text ?? 'No note'}</strong>
-            <small>{annotation.updated_by_name}</small>
+            {(annotation.note || annotation.selected_text) && (
+              <strong>{annotation.note ?? annotation.selected_text}</strong>
+            )}
           </button>
         ))}
       </div>
@@ -278,9 +194,55 @@ export function PdfResearchRail({ document }: { document: Document }) {
         <AnnotationDetail
           key={selectedAnnotation.annotation_id}
           annotation={selectedAnnotation}
+          kept={kept}
+          onKeep={() => void handleKeepEvidence()}
           onClose={() => research.setSelectedAnnotationId(null)}
         />
       )}
+      <section className="research-handoff" aria-labelledby="research-handoff-title">
+        <h3 id="research-handoff-title">Write beside this PDF</h3>
+        <label>
+          <span>Document</span>
+          <select value={draftId} onChange={(event) => setDraftId(event.target.value)}>
+            <option value="">Choose a document</option>
+            {(documentsQuery.data ?? [])
+              .filter(
+                (candidate) =>
+                  candidate.document_id !== document.document_id &&
+                  candidate.content_type !== 'application/pdf',
+              )
+              .map((candidate) => (
+                <option key={candidate.document_id} value={candidate.document_id}>
+                  {candidate.path ?? candidate.title}
+                </option>
+              ))}
+          </select>
+        </label>
+        {draftId && (
+          <button
+            type="button"
+            className="secondary-action"
+            onClick={() => {
+              const draft = documentsQuery.data?.find((candidate) => candidate.document_id === draftId)
+              if (!draft) return
+              const newGroupId = workbench.splitGroup(
+                workbench.activeGroupId,
+                'horizontal',
+                document.document_id,
+              )
+              workbench.ensureDocumentOpen(draft.document_id, draft.title, newGroupId)
+              void navigate({ to: '/documents/$documentId', params: { documentId: draft.document_id } })
+            }}
+          >
+            Open side by side
+          </button>
+        )}
+        {draftId && selectedAnnotation && (
+          <button type="button" className="secondary-action" onClick={() => void handleInsertCitation()}>
+            {inserted ? 'Inserted' : 'Insert this annotation'}
+          </button>
+        )}
+      </section>
     </section>
   )
 }
@@ -337,10 +299,7 @@ function AnnotationComposer({
       }}
     >
       <header>
-        <div>
-          <p className="section-label">New annotation</p>
-          <strong>{annotationTypeLabel(draft.annotationType)}</strong>
-        </div>
+        <h3>New {annotationTypeLabel(draft.annotationType)}</h3>
         <button type="button" className="icon-button" aria-label="Close annotation form" onClick={onClose}>
           <X size="var(--icon-control)" />
         </button>
@@ -351,19 +310,15 @@ function AnnotationComposer({
         <textarea value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
       <label>
-        <span>Tags</span>
-        <input
-          value={tags}
-          placeholder="evidence, follow-up"
-          onChange={(event) => setTags(event.target.value)}
-        />
+        <span>Tags, separated by commas</span>
+        <input value={tags} onChange={(event) => setTags(event.target.value)} />
       </label>
       <label>
         <span>Color</span>
         <input type="color" value={color} onChange={(event) => setColor(event.target.value)} />
       </label>
-      <button className="panel-button" disabled={create.isPending}>
-        <Highlighter size="var(--icon-inline)" /> {create.isPending ? 'Saving…' : 'Save annotation'}
+      <button className="primary-button" disabled={create.isPending}>
+        {create.isPending ? 'Saving…' : 'Save annotation'}
       </button>
       {create.isError && (
         <StateMessage
@@ -376,7 +331,17 @@ function AnnotationComposer({
   )
 }
 
-function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onClose: () => void }) {
+function AnnotationDetail({
+  annotation,
+  kept,
+  onKeep,
+  onClose,
+}: {
+  annotation: Annotation
+  kept: boolean
+  onKeep: () => void
+  onClose: () => void
+}) {
   const queryClient = useQueryClient()
   const [note, setNote] = useState(annotation.note ?? '')
   const [tags, setTags] = useState(annotation.tags.join(', '))
@@ -413,9 +378,7 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
   return (
     <section className="annotation-detail">
       <header>
-        <div>
-          <strong>{annotationTypeLabel(annotation.annotation_type)}</strong>
-        </div>
+        <h3>{capitalized(annotationTypeLabel(annotation.annotation_type))}</h3>
         <button className="icon-button" aria-label="Close annotation detail" onClick={onClose}>
           <X size="var(--icon-control)" />
         </button>
@@ -426,7 +389,7 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
         <textarea value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
       <label>
-        <span>Tags</span>
+        <span>Tags, separated by commas</span>
         <input value={tags} onChange={(event) => setTags(event.target.value)} />
       </label>
       <label>
@@ -434,16 +397,31 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
         <input type="color" value={color} onChange={(event) => setColor(event.target.value)} />
       </label>
       <div className="annotation-detail-actions">
-        <button disabled={update.isPending} onClick={() => update.mutate()}>
-          Save note
+        <button
+          type="button"
+          className="secondary-action"
+          disabled={update.isPending}
+          onClick={() => update.mutate()}
+        >
+          Save changes
+        </button>
+        <button type="button" className="secondary-action" onClick={onKeep}>
+          {kept ? 'Kept as evidence' : 'Keep as evidence'}
         </button>
         <button
+          type="button"
+          className="secondary-action"
           onClick={() => void navigator.clipboard.writeText(`[PDF p. ${annotation.page_number}](${link})`)}
         >
-          <Copy size="var(--icon-inline)" /> Copy Markdown link
+          Copy Markdown link
         </button>
-        <button className="danger-button" disabled={remove.isPending} onClick={() => remove.mutate()}>
-          Remove
+        <button
+          type="button"
+          className="danger-button"
+          disabled={remove.isPending}
+          onClick={() => remove.mutate()}
+        >
+          Delete
         </button>
       </div>
       {(update.isError || remove.isError) && (
@@ -456,19 +434,18 @@ function AnnotationDetail({ annotation, onClose }: { annotation: Annotation; onC
           )}
         />
       )}
-      <div className="annotation-history">
-        <p className="section-label">Version history</p>
-        {history.isError && <StateMessage compact kind="error" title="Version history could not be loaded" />}
-        {(history.data ?? []).map((event) => (
-          <article key={event.event_id}>
-            <strong>
-              v{event.version} · {event.operation}
-            </strong>
-            <span>{event.actor_display_name}</span>
-            <time>{formatDateTime(event.created_at)}</time>
-          </article>
-        ))}
-      </div>
+      {history.isError && <StateMessage compact kind="error" title="The versions could not be loaded" />}
+      {(history.data?.length ?? 0) > 1 && (
+        <details className="annotation-history">
+          <summary>Older versions</summary>
+          {history.data?.map((event) => (
+            <p key={event.event_id}>
+              <span>{event.actor_display_name}</span>
+              <time dateTime={event.created_at}>{formatDateTime(event.created_at)}</time>
+            </p>
+          ))}
+        </details>
+      )}
     </section>
   )
 }
@@ -482,4 +459,8 @@ function splitTags(value: string) {
     .split(',')
     .map((tag) => tag.trim())
     .filter(Boolean)
+}
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }

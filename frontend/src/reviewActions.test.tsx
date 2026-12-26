@@ -54,12 +54,12 @@ async function openRevisionPrompt() {
       <ReviewInbox />
     </QueryClientProvider>,
   )
-  fireEvent.click(await screen.findByRole('button', { name: /request a revision/i }))
+  fireEvent.click(await screen.findByRole('button', { name: /request changes/i }))
 }
 
-const instructionInput = () => screen.getByLabelText<HTMLInputElement>('What should be revised?')
+const instructionInput = () => screen.getByLabelText<HTMLInputElement>('What should change?')
 const instruct = (value: string) => fireEvent.change(instructionInput(), { target: { value } })
-const generate = () => fireEvent.click(screen.getByRole('button', { name: 'Generate fresh candidate' }))
+const generate = () => fireEvent.click(screen.getByRole('button', { name: 'Create another suggestion' }))
 const sentKeys = () => mocks.refreshProposal.mock.calls.map((call) => call[3])
 
 it('reuses the request key for an identical retry and changes it with the instruction', async () => {
@@ -88,9 +88,9 @@ it('sends one request for a double click and locks the inputs until it settles',
   generate()
   await waitFor(() => expect(instructionInput().disabled).toBe(true))
   expect(mocks.refreshProposal).toHaveBeenCalledOnce()
-  expect(screen.getByLabelText<HTMLInputElement>(/dismissal note/i).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Dismiss' }).disabled).toBe(true)
   await act(async () => settle({ status: 'pending' }))
-  await waitFor(() => expect(screen.queryByLabelText('What should be revised?')).toBeNull())
+  await waitFor(() => expect(screen.queryByLabelText('What should change?')).toBeNull())
 })
 
 it('hands off to chat once, and unlocks when chat cannot open', async () => {
@@ -98,14 +98,13 @@ it('hands off to chat once, and unlocks when chat cannot open', async () => {
   mocks.navigate.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)))
   await openRevisionPrompt()
   instruct('Tighten it')
-  const handOff = () =>
-    fireEvent.click(screen.getByRole('button', { name: 'Prepare revision request in chat' }))
+  const handOff = () => fireEvent.click(screen.getByRole('button', { name: 'Continue in chat' }))
   handOff()
   handOff()
   expect(mocks.navigate).toHaveBeenCalledOnce()
   expect(instructionInput().disabled).toBe(true)
   await act(async () => fail(new Error('blocked')))
-  expect(screen.getByText('Chat could not be opened')).toBeTruthy()
+  expect(screen.getByText(/Chat could not be opened/)).toBeTruthy()
   expect(instructionInput().disabled).toBe(false)
 })
 
