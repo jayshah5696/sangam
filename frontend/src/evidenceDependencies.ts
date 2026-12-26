@@ -44,7 +44,6 @@ export interface RecheckAnalysis {
   status: 'identical' | 'modified' | 'removed'
   remappedText: string | null
   summary: string
-  suggestion: string
 }
 
 export function shortRevision(value?: string | null): string {
@@ -171,9 +170,7 @@ export function analyzePassageRecheck(
     return {
       status: 'removed',
       remappedText: null,
-      summary: 'The original passage cannot be located in the current head revision.',
-      suggestion:
-        'Detecting a newer source revision is deterministic. Deciding whether the change invalidates a claim requires judgment and remains a suggestion.',
+      summary: 'The passage was not found in the current version.',
     }
   }
 
@@ -181,9 +178,7 @@ export function analyzePassageRecheck(
     return {
       status: 'identical',
       remappedText: trimmed,
-      summary: 'The passage appears verbatim in the current head revision.',
-      suggestion:
-        'The source wording is identical. Check surrounding context if new findings qualify this conclusion.',
+      summary: 'The passage is the same in the current version.',
     }
   }
 
@@ -196,9 +191,7 @@ export function analyzePassageRecheck(
     return {
       status: 'identical',
       remappedText: remapped.exact,
-      summary: 'The passage appears in the current head revision at a shifted position.',
-      suggestion:
-        'The source wording is identical. Check surrounding context if new findings qualify this conclusion.',
+      summary: 'The passage is the same in the current version, but it moved.',
     }
   }
 
@@ -211,9 +204,7 @@ export function analyzePassageRecheck(
       return {
         status: 'modified',
         remappedText: null,
-        summary: 'The passage was modified in the current head revision.',
-        suggestion:
-          'The text was updated. Compare the old and new phrasing to decide whether your conclusion holds.',
+        summary: 'The passage changed in the current version.',
       }
     }
   }
@@ -221,9 +212,7 @@ export function analyzePassageRecheck(
   return {
     status: 'removed',
     remappedText: null,
-    summary: 'The original passage was removed or significantly rewritten in the current head revision.',
-    suggestion:
-      'The source passage is no longer present. Recheck your claim against the new revision content.',
+    summary: 'The passage was removed or rewritten in the current version.',
   }
 }
 

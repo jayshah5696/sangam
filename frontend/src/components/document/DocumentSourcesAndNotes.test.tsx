@@ -171,7 +171,7 @@ describe('DocumentSourcesAndNotes', () => {
     expect(screen.getByText('Methodology Outline')).toBeDefined()
     expect(screen.getByText('Initial protocol considerations.')).toBeDefined()
 
-    expect(screen.getByText('Related notes')).toBeDefined()
+    expect(screen.getByText('Linked from')).toBeDefined()
     expect(screen.getByText('Related Research Review')).toBeDefined()
     expect(screen.getByText(/refers to \[Main Synthesis Draft\]/i)).toBeDefined()
   })

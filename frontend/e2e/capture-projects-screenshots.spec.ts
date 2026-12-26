@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { chatProposalSchema, documentSchema, projectDetailSchema } from '../src/api'
 import { expect, test } from './fixtures'
 import { z } from 'zod'
+import type { Page } from '@playwright/test'
+
+async function selectHomeProject(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Switch project' }).click()
+  await page.getByRole('menuitemradio', { name, exact: true }).click()
+}
 
 test('capture project and Home artifacts explicitly', async ({ page, request }) => {
   test.skip(process.env.SANGAM_CAPTURE_PROJECTS !== '1', 'Explicit artifact capture only')
@@ -44,7 +50,7 @@ test('capture project and Home artifacts explicitly', async ({ page, request }) 
         data: { document_id: doc.document_id, role },
       })
     await page.goto('/')
-    await page.getByLabel('Switch project').selectOption(project.project_id)
+    await selectHomeProject(page, project.name)
     await expect(page.getByRole('button', { name: 'Resume draft' })).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
     await page.screenshot({ path: test.info().outputPath('home.png'), fullPage: true })
@@ -53,7 +59,7 @@ test('capture project and Home artifacts explicitly', async ({ page, request }) 
     await page.screenshot({ path: test.info().outputPath('project.png'), fullPage: true })
     await page.getByRole('button', { name: 'Add document', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
-    await expect(page.getByText('Loading available documents', { exact: true })).not.toBeVisible()
+    await expect(page.getByRole('option', { name: 'Loading documents' })).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('attach-document.png') })
     await page.keyboard.press('Escape')
   } finally {
@@ -154,7 +160,7 @@ test('capture project review before and after explicitly', async ({ page, reques
     })
   }
   await page.goto('/')
-  await page.getByLabel('Switch project').selectOption(project.project_id)
+  await selectHomeProject(page, project.name)
   await expect(page.getByRole('button', { name: 'Resume draft' })).toBeVisible()
   await capture('home')
   if (!before) {
@@ -180,14 +186,14 @@ test('capture project review before and after explicitly', async ({ page, reques
   await page.goto('/review')
   const card = page.locator('.review-card').filter({ hasText: draft.title })
   await expect(card).toContainText("The agent's original proposed wording.")
-  await card.getByRole('button', { name: 'Request a revision', exact: true }).click()
+  await card.getByRole('button', { name: 'Request changes', exact: true }).click()
   await card
-    .getByLabel('What should be revised?')
+    .getByLabel('What should change?')
     .fill('Preserve the human CPU constraint and use the latest evidence.')
   await capture('stale-proposal')
   if (!before) {
-    await card.getByRole('button', { name: 'Compare edits' }).click()
-    await expect(card.getByRole('region', { name: 'Edits since this proposal' })).toBeVisible()
+    await card.getByRole('button', { name: 'Show document changes' }).click()
+    await expect(card.getByRole('region', { name: 'Document changes' })).toBeVisible()
     await capture('intervening-edits')
   }
   await request.post(`/api/v1/chat/proposals/${fixture.proposal.proposal_id}/dismiss`, {

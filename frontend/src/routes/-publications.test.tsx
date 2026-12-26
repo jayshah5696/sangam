@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Publication } from '../api'
-import { PublicationCard } from './publications'
+import { PublicationRow } from './publications'
 
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute: () => () => ({}),
@@ -33,7 +33,7 @@ const publication: Publication = {
   version: 1,
 }
 
-describe('PublicationCard copy URL', () => {
+describe('PublicationRow copy URL', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
@@ -46,20 +46,20 @@ describe('PublicationCard copy URL', () => {
     })
 
     renderCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy URL for Q3 Report' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link to Q3 Report' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Clipboard access failed')
-    expect(screen.getByDisplayValue(publication.url)).toBe(screen.getByLabelText('URL for Q3 Report'))
+    expect((await screen.findByRole('alert')).textContent).toContain('The link was not copied')
+    expect(screen.getByDisplayValue(publication.url)).toBe(screen.getByLabelText('Link to Q3 Report'))
   })
 
   it('shows the publication URL for manual copy when the clipboard API is unavailable', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
 
     renderCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy URL for Q3 Report' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link to Q3 Report' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Clipboard access failed')
-    expect(screen.getByDisplayValue(publication.url)).toBe(screen.getByLabelText('URL for Q3 Report'))
+    expect((await screen.findByRole('alert')).textContent).toContain('The link was not copied')
+    expect(screen.getByDisplayValue(publication.url)).toBe(screen.getByLabelText('Link to Q3 Report'))
   })
 
   it('clears the copy failure after a later successful copy', async () => {
@@ -67,7 +67,7 @@ describe('PublicationCard copy URL', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
 
     renderCard()
-    const copyButton = screen.getByRole('button', { name: 'Copy URL for Q3 Report' })
+    const copyButton = screen.getByRole('button', { name: 'Copy link to Q3 Report' })
     fireEvent.click(copyButton)
     await screen.findByRole('alert')
 
@@ -79,7 +79,7 @@ describe('PublicationCard copy URL', () => {
 
 function renderCard() {
   return render(
-    <PublicationCard
+    <PublicationRow
       publication={publication}
       rotatePending={false}
       unpublishPending={false}

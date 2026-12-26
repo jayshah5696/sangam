@@ -180,7 +180,7 @@ describe('WorkbenchView - Issue #62 & #74', () => {
     render(<WorkbenchView routeDocumentId="doc-1" />)
     expect(screen.getByLabelText('Document properties')).toBeDefined()
     expect(screen.getByLabelText('Document outline')).toBeDefined()
-    expect(screen.getByLabelText('Revision history')).toBeDefined()
+    expect(screen.getByLabelText('Document history')).toBeDefined()
     expect(screen.getByLabelText('Ask about this document')).toBeDefined()
   })
 

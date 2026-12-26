@@ -6,7 +6,6 @@ export type WorkspaceLayoutId = 'writing' | 'research' | 'review'
 export type WorkspaceLayoutPreset = {
   id: WorkspaceLayoutId
   label: string
-  description: string
 }
 
 type WorkspaceLayoutPatch = {
@@ -16,9 +15,9 @@ type WorkspaceLayoutPatch = {
 }
 
 export const workspaceLayoutPresets: WorkspaceLayoutPreset[] = [
-  { id: 'writing', label: 'Writing', description: 'Edit beside sources and related notes' },
-  { id: 'research', label: 'Research', description: 'Split editor beside research tools' },
-  { id: 'review', label: 'Review', description: 'Preview beside changes and evidence' },
+  { id: 'writing', label: 'Writing' },
+  { id: 'research', label: 'Research' },
+  { id: 'review', label: 'Review' },
 ]
 
 export function workspaceLayoutPatch(id: WorkspaceLayoutId): WorkspaceLayoutPatch {

@@ -11,54 +11,48 @@ return briefings, and controls for server-owned review assignments.
 
 ## Work inside a project
 
-Choose a project on Home. The browser remembers your selection, and the project
-picker stays available even when the selected project is empty. **New Project**
-creates an ordinary Markdown purpose brief separate from the working draft.
+Use the menu beside the title on Home to switch, open, or create a project. The
+browser remembers your selection. **New project** creates a Markdown document
+called the brief. It is separate from the working draft.
 
-- **Attach documents and roles:** Creating a document or importing a PDF from
-  Home attaches it to the selected project. Use **Manage project** to attach
-  existing documents and assign their role (`Source`, `Draft`, `Note`,
-  `Decision`, or `Output`). Select the active working draft separately from the
-  purpose brief.
-- **Save and resume workbench layouts:** Open the documents you want, arrange
-  split groups, then return to Home and choose **Snapshot current layout**. The
-  snapshot records live project members, selected tabs, split ratios, active PDF
-  pages, and the selected attached conversation. **Resume** restores that
-  layout. Project document URLs carry the project ID so reloading a draft also
-  restores its source pages. Collected-passage URLs also carry the PDF page
-  and annotation.
-- **Attach conversations:** Use the project's conversation picker to attach
-  conversations owned by the current human administrator. **Use on resume**
-  marks the conversation restored by **Resume**. **Start a conversation** opens
-  workspace chat; return to the project to attach it after creation.
-- **Collect PDF passages:** Attach a PDF as a `Source`, create an annotation in
-  the PDF reader, and select it under **Collected passages**. Opening a passage
-  jumps to the exact PDF page and annotation. Detaching a source removes its
-  collected passages from the project without deleting the underlying
-  annotations.
+- **Documents and roles:** Creating or capturing a document on Home adds it to
+  the selected project. On the project page, use **Add document** to add an
+  existing document and choose its role (`Source`, `Draft`, `Note`, `Decision`,
+  or `Output`). The menu on each row edits the role and notes, makes a draft the
+  current draft, makes a document the brief, or removes it from the project.
+- **Save and resume tabs:** Open the documents you want and arrange split
+  groups. Then choose **Save open tabs for resuming** in the project menu. This
+  saves the project's open documents, selected tabs, split ratios, active PDF
+  pages, and current chat. **Resume project** restores them. Project document
+  URLs carry the project ID so reloading a draft also restores its source pages.
+  Passage URLs also carry the PDF page and annotation.
+- **Chats:** **Add chat** adds one of your existing chats. **Make current chat**
+  chooses the chat that **Resume project** opens. **Start chat** opens workspace
+  chat; return to the project to add the new chat.
+- **PDF passages:** Add a PDF as a `Source`, create an annotation in the PDF
+  reader, and use **Add passage**. Opening a passage goes to the exact PDF page
+  and annotation. Removing a source also removes its passages from the project.
+  The annotations stay in the PDF.
 
-## Home attention
+## Home
 
-Home displays a body excerpt of the active draft and groups member documents by
-role while hiding empty categories and keeping the purpose brief separate from
-working drafts. Without an explicit selection, Home chooses the project with the
+Home leads with the current draft and lists the other project documents with
+their roles. Without an explicit selection, Home chooses the project with the
 most recent document work rather than the latest project metadata edit.
 
-- **Since your last visit:** Shows proposals targeting project documents or
-  attached conversations, plus sources with newer revisions. Other reviewable
-  proposals appear under workspace attention (including when no project is
-  selected). Pending and stale proposals are labeled separately; a stale
-  proposal needs a fresh base revision before it can be applied.
-- **Source revision checks:** Attaching a source pins its current revision in
-  the membership record. When the source's head changes, Home flags a newer
-  source revision. After inspecting the update, choose **Mark source reviewed**
-  in project management to pin the new head. These indicators compare document
-  revisions and do not claim to count citations inside a draft.
+- **Suggested edits:** One row counts every suggested edit that waits for review
+  in the workspace, and opens Review.
+- **Since your last visit:** Lists changed documents and sources with newer
+  versions.
+- **Source updates:** Adding a source records its current version. When the
+  source changes, Home and the project page show **Source updated**. After you
+  check it, choose **Mark source reviewed** on the project page. The project page
+  also lists the claims in project drafts that use the source.
 
 ## API contract
 
 All routes under `/api/v1/projects` require the trusted human administrator.
-Scoped agent tokens cannot read or manage projects. Project membership does not
+Scoped access tokens cannot read or manage projects. Project membership does not
 grant document access or override conversation ownership.
 
 - `POST /api/v1/projects`: Creates a project and its optional purpose brief in

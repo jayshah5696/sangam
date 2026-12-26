@@ -217,7 +217,7 @@ test.describe('Issue Verification Real Screenshots', () => {
   test('capture issue 69 (welcome screen format dropdown)', async ({ page }) => {
     await page.goto('/')
     await page.waitForTimeout(400)
-    await page.locator('.welcome').screenshot({ path: getOutputPath('issue-69-welcome-format.png') })
+    await page.locator('.page').screenshot({ path: getOutputPath('issue-69-welcome-format.png') })
   })
 
   test('capture issue 71, 72, 73, and 74 (outline formatting, jump, bounded workspace, collapsed rail)', async ({
@@ -320,12 +320,10 @@ Cryptographically signed capability tokens with fine-grained path prefixes.`,
     await expect(settingsSidebar.getByRole('navigation', { name: 'Settings pages' })).toBeVisible()
     await page.screenshot({ path: getOutputPath('issue-104-settings-sidebar.png'), fullPage: false })
 
-    await page.getByRole('button', { name: /Operations/ }).click()
-    await expect(page.getByText(/Sangam Server v/)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Refresh server status' })).toBeVisible()
-    await expect(page.getByText(/Server is healthy/)).toBeVisible()
+    await page.getByRole('button', { name: /^System$/ }).click()
+    await expect(page.locator('#app-version')).toContainText(/\d+\.\d+/)
     await expect(page.getByText(/Up to date/)).toHaveCount(0)
-    await page.locator('.settings-content').screenshot({ path: getOutputPath('issue-75-version-card.png') })
+    await page.locator('.settings-page').screenshot({ path: getOutputPath('issue-75-version-card.png') })
   })
 
   test('capture issue 68 (backup management and deletion UI)', async ({ page, request }) => {
@@ -334,13 +332,14 @@ Cryptographically signed capability tokens with fine-grained path prefixes.`,
     })
 
     await page.goto('/backups')
-    const backupCard = page.locator('.backup-card')
+    const backupCard = page.locator('.backup-row')
     await expect(backupCard).toBeVisible()
-    await backupCard.getByRole('button', { name: 'Delete' }).click()
+    await backupCard.getByRole('button', { name: /^Actions for the backup/ }).click()
+    await page.getByRole('menuitem', { name: 'Delete backup' }).click()
     await expect(backupCard.getByRole('group', { name: 'Confirm backup deletion' })).toBeVisible()
-    await expect(backupCard.getByRole('button', { name: 'Confirm delete' })).toBeVisible()
+    await expect(backupCard.getByRole('button', { name: 'Delete backup' })).toBeVisible()
     await expect(backupCard.getByRole('button', { name: 'Cancel' })).toBeVisible()
-    await page.locator('.utility-page').screenshot({ path: getOutputPath('issue-68-backup-delete.png') })
+    await page.locator('.settings-page').screenshot({ path: getOutputPath('issue-68-backup-delete.png') })
   })
 
   test('capture issue 133 (equal-width fluid tabs and compact inspector chat containment)', async ({

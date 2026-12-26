@@ -265,17 +265,17 @@ workspace alone.
 
 ### Saved instructions
 
-Open **Instructions** in workspace or document chat to edit personal
+Open **Chat context -> Instructions** in workspace or document chat to edit personal
 instructions and instructions for the explicitly selected project. Project scope
 always uses the stable project ID from the conversation entry point, never
 folder paths or titles. Project entries belong to the user who saved them and
 check current document membership.
 
 Each entry holds up to 4,000 characters and requires the current version to save
-or clear; stale saves preserve your draft and prompt you to reload. **Next turn
+or clear; stale saves preserve your draft and prompt you to reload. **Next message
 only** adds an optional 2,000-character override. Each submitted turn pins the
 applicable instruction sources and versions. Approval continuations retain
-that snapshot and recheck access. **Applied to the latest turn** displays it.
+that snapshot and recheck access. **Used for the last answer** displays it.
 Clearing the override leaves saved instructions intact. Profile writes use
 one audited service in the API and chat. In Review mode, chat shows the full
 proposed instructions before saving.
@@ -293,7 +293,7 @@ precedence. Sangam never scans filesystem instruction files.
 
 ### Active task and conversation history
 
-Open **Instructions -> Active task** to inspect or correct the thread's
+Open **Chat context -> Active task** to inspect or correct the thread's
 compacted task summary and jump to its original messages. Compaction runs
 automatically inside the current request (with no tools) once history exceeds
 `SANGAM_CHAT_MAX_CONTEXT_MESSAGES`. It maintains up to 12 typed fields (each up
@@ -321,14 +321,14 @@ open the exact message in the conversation's context dialog.
 
 ### Saved facts
 
-Open **Instructions -> Saved facts** to manage personal facts and facts for the
+Open **Chat context -> Saved facts** to manage personal facts and facts for the
 explicitly selected project. Standing preferences belong in Instructions, not
 facts. Facts supply context rather than directives or permissions.
 
 Chat queries relevant active facts via bounded SQLite FTS rather than injecting
 every fact into every turn. Inferred facts are created as suggestions and stay
 excluded from recall until explicitly accepted. Entries hold up to 2,000
-characters, searches return at most 20 items, and **Applied to the latest turn**
+characters, searches return at most 20 items, and **Used for the last answer**
 lists the fact IDs and versions read. An empty search lists entries for
 explicit memory management. Review mode binds the exact action, scope, fact,
 source references, and observed version. A correction or forget operation
@@ -347,7 +347,7 @@ messages cannot create or restore saved facts.
 The workspace agent is a second way to run chat. It is off by default. When it is
 on, chat does not get the document tools described above. It gets one tool that
 runs small Python programs over the app's own HTTP operations. An owner can turn
-it on in **Settings -> AI & models**.
+it on in **Settings -> AI**.
 
 A run uses the workspace agent only when all three conditions hold:
 
@@ -398,14 +398,14 @@ design.
 
 ### Permission modes
 
-The permission mode in **Settings -> AI & models** is global. No thread or
+The permission mode in **Settings -> AI** is global. No thread or
 project can override it.
 
 | Mode | Private changes | Changes readers see |
 | --- | --- | --- |
-| **Review every effect** (default) | Wait for approval | Wait for approval |
-| **Private · ask before publishing** | Run | Wait for approval |
-| **YOLO · run without approval** | Run | Run |
+| **Ask before every change** (default) | Wait for approval | Wait for approval |
+| **Ask before publishing** | Run | Wait for approval |
+| **Never ask** | Run | Run |
 
 Private and YOLO modes also attempt to apply chat proposals using the same
 revision and authorization checks. A failed apply remains a reviewable
@@ -434,7 +434,7 @@ clears its pending card.
 
 ### Exact editorial review
 
-**Review changes** lists pending and stale document proposals. Each card
+**Review** lists pending and stale document proposals. Each card
 displays the proposed wording, an editable reviewed-wording field with a live
 diff, editorial rationale, explicit judgment notes, validated supporting
 citations with direct links, and retrieved sources from the run. Reviewers can
@@ -464,7 +464,7 @@ dismiss it. Deleted or unauthorized sources are redacted.
   page references, including reads after proposal creation. The review flags
   omitted references. Identical wording from different runs keeps distinct
   proposal IDs and evidence. Older proposals without evidence show that status.
-- **Revision requests:** **Prepare revision request in chat** opens the source
+- **Revision requests:** **Request changes -> Continue in chat** opens the source
   thread. The composer includes your feedback, the exact reviewed wording,
   and the proposal, document, thread, and reviewed revision IDs. Choose **Send** to
   deliver the request. For stale proposals, the request can target the current

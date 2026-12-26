@@ -4,7 +4,6 @@ import { Copy, Pencil, Trash2 } from 'lucide-react'
 import type { Annotation } from '../api'
 import { annotationLink, floatingPosition } from '../pdfAnnotationUi'
 import { annotationTypeLabel } from './pdfResearchTypes'
-import { formatDateTime } from '../formatDateTime'
 
 export function PdfAnnotationPreview({
   annotation,
@@ -74,7 +73,7 @@ export function PdfAnnotationPreview({
         <span>Page {annotation.page_number}</span>
       </header>
       {annotation.selected_text && <blockquote>{annotation.selected_text}</blockquote>}
-      <strong>{annotation.note ?? 'No note'}</strong>
+      {annotation.note && <strong>{annotation.note}</strong>}
       {annotation.tags.length > 0 && (
         <ul aria-label="Annotation tags">
           {annotation.tags.map((tag) => (
@@ -83,9 +82,6 @@ export function PdfAnnotationPreview({
         </ul>
       )}
       <footer>
-        <span>
-          {annotation.updated_by_name} · {formatDateTime(annotation.updated_at)}
-        </span>
         <div>
           <button type="button" aria-label="Edit annotation" onClick={onEdit}>
             <Pencil size="var(--icon-inline)" /> Edit

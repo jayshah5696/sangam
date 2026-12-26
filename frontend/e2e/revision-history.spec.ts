@@ -41,7 +41,7 @@ test('history loads revision summaries and fetches content only when preview is 
   expect(revisionRequests).toEqual([])
 
   await page.getByRole('button', { name: 'Preview' }).last().click()
-  await expect(page.getByText('Rendered revision')).toBeVisible()
+  await expect(page.locator('.revision-render-preview')).toBeVisible()
   await expect(page.getByText('Older body')).toBeVisible()
   expect(revisionRequests).toContain(
     `/api/v1/documents/${document.document_id}/revisions/${document.current_revision_id}`,
@@ -67,9 +67,9 @@ test('older summary pages support exact preview and comparison', async ({ page, 
   await page.getByRole('button', { name: 'Open document inspector' }).click()
   await page.getByRole('tab', { name: 'History', exact: true }).click()
   await expect(page.locator('.revision')).toHaveCount(20)
-  await page.getByRole('button', { name: 'Load older revisions', exact: true }).click()
+  await page.getByRole('button', { name: 'Show older versions', exact: true }).click()
   await expect(page.locator('.revision')).toHaveCount(22)
-  await expect(page.getByRole('button', { name: 'Load older revisions' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Show older versions' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Preview', exact: true }).last().click()
   await expect(page.locator('.revision-render-preview')).toContainText('Original oldest body')
   await page.locator('.revision-render-preview').scrollIntoViewIfNeeded()

@@ -9,7 +9,6 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
-  AlertTriangle,
   ArrowRightLeft,
   BookmarkCheck,
   Columns2,
@@ -302,7 +301,6 @@ export function DocumentWorkspace({
     const staleList: Array<{
       citation: ReturnType<typeof extractDraftCitations>[number]
       sourceDoc: (typeof docs)[number]
-      reason: string
       matchingEvidence?: (typeof evidence)[number]
     }> = []
 
@@ -319,7 +317,6 @@ export function DocumentWorkspace({
         staleList.push({
           citation: cite,
           sourceDoc,
-          reason: change.reason || 'Source has updated',
           matchingEvidence,
         })
       }
@@ -345,7 +342,6 @@ export function DocumentWorkspace({
             rawCitation: '',
           },
           sourceDoc,
-          reason: change.reason || 'Source has updated',
           matchingEvidence: item,
         })
       }
@@ -423,85 +419,85 @@ export function DocumentWorkspace({
       } ${document.content_type === 'application/pdf' ? 'pdf-document-workspace' : ''}`}
     >
       <header className="document-header">
-        <div className="document-header-main">
-          <div className="document-header-meta">
-            {document.content_type !== 'application/pdf' ? (
-              <DocumentLocationControl
-                document={document}
-                saveState={saveState}
-                onUpdated={(updated) => updateCachedDocument(updated)}
-              />
-            ) : (
-              <p className="section-label">{document.path ?? 'Saved draft'}</p>
-            )}
-            <div className="document-header-status">
-              {document.content_type !== 'application/pdf' && <PublicationStatusBadge document={document} />}
-              <span className={`save-state ${saveState}`} role="status" aria-live="polite" aria-atomic="true">
-                {document.content_type === 'application/pdf'
-                  ? 'Immutable source'
-                  : saveLabel(saveState, Boolean(document.path))}
+        <div className="document-header-lead">
+          <div className="document-title">
+            <h1 aria-label={draftTitle || 'Untitled document'}>
+              <span className="document-title-accessible" aria-hidden="true">
+                {draftTitle}
               </span>
-            </div>
-          </div>
-
-          <div className="document-header-row">
-            <div className="document-header-title-wrap">
-              <h1 aria-label={draftTitle || 'Untitled document'}>
-                <span className="document-title-accessible" aria-hidden="true">
-                  {draftTitle}
-                </span>
-                <input
-                  className="document-title-input"
-                  aria-label="Document title"
-                  value={draftTitle}
-                  disabled={titleMutation.isPending}
-                  onChange={(event) => setDraftTitle(event.target.value)}
-                  onBlur={(event) => {
-                    const title = event.currentTarget.value.trim()
-                    if (title && title !== document.title) titleMutation.mutate(title)
-                    else if (!title) setDraftTitle(document.title)
-                  }}
-                  onKeyDown={(event) => {
-                    if (isComposingKey(event.nativeEvent)) return
-                    if (event.key === 'Enter') {
-                      event.preventDefault()
-                      event.currentTarget.blur()
-                    }
-                    if (event.key === 'Escape') {
-                      event.stopPropagation()
-                      setDraftTitle(document.title)
-                      event.currentTarget.blur()
-                    }
-                  }}
-                />
-              </h1>
-              {titleMutation.isError && (
-                <small className="error-text" role="alert">
-                  {writeFailureMessage(titleMutation.error, 'Title could not be saved.')}
-                </small>
-              )}
-            </div>
-
-            {document.content_type !== 'application/pdf' && (
-              <div className="document-header-toolbar">
-                <DocumentToolbar
-                  document={document}
-                  saveState={saveState}
-                  mode={mode}
-                  onMode={(nextMode) => sessions.updateSession(documentId, { mode: nextMode })}
-                  canCloseGroup={canCloseGroup}
-                  onSplit={onSplit}
-                  onCloseGroup={onCloseGroup}
-                  onUpdated={(updated) => updateCachedDocument(updated)}
-                  onDeleted={async () => {
-                    await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
-                    onDeleted()
-                  }}
-                />
-              </div>
+              <input
+                className="document-title-input"
+                aria-label="Document title"
+                value={draftTitle}
+                disabled={titleMutation.isPending}
+                onChange={(event) => setDraftTitle(event.target.value)}
+                onBlur={(event) => {
+                  const title = event.currentTarget.value.trim()
+                  if (title && title !== document.title) titleMutation.mutate(title)
+                  else if (!title) setDraftTitle(document.title)
+                }}
+                onKeyDown={(event) => {
+                  if (isComposingKey(event.nativeEvent)) return
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    event.currentTarget.blur()
+                  }
+                  if (event.key === 'Escape') {
+                    event.stopPropagation()
+                    setDraftTitle(document.title)
+                    event.currentTarget.blur()
+                  }
+                }}
+              />
+            </h1>
+            {titleMutation.isError && (
+              <small className="error-text" role="alert">
+                {writeFailureMessage(titleMutation.error, 'Title could not be saved.')}
+              </small>
             )}
           </div>
+
+          {document.content_type === 'application/pdf' ? (
+            document.path && <span className="document-path">{document.path}</span>
+          ) : (
+            <DocumentLocationControl
+              document={document}
+              saveState={saveState}
+              onUpdated={(updated) => updateCachedDocument(updated)}
+            />
+          )}
         </div>
+        {document.content_type !== 'application/pdf' && (
+          <>
+            <div className="document-header-status">
+              <div className="save-state-slot">
+                <span
+                  className={`save-state ${saveState}`}
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                >
+                  {saveLabel(saveState, Boolean(document.path))}
+                </span>
+              </div>
+              <PublicationStatusBadge document={document} />
+            </div>
+            <DocumentToolbar
+              document={document}
+              saveState={saveState}
+              mode={mode}
+              onMode={(nextMode) => sessions.updateSession(documentId, { mode: nextMode })}
+              canCloseGroup={canCloseGroup}
+              onSplit={onSplit}
+              onCloseGroup={onCloseGroup}
+              onUpdated={(updated) => updateCachedDocument(updated)}
+              onDeleted={async () => {
+                await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
+                onDeleted()
+              }}
+            />
+          </>
+        )}
       </header>
       <MobileCompanionBar currentDocument={document} />
       {document.content_type === 'application/pdf' && <MobileInspectorToggle />}
@@ -509,7 +505,6 @@ export function DocumentWorkspace({
         <ConflictRecoveryNotice
           document={document}
           localContent={content}
-          baseRevisionId={session.baseRevisionId}
           serverHead={conflictHeadQuery.data}
           loading={conflictHeadQuery.isLoading || conflictHeadQuery.isFetching}
           error={conflictHeadQuery.isError}
@@ -521,7 +516,7 @@ export function DocumentWorkspace({
       )}
       {document.content_type !== 'application/pdf' && saveState === 'failed' && (
         <div className="notice error-notice" role="alert">
-          <span>Save failed. Sangam stopped retrying so it will not keep sending a failing request.</span>
+          <span>Your changes are not saved. Keep this tab open.</span>
           <button type="button" onClick={() => sessions.retrySave(documentId)}>
             Retry save
           </button>
@@ -548,7 +543,7 @@ export function DocumentWorkspace({
         <StateMessage
           compact
           kind="error"
-          title="Evidence could not be kept"
+          title="The passage could not be saved"
           description={source.captureError}
         />
       )}
@@ -584,20 +579,13 @@ export function DocumentWorkspace({
       {staleDraftCitations.length > 0 && (
         <aside className="source-recheck-callout" role="alert" aria-label="Source changed alert">
           <div className="source-recheck-callout-header">
-            <div className="source-recheck-callout-title">
-              <AlertTriangle size="var(--icon-control)" style={{ flexShrink: 0 }} />
-              <div>
-                <strong>The source behind this paragraph has changed.</strong>
-                <p>
-                  {staleDraftCitations[0]?.sourceDoc.title}: {staleDraftCitations[0]?.reason}. Compare the old
-                  passage with the new one to decide whether to update the reference or revise your
-                  conclusion.
-                </p>
-              </div>
+            <div>
+              <strong>A source this document cites has changed.</strong>
+              <p>{staleDraftCitations[0]?.sourceDoc.title}</p>
             </div>
             <button
               type="button"
-              className="panel-button"
+              className="secondary-action"
               onClick={() => {
                 const target = staleDraftCitations[0]
                 if (!target) return
@@ -618,7 +606,7 @@ export function DocumentWorkspace({
                 })
               }}
             >
-              Compare the old passage with the new one
+              Compare versions
             </button>
           </div>
         </aside>
@@ -633,12 +621,12 @@ export function DocumentWorkspace({
       )}
       <div className={`editing-surface mode-${mode}`}>
         {document.content_type === 'application/pdf' && (
-          <Suspense fallback={<div className="center-message">Preparing PDF reader…</div>}>
+          <Suspense fallback={<div className="center-message">Opening PDF…</div>}>
             <PdfResearchWorkspace document={document} />
           </Suspense>
         )}
         {document.content_type !== 'application/pdf' && mode !== 'preview' && (
-          <Suspense fallback={<div className="editor muted">Preparing editor…</div>}>
+          <Suspense fallback={<div className="editor muted">Opening editor…</div>}>
             <MarkdownEditor
               ref={editorRef}
               value={content}
@@ -664,17 +652,17 @@ export function DocumentWorkspace({
           </Suspense>
         )}
         {mode !== 'edit' && document.content_type === 'text/markdown' && (
-          <Suspense fallback={<div className="markdown-preview muted">Preparing preview…</div>}>
+          <Suspense fallback={<div className="markdown-preview muted">Opening preview…</div>}>
             <MarkdownPreview content={settledContent} readable resolveAsset={resolveAsset} />
           </Suspense>
         )}
         {mode !== 'edit' && document.content_type === 'text/csv' && (
-          <Suspense fallback={<div className="csv-preview muted">Preparing table…</div>}>
+          <Suspense fallback={<div className="csv-preview muted">Opening table…</div>}>
             <CsvPreview content={settledContent} />
           </Suspense>
         )}
         {mode !== 'edit' && document.content_type === 'text/html' && (
-          <Suspense fallback={<div className="markdown-preview muted">Preparing HTML preview…</div>}>
+          <Suspense fallback={<div className="markdown-preview muted">Opening preview…</div>}>
             {htmlJavascript.data?.enabled && saveState === 'saved' ? (
               <TrustedHtmlPreview document={document} revisionId={document.current_revision_id} />
             ) : (
@@ -689,9 +677,9 @@ export function DocumentWorkspace({
       {document.content_type !== 'application/pdf' && mode !== 'preview' && (
         <div className="editor-tools">
           <label>
-            Internal link
+            Link to
             <select
-              aria-label="Internal link"
+              aria-label="Link to a document"
               value={linkTarget}
               onChange={(event) => setLinkTarget(event.target.value)}
             >
@@ -708,7 +696,6 @@ export function DocumentWorkspace({
                 type="button"
                 className="secondary-action"
                 disabled={imageUpload.pending > 0}
-                title="Add an image to the workspace attachments folder"
                 onClick={() => imageInputRef.current?.click()}
               >
                 <ImagePlus size="var(--icon-inline)" /> {imageUpload.pending ? 'Adding image…' : 'Image'}
@@ -741,18 +728,12 @@ export function DocumentWorkspace({
                   .keepSelection(sel, snapshot, captured?.revisionId, captured?.occurrence ?? 0)
                   .catch(() => {})
               }}
-              title="Keep selected text as evidence"
             >
               <BookmarkCheck size="var(--icon-inline)" /> Keep evidence
             </button>
           )}
           <span>
             Ln {selection.line}, Col {selection.column}
-            {selection.selectedCharacters ? ` · ${selection.selectedCharacters} selected` : ''}
-          </span>
-          <span className="desktop-shortcut">
-            <kbd>⌘F</kbd>
-            <small>find/replace</small>
           </span>
         </div>
       )}
@@ -900,88 +881,63 @@ function CitedRevisionEvidence({
     <section ref={ref} tabIndex={-1} className="citation-evidence" aria-labelledby="citation-evidence-title">
       <header>
         <div>
-          <p className="section-label">Pinned chat citation</p>
           <strong id="citation-evidence-title">
-            {current ? 'Cited revision is the current head' : 'Source changed since this citation'}
+            {current ? 'Cited version' : 'This document has changed since it was cited'}
           </strong>
-          <small>
-            Cited {shortRevision(target.revisionId)} · current {shortRevision(document.current_revision_id)}
-          </small>
         </div>
         <button type="button" className="secondary-action" onClick={onClose}>
-          Close cited revision
+          Close cited version
         </button>
       </header>
-      {loading && <StateMessage compact kind="loading" title="Loading the immutable cited revision…" />}
+      {loading && <StateMessage compact kind="loading" title="Loading the cited version" />}
       {error && (
-        <StateMessage
-          compact
-          kind="error"
-          title="The cited revision is not available in this document’s history"
-          description="The current head has not been substituted."
-        />
+        <StateMessage compact kind="error" title="The cited version is not in this document’s history" />
       )}
       {quoteLocator && document.content_type !== 'application/pdf' && (
         <section
           ref={quoteRef}
           tabIndex={-1}
           className="citation-quote"
-          aria-label="Exact cited passage"
+          aria-label="Cited passage"
           data-source-revision={revision?.revision_id}
         >
-          <p className="section-label">Exact cited passage</p>
           <blockquote>{quoteLocator.exact}</blockquote>
         </section>
       )}
       {revision && hasQuote && !quoteLocator && (
-        <StateMessage
-          compact
-          kind="error"
-          title="The passage locator is outside this revision"
-          description="The current head has not been substituted."
-        />
+        <StateMessage compact kind="error" title="The cited passage was not found in this version" />
       )}
       {revision && (
         <details open data-source-revision={revision.revision_id}>
-          <summary>Exact cited content</summary>
+          <summary>Full cited version</summary>
           {document.content_type === 'text/markdown' ? (
-            <Suspense fallback={<div className="markdown-preview muted">Preparing cited Markdown…</div>}>
+            <Suspense fallback={<div className="markdown-preview muted">Opening preview…</div>}>
               <MarkdownPreview content={revision.content} />
             </Suspense>
           ) : document.content_type === 'text/html' ? (
-            <Suspense fallback={<div className="markdown-preview muted">Preparing cited HTML…</div>}>
+            <Suspense fallback={<div className="markdown-preview muted">Opening preview…</div>}>
               <HtmlPreview content={revision.content} />
             </Suspense>
           ) : document.content_type === 'text/csv' ? (
-            <Suspense fallback={<div className="csv-preview muted">Preparing cited table…</div>}>
+            <Suspense fallback={<div className="csv-preview muted">Opening table…</div>}>
               <CsvPreview content={revision.content} />
             </Suspense>
           ) : null}
           {document.content_type === 'text/html' && <SelectableHtmlText content={revision.content} />}
           {passage && (
-            <pre className="cited-source-text" aria-label="Exact cited passage">
+            <pre className="cited-source-text" aria-label="Cited passage">
               {sourceText.slice(0, passage.start)}
               <mark>{sourceText.slice(passage.start, passage.end)}</mark>
               {sourceText.slice(passage.end)}
             </pre>
           )}
           {locator && !passage && (
-            <StateMessage
-              compact
-              kind="error"
-              title="The cited passage is absent from this revision"
-              description="The pin has been preserved. The current head has not been substituted."
-            />
+            <StateMessage compact kind="error" title="The cited passage was not found in this version" />
           )}
         </details>
       )}
     </section>
   )
-}
-
-function shortRevision(value?: string) {
-  if (!value) return 'unknown revision'
-  return value.length > 12 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value
 }
 
 function MobileInspectorToggle() {
@@ -992,7 +948,6 @@ function MobileInspectorToggle() {
       type="button"
       className="icon-button mobile-inspector-toggle pdf-mobile-inspector-toggle"
       aria-label="Open document inspector"
-      title="Open document inspector"
       onClick={() => updatePreferences({ rightVisible: true, rightTab: 'research' })}
     >
       <PanelRightOpen size="var(--icon-control)" />
@@ -1031,7 +986,7 @@ function DocumentDetailsFields({
         />
       </label>
       <label>
-        Workspace path
+        Path
         <input
           value={path}
           onChange={(event) => {
@@ -1134,8 +1089,13 @@ function DocumentToolbar({
           </button>
         </div>
         {document.content_type === 'text/csv' && (
-          <a className="secondary-action" href={api.workbookUrl([document.document_id])} download>
-            <Download size="var(--icon-inline)" /> Download Excel
+          <a
+            className="secondary-action workbook-download"
+            title="Download Excel"
+            href={api.workbookUrl([document.document_id])}
+            download
+          >
+            <Download size="var(--icon-inline)" /> <span>Download Excel</span>
           </a>
         )}
         <ActionDialog
@@ -1177,7 +1137,7 @@ function DocumentToolbar({
                       close()
                     }}
                   >
-                    <PanelRightClose size="var(--icon-inline)" /> Close group
+                    <PanelRightClose size="var(--icon-inline)" /> Close this pane
                   </button>
                 )}
               </div>
@@ -1220,7 +1180,6 @@ function DocumentToolbar({
           type="button"
           className="icon-button mobile-inspector-toggle"
           aria-label="Open document inspector"
-          title="More document tools"
           onClick={() => updatePreferences({ rightVisible: true })}
         >
           <PanelRightOpen size="var(--icon-control)" />
@@ -1288,7 +1247,7 @@ export function MobileCompanionBar({ currentDocument }: { currentDocument: Docum
   }
 
   return (
-    <div className="mobile-companion-bar" role="region" aria-label="Connected companion surface">
+    <div className="mobile-companion-bar" role="region" aria-label="Switch document">
       <button
         type="button"
         className="mobile-companion-button"
@@ -1300,7 +1259,7 @@ export function MobileCompanionBar({ currentDocument }: { currentDocument: Docum
           className="mobile-companion-icon-switch"
           aria-hidden="true"
         />
-        <span className="mobile-companion-meta">Switch to {targetLabel}:</span>
+        <span className="mobile-companion-meta">Switch to {targetLabel}</span>
         <span className="mobile-companion-title">{targetTitle || targetPath || 'Untitled'}</span>
       </button>
     </div>

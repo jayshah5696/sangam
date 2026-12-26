@@ -2,23 +2,13 @@ import { isComposingKey } from '../../keyboard'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import {
-  AlertTriangle,
-  ArrowRight,
-  Check,
-  ExternalLink,
-  GitCompare,
-  MessageSquare,
-  Trash2,
-  X,
-} from 'lucide-react'
+import { Trash2, X } from 'lucide-react'
 import { api, type Document, type DocumentSummary } from '../../api'
 import { announceCitationNavigation } from '../../citationNavigation'
 import { citationHref } from '../../citationNavigation'
 import { chatNavigationState } from '../../chatNavigation'
 import { useDocumentSessions } from '../../documentSessions'
 import { itemToEvidenceReference, type EvidenceItem } from '../../evidenceCitation'
-import { shortRevision } from '../../evidenceCitation'
 import { useTheme } from '../../theme'
 import { EVIDENCE_STAYS_PINNED_MESSAGE, useWorkspaceEvidence } from '../../workspaceEvidenceState'
 import { SourceVersionComparisonModal } from './SourceVersionComparisonModal'
@@ -105,51 +95,48 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
   return (
     <section className="workspace-evidence-rail" aria-label="Workspace evidence">
       <header className="evidence-rail-header">
-        <div>
-          <strong>Workspace evidence</strong>
-        </div>
-        <div className="evidence-rail-meta">
-          <div className="evidence-view-toggle" role="group" aria-label="Evidence display mode">
-            <button
-              type="button"
-              className={`evidence-view-btn ${viewMode === 'list' ? 'active' : ''}`}
-              onClick={() => setViewMode('list')}
-              aria-label="List view"
-            >
-              List
-            </button>
-            <button
-              type="button"
-              className={`evidence-view-btn ${viewMode === 'matrix' ? 'active' : ''}`}
-              onClick={() => setViewMode('matrix')}
-              aria-label="Claim matrix view"
-            >
-              Matrix
-            </button>
-          </div>
-          <span className="scope-badge">{evidence.length} kept</span>
-          {evidence.length > 0 && (
+        <h3>Evidence</h3>
+        {evidence.length > 0 && (
+          <div className="evidence-rail-meta">
+            <div className="evidence-view-toggle" role="group" aria-label="Evidence display mode">
+              <button
+                type="button"
+                className={`evidence-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+                onClick={() => setViewMode('list')}
+                aria-label="List view"
+              >
+                List
+              </button>
+              <button
+                type="button"
+                className={`evidence-view-btn ${viewMode === 'matrix' ? 'active' : ''}`}
+                onClick={() => setViewMode('matrix')}
+                aria-label="Claim matrix view"
+              >
+                Matrix
+              </button>
+            </div>
             <button
               type="button"
               className="icon-button-sm"
-              title="Clear all kept evidence"
+              title="Remove all evidence"
               aria-label="Clear all kept evidence"
               onClick={() => void clearEvidence().catch(() => {})}
             >
-              <Trash2 size="var(--icon-detail)" />
+              <Trash2 size="var(--icon-inline)" />
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </header>
       {error && (
         <StateMessage
           compact
           kind="error"
-          title="Evidence storage failed"
+          title="The evidence could not be saved"
           description={error}
           action={
             <button type="button" className="secondary-action" onClick={retry}>
-              Retry evidence storage
+              Retry
             </button>
           }
         />
@@ -168,7 +155,7 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
               <input
                 type="search"
                 aria-label="Filter evidence"
-                placeholder="Search kept evidence…"
+                placeholder="Filter evidence"
                 value={filterQuery}
                 onChange={(event) => setFilterQuery(event.target.value)}
               />
@@ -177,7 +164,7 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
 
           {comparingWithId && (
             <div className="evidence-compare-prompt" role="status">
-              <span>Select another excerpt below to compare side by side.</span>
+              <span>Choose a second passage to compare.</span>
               <button type="button" className="secondary-action" onClick={() => setComparingWithId(null)}>
                 Cancel
               </button>
@@ -203,16 +190,11 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
 
           {filteredEvidence.length === 0 ? (
             error ? null : (
-              <StateMessage
-                compact
-                kind="empty"
-                title={evidence.length === 0 ? 'No evidence kept yet' : 'No evidence matches your search'}
-                description={
-                  evidence.length === 0
-                    ? 'Select a passage in a PDF, imported article, or document and choose Keep as evidence.'
-                    : undefined
-                }
-              />
+              <p className="inspector-empty">
+                {evidence.length === 0
+                  ? 'Select text in a document, then choose Keep as evidence.'
+                  : 'No matching evidence.'}
+              </p>
             )
           ) : (
             <div className="evidence-items-list" role="feed" aria-label="Kept evidence list">
@@ -229,22 +211,22 @@ export function WorkspaceEvidenceRail({ document }: { document?: Document | null
                       navigate({ to: '/documents/$documentId', params: { documentId: targetDraftId } }),
                     ])
                     updatePreferences({ rightVisible: !matchMedia('(max-width: 900px)').matches })
-                    if (!inserted)
-                      throw new Error('The destination editor did not insert the passage. Try again.')
+                    if (!inserted) throw new Error('The passage was not inserted. Try again.')
                   }}
                   onOpenSource={() => openSource(item)}
                   onAskInChat={() => askInChat(item)}
                   onCompare={() => handleStartCompare(item)}
                   onInspectSourceChange={() => setInspectingChangeItem(item)}
                   onUpdateClaim={async (claim, targetDraftId) => {
-                    if (!targetDraftId)
-                      throw new Error('Choose a destination draft before attaching a claim.')
+                    if (!targetDraftId) throw new Error('Choose a document before you add a claim.')
                     const existing = sessions.getSession(targetDraftId)
                     if (existing.content === undefined || existing.draftPersistenceOperation === 'read')
                       await sessions.initializeDocument(await api.getDocument(targetDraftId))
                     const target = sessions.getSession(targetDraftId)
                     if (target.draftPersistenceState === 'failed')
-                      throw new Error('Recover the destination draft before attaching a claim.')
+                      throw new Error(
+                        'The chosen document has unsaved changes that need attention. Open it first.',
+                      )
                     return updateEvidence(item.id, {
                       claim,
                       claimTarget: {
@@ -342,23 +324,10 @@ function EvidenceCard({
     >
       <header className="evidence-card-header">
         <div className="evidence-card-source">
-          <button
-            type="button"
-            className="evidence-source-link"
-            title="Open exact source document"
-            onClick={onOpenSource}
-          >
-            <strong>{item.sourceTitle}</strong>
-            <ExternalLink size="var(--icon-detail)" />
+          <button type="button" className="evidence-source-link" title="Open source" onClick={onOpenSource}>
+            {item.sourceTitle}
           </button>
-          <div className="evidence-card-badges">
-            {item.pageNumber && <span className="evidence-badge">p. {item.pageNumber}</span>}
-            {item.pinnedRevisionId && (
-              <span className="evidence-badge" title={`Pinned revision ${item.pinnedRevisionId}`}>
-                rev {shortRevision(item.pinnedRevisionId)}
-              </span>
-            )}
-          </div>
+          {item.pageNumber && <span className="evidence-page">Page {item.pageNumber}</span>}
         </div>
         <button
           type="button"
@@ -367,26 +336,19 @@ function EvidenceCard({
           aria-label="Remove evidence"
           onClick={() => void commitMetadata(onRemove)}
         >
-          <X size="var(--icon-detail)" />
+          <X size="var(--icon-inline)" />
         </button>
       </header>
       {actionError && (
-        <StateMessage compact kind="error" title="Evidence action failed" description={actionError} />
+        <StateMessage compact kind="error" title="This did not work" description={actionError} />
       )}
 
       {sourceChanged && (
         <div className="evidence-source-changed-alert" role="alert">
-          <AlertTriangle size="var(--icon-inline)" />
-          <div>
-            <strong>Source changed</strong>
-            <small>
-              Pinned {shortRevision(item.pinnedRevisionId)} &middot; Head{' '}
-              {shortRevision(sourceDoc?.current_revision_id)}
-            </small>
-          </div>
+          <strong>Source changed</strong>
           <button
             type="button"
-            className="secondary-action button-sm"
+            className="quiet-action"
             aria-label="Compare source versions"
             onClick={onInspectSourceChange}
           >
@@ -401,13 +363,12 @@ function EvidenceCard({
 
       {item.claim || editingClaim ? (
         <div className="evidence-card-claim">
-          <span className="evidence-meta-label">Claim:</span>
+          <span className="evidence-meta-label">Claim</span>
           {editingClaim ? (
             <div className="evidence-meta-edit">
               <input
                 aria-label="Claim statement"
                 value={claimText}
-                placeholder="Attach a claim or conclusion…"
                 onChange={(e) => setClaimText(e.target.value)}
                 onKeyDown={(e) => {
                   if (isComposingKey(e.nativeEvent)) return
@@ -421,7 +382,7 @@ function EvidenceCard({
               />
               <button
                 type="button"
-                className="secondary-action button-sm"
+                className="secondary-action"
                 onClick={() => {
                   void commitMetadata(
                     () => onUpdateClaim(claimText, destination),
@@ -437,7 +398,7 @@ function EvidenceCard({
               type="button"
               className="evidence-meta-text"
               onClick={() => setEditingClaim(true)}
-              title="Click to edit claim"
+              title="Edit claim"
             >
               {item.claim}
             </button>
@@ -445,19 +406,18 @@ function EvidenceCard({
         </div>
       ) : (
         <button type="button" className="evidence-inline-add" onClick={() => setEditingClaim(true)}>
-          + Attach to a claim
+          Add claim
         </button>
       )}
 
       {item.note || editingNote ? (
         <div className="evidence-card-note">
-          <span className="evidence-meta-label">Note:</span>
+          <span className="evidence-meta-label">Note</span>
           {editingNote ? (
             <div className="evidence-meta-edit">
               <input
                 aria-label="Evidence note"
                 value={noteText}
-                placeholder="Add contextual note…"
                 onChange={(e) => setNoteText(e.target.value)}
                 onKeyDown={(e) => {
                   if (isComposingKey(e.nativeEvent)) return
@@ -471,7 +431,7 @@ function EvidenceCard({
               />
               <button
                 type="button"
-                className="secondary-action button-sm"
+                className="secondary-action"
                 onClick={() => {
                   void commitMetadata(
                     () => onUpdateNote(noteText),
@@ -487,7 +447,7 @@ function EvidenceCard({
               type="button"
               className="evidence-meta-text"
               onClick={() => setEditingNote(true)}
-              title="Click to edit note"
+              title="Edit note"
             >
               {item.note}
             </button>
@@ -495,7 +455,7 @@ function EvidenceCard({
         </div>
       ) : (
         <button type="button" className="evidence-inline-add" onClick={() => setEditingNote(true)}>
-          + Add note
+          Add note
         </button>
       )}
 
@@ -503,11 +463,11 @@ function EvidenceCard({
         {!activeDraftId && (
           <select
             className="evidence-draft-select"
-            aria-label="Destination draft"
+            aria-label="Document to insert into"
             value={targetDraft}
             onChange={(e) => setTargetDraft(e.target.value)}
           >
-            <option value="">Choose a destination draft…</option>
+            <option value="">Choose a document</option>
             {availableDrafts.map((d) => (
               <option key={d.document_id} value={d.document_id}>
                 {d.path ?? d.title}
@@ -517,43 +477,24 @@ function EvidenceCard({
         )}
         <button
           type="button"
-          className="panel-button"
+          className="secondary-action"
           disabled={!destination || inserting}
           onClick={() => void handleInsert()}
         >
-          {inserted ? <Check size="var(--icon-inline)" /> : <ArrowRight size="var(--icon-inline)" />}
-          {inserted ? 'Inserted at cursor' : inserting ? 'Opening destination…' : 'Insert at cursor'}
+          {inserted ? 'Inserted' : inserting ? 'Inserting…' : 'Insert at cursor'}
         </button>
 
-        <div className="evidence-card-secondary-row">
-          <button
-            type="button"
-            className="secondary-action button-sm"
-            title="Ask about this excerpt in chat"
-            onClick={onAskInChat}
-          >
-            <MessageSquare size="var(--icon-detail)" />
-            Ask
-          </button>
-          <button
-            type="button"
-            className={`secondary-action button-sm ${isComparingTarget ? 'active' : ''}`}
-            title="Compare with another excerpt"
-            onClick={onCompare}
-          >
-            <GitCompare size="var(--icon-detail)" />
-            Compare
-          </button>
-          <button
-            type="button"
-            className="secondary-action button-sm"
-            title="Open exact source document"
-            onClick={onOpenSource}
-          >
-            <ExternalLink size="var(--icon-detail)" />
-            Source
-          </button>
-        </div>
+        <button type="button" className="quiet-action" title="Ask about this passage" onClick={onAskInChat}>
+          Ask
+        </button>
+        <button
+          type="button"
+          className={`quiet-action ${isComparingTarget ? 'active' : ''}`}
+          title="Compare with another passage"
+          onClick={onCompare}
+        >
+          Compare
+        </button>
       </div>
     </article>
   )
@@ -568,45 +509,32 @@ function ExcerptComparisonModal({
 }) {
   const [a, b] = pair
   return (
-    <ModalDialog className="evidence-modal-dialog" ariaLabel="Compare evidence excerpts" onClose={onClose}>
+    <ModalDialog className="evidence-modal-dialog" ariaLabel="Compare passages" onClose={onClose}>
       <div className="evidence-modal-content">
         <header className="evidence-modal-header">
-          <strong>Compare excerpts</strong>
+          <h2>Compare passages</h2>
           <button type="button" className="icon-button-sm" onClick={onClose} aria-label="Close comparison">
             <X size="var(--icon-control)" />
           </button>
         </header>
         <div className="evidence-comparison-columns">
           <div className="evidence-comparison-pane">
-            <p className="section-label">{a.sourceTitle}</p>
-            {a.claim && (
-              <p className="comparison-claim">
-                <strong>Claim:</strong> {a.claim}
-              </p>
-            )}
+            <h3>{a.sourceTitle}</h3>
+            {a.claim && <p className="comparison-claim">{a.claim}</p>}
             <blockquote className="evidence-card-quote">
               <p>{a.selectedText}</p>
             </blockquote>
-            {a.note && <small className="small-muted">Note: {a.note}</small>}
+            {a.note && <p className="small-muted">{a.note}</p>}
           </div>
           <div className="evidence-comparison-pane">
-            <p className="section-label">{b.sourceTitle}</p>
-            {b.claim && (
-              <p className="comparison-claim">
-                <strong>Claim:</strong> {b.claim}
-              </p>
-            )}
+            <h3>{b.sourceTitle}</h3>
+            {b.claim && <p className="comparison-claim">{b.claim}</p>}
             <blockquote className="evidence-card-quote">
               <p>{b.selectedText}</p>
             </blockquote>
-            {b.note && <small className="small-muted">Note: {b.note}</small>}
+            {b.note && <p className="small-muted">{b.note}</p>}
           </div>
         </div>
-        <footer className="evidence-modal-footer">
-          <button type="button" className="secondary-action" onClick={onClose}>
-            Close
-          </button>
-        </footer>
       </div>
     </ModalDialog>
   )

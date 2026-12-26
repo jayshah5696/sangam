@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Upload } from 'lucide-react'
 import { api, type Document } from '../../api'
 import { useWorkbench } from '../../workbench'
 import { queryKeys } from '../../queryKeys'
+import { InfoTip } from '../ui/InfoTip'
 
 export function PdfReplacementControl({ document }: { document: Document }) {
   const queryClient = useQueryClient()
@@ -32,14 +32,15 @@ export function PdfReplacementControl({ document }: { document: Document }) {
     },
   })
   return (
-    <section className="metadata-editor pdf-replacement-properties">
-      <div>
-        <strong>Replacement PDF</strong>
-        <p className="small-muted">Import a new immutable document linked to this source.</p>
+    <section className="metadata-editor">
+      <div className="inspector-section-title">
+        <h3>Replacement PDF</h3>
+        <InfoTip label="About Replacement PDF">
+          Sangam adds the new PDF as its own document and links it to this one. This PDF stays unchanged.
+        </InfoTip>
       </div>
       <label className="pdf-replacement-button" aria-disabled={replacement.isPending || undefined}>
-        <Upload size="var(--icon-inline)" />
-        <span>{replacement.isPending ? 'Importing…' : 'Choose PDF'}</span>
+        <span>{replacement.isPending ? 'Importing…' : 'Choose a PDF'}</span>
         <input
           type="file"
           accept="application/pdf,.pdf"

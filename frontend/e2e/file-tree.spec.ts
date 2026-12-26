@@ -121,6 +121,7 @@ test('a mouse drag moves the whole selection, and Escape cancels a drag', async 
   await scrollToRow(tree, source)
   await item(tree, names[1]!).click({ modifiers: ['ControlOrMeta'] })
   const drag = async () => {
+    await item(tree, target).scrollIntoViewIfNeeded()
     const from = (await item(tree, names[0]!).boundingBox())!
     const to = (await item(tree, target).boundingBox())!
     await page.mouse.move(from.x + 80, from.y + 12)
@@ -140,7 +141,6 @@ test('a mouse drag moves the whole selection, and Escape cancels a drag', async 
   await page.mouse.up()
   await expect.poll(() => pathOf(ids[0]!)).toBe(`${target}/${names[0]}`)
   await expect.poll(() => pathOf(ids[1]!)).toBe(`${target}/${names[1]}`)
-  await expect(item(tree, target)).toHaveAccessibleName(`${target}, 2 documents`)
   await expect(page.getByLabel('Selected item actions')).toContainText('2 selected')
 })
 

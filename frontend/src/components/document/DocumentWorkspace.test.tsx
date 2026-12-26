@@ -144,7 +144,7 @@ it('keeps a renamed title when only the path is saved', async () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'Document actions' }))
   expect(field('Title').value).toBe('Renamed')
-  fireEvent.change(field('Workspace path'), { target: { value: 'notes/renamed.md' } })
+  fireEvent.change(field('Path'), { target: { value: 'notes/renamed.md' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save details' }))
   await waitFor(() => expect(mocks.moveDocument).toHaveBeenCalledOnce())
   expect(mocks.moveDocument.mock.calls[0]?.[0]).toMatchObject({
@@ -159,20 +159,16 @@ it('keeps the conflict notice open as retrying until the retry settles', async (
   mocks.getDocument.mockResolvedValue(documentAt('rev-2', 'Remote'))
   await openDocument()
   fireEvent.change(field('Editor'), { target: { value: 'Local' } })
-  const retry = await screen.findByRole(
-    'button',
-    { name: 'Use local draft as next revision' },
-    { timeout: 3_000 },
-  )
+  const retry = await screen.findByRole('button', { name: 'Keep my version' }, { timeout: 3_000 })
   await waitFor(() => expect(retry).toHaveProperty('disabled', false))
 
   let finish: (document: Document) => void = () => undefined
   mocks.updateDocument.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
   fireEvent.click(retry)
-  expect(screen.getByRole('button', { name: 'Retrying…' })).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: 'Saving…' })).toHaveProperty('disabled', true)
   await waitFor(() => expect(mocks.updateDocument).toHaveBeenCalledTimes(2))
   await act(async () => finish(documentAt('rev-3', 'Local')))
-  expect(screen.queryByText(/Save conflict/)).toBeNull()
+  expect(screen.queryByText(/changed somewhere else/)).toBeNull()
 })
 
 const chooseImages = (count: number) =>

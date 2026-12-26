@@ -134,7 +134,7 @@ export function TextSelectionToolbar({
       setKept(true)
       setError(null)
     } catch (error) {
-      setError(`Evidence storage: ${error instanceof Error ? error.message : String(error)}`)
+      setError(error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -147,7 +147,7 @@ export function TextSelectionToolbar({
       setIsCommenting(false)
       onDismiss()
     } catch (err) {
-      setError(`Comment failed: ${err instanceof Error ? err.message : String(err)}`)
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setIsSubmittingComment(false)
     }
@@ -166,7 +166,8 @@ export function TextSelectionToolbar({
           <input
             autoFocus
             type="text"
-            placeholder="Add comment..."
+            placeholder="Comment"
+            aria-label="Comment"
             value={commentBody}
             onChange={(e) => setCommentBody(e.target.value)}
             onKeyDown={(e) => {
@@ -241,11 +242,16 @@ export function TextSelectionToolbar({
             </button>
           )}
           {onAsk && (
-            <button type="button" aria-label="Ask about selection" title="Ask workspace chat" onClick={onAsk}>
+            <button
+              type="button"
+              aria-label="Ask about selection"
+              title="Ask about selection"
+              onClick={onAsk}
+            >
               <MessageSquare size="var(--icon-inline)" /> Ask
             </button>
           )}
-          {error && <StateMessage compact kind="error" title="Action failed" description={error} />}
+          {error && <StateMessage compact kind="error" title="This did not work" description={error} />}
           <span className="pdf-selection-divider" />
           <button
             type="button"

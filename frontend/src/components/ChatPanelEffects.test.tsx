@@ -172,7 +172,7 @@ it('shows what an effect produced only in its own thread', async () => {
   let confirm: (decision: { client_result: typeof createdResult }) => void = () => undefined
   state.decideChatEffect.mockReturnValue(new Promise((resolve) => (confirm = resolve)))
   await mountThread()
-  fireEvent.click(await screen.findByRole('button', { name: /^approve/i }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Create document' }))
   await openThread('thread_2')
   await act(async () => confirm({ client_result: createdResult }))
   expect(screen.queryByText('Document created')).toBeNull()
@@ -199,22 +199,22 @@ it('explains a history that could not be loaded, and loads it on retry', async (
   history = async () => Promise.reject(new Error('unavailable'))
   await mountThread()
   await waitFor(() => openHistory())
-  expect(await screen.findByText('Effect history could not be loaded')).toBeTruthy()
+  expect(await screen.findByText('Past changes could not be loaded')).toBeTruthy()
   history = async () => [completed('eff_older', 'thread_1')]
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await waitFor(() => expect(document.querySelector('[data-effect-id="eff_older"]')).not.toBeNull())
-  expect(screen.queryByText('Effect history could not be loaded')).toBeNull()
+  expect(screen.queryByText('Past changes could not be loaded')).toBeNull()
 })
 
 it('explains a dismissal that failed', async () => {
   attention.thread_1 = [effect('eff_1', { status: 'failed' }), effect('eff_2', { status: 'failed' })]
   state.acknowledgeChatEffects.mockRejectedValue(new Error('unavailable'))
   await mountThread()
-  fireEvent.click(await screen.findByRole('button', { name: /attention required/i }))
+  fireEvent.click(await screen.findByRole('button', { name: /failed change/i }))
   fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]!)
-  expect(await screen.findByText('The failed effect could not be dismissed')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Clear resolved failures' }))
-  expect(await screen.findByText('The failed effects could not be cleared')).toBeTruthy()
+  expect(await screen.findByText('The failed change could not be dismissed')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss all' }))
+  expect(await screen.findByText('The failed changes could not be dismissed')).toBeTruthy()
 })
 
 it('answers the agent when the panel closes during a review', async () => {

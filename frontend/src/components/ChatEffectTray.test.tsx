@@ -45,7 +45,7 @@ describe('ChatEffectTray summary formatters', () => {
         retryable_failures: 1,
         terminal_failures: 2,
       }),
-    ).toBe('1 retry available, 2 failed plans')
+    ).toBe('1 change to retry, 2 failed changes')
 
     expect(
       formatAttentionSummary({
@@ -53,7 +53,7 @@ describe('ChatEffectTray summary formatters', () => {
         retryable_failures: 0,
         terminal_failures: 0,
       }),
-    ).toBe('1 active recovery')
+    ).toBe('1 unfinished change')
   })
 
   it('formats history summary string accurately', () => {
@@ -63,7 +63,7 @@ describe('ChatEffectTray summary formatters', () => {
         publish_document: 2,
         apply_workspace_organization_plan: 3,
       }),
-    ).toBe('1 document created · 2 publications completed · 3 organization plans applied')
+    ).toBe('1 document created, 2 publications completed, 3 organizing plans applied')
   })
 })
 
@@ -99,12 +99,12 @@ describe('ChatEffectTray component behavior', () => {
       />,
     )
 
-    const disclosure = screen.getByRole('button', { name: /Attention required/i })
+    const disclosure = screen.getByRole('button', { name: /change/i })
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
 
     fireEvent.click(disclosure)
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('region', { name: 'Attention effects list' })).toBeDefined()
+    expect(screen.getByRole('region', { name: 'Changes that need attention' })).toBeDefined()
     expect(screen.getByText(/Transient network error/)).toBeDefined()
   })
 
@@ -136,17 +136,17 @@ describe('ChatEffectTray component behavior', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Attention required/i }))
+    fireEvent.click(screen.getByRole('button', { name: /change/i }))
 
     const titles = screen.getAllByRole('strong').map((el) => el.textContent)
     expect(titles).toEqual([
-      'Approved effect ready to resume',
+      'Approved change did not finish',
       'Document creation failed',
       'Document creation failed',
     ])
 
-    expect(screen.getByText('Approved effect ready to resume')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Retry safely' })).toBeDefined()
+    expect(screen.getByText('Approved change did not finish')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
   it('provides Dismiss action and invokes onDismiss callback', () => {
@@ -168,14 +168,14 @@ describe('ChatEffectTray component behavior', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Attention required/i }))
+    fireEvent.click(screen.getByRole('button', { name: /change/i }))
     const dismissBtn = screen.getByRole('button', { name: 'Dismiss' })
     fireEvent.click(dismissBtn)
 
     expect(onDismiss).toHaveBeenCalledWith(effect)
   })
 
-  it('shows Clear resolved failures when 2 or more eligible failures exist', () => {
+  it('shows Dismiss all when 2 or more eligible failures exist', () => {
     const onClearResolved = vi.fn()
     const effect1 = makeEffect({ effect_id: 'eff_1', status: 'failed' })
     const effect2 = makeEffect({ effect_id: 'eff_2', status: 'failed' })
@@ -192,8 +192,8 @@ describe('ChatEffectTray component behavior', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Attention required/i }))
-    const clearBtn = screen.getByRole('button', { name: 'Clear resolved failures' })
+    fireEvent.click(screen.getByRole('button', { name: /change/i }))
+    const clearBtn = screen.getByRole('button', { name: 'Dismiss all' })
     expect(clearBtn).toBeDefined()
 
     fireEvent.click(clearBtn)
@@ -222,7 +222,7 @@ describe('ChatEffectTray component behavior', () => {
       />,
     )
 
-    expect(screen.getByText('1 retry available, 2 failed plans')).toBeDefined()
+    expect(screen.getByText('1 change to retry, 2 failed changes')).toBeDefined()
   })
 
   it('announces newly arrived failures once via live region', () => {
@@ -254,7 +254,7 @@ describe('ChatEffectTray component behavior', () => {
       )
     })
 
-    expect(screen.getByText(/1 new failed effect require attention/)).toBeDefined()
+    expect(screen.getByText(/1 change failed/)).toBeDefined()
   })
 
   it('renders history section and supports loading older history', () => {
@@ -283,11 +283,8 @@ describe('ChatEffectTray component behavior', () => {
     )
 
     expect(screen.getByText('1 document created')).toBeDefined()
-    expect(
-      screen.getByText('Completed effects are collapsed to keep the conversation visible.'),
-    ).toBeDefined()
 
-    const loadMoreBtn = screen.getByRole('button', { name: 'Load older history' })
+    const loadMoreBtn = screen.getByRole('button', { name: 'Show more' })
     fireEvent.click(loadMoreBtn)
     expect(onLoadMore).toHaveBeenCalledOnce()
   })
@@ -324,7 +321,7 @@ describe('ChatEffectTray thread and timer lifecycle', () => {
   it('drops the pending focus move when it unmounts', () => {
     vi.useFakeTimers()
     const view = render(tray('thread_1', [makeEffect({})]))
-    fireEvent.click(screen.getByRole('button', { name: /Attention required/i }))
+    fireEvent.click(screen.getByRole('button', { name: /change/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(vi.getTimerCount()).toBe(1)
     view.unmount()

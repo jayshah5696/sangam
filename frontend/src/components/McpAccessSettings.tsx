@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Cable } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { z } from 'zod'
 import { api } from '../api'
+import { CopyButton } from './ui/CopyButton'
+import { SettingRow } from './ui/SettingRow'
+import { SettingsSection } from './ui/SettingsSection'
 import { StateMessage } from './ui/StateMessage'
 import { queryKeys } from '../queryKeys'
 
@@ -17,7 +20,7 @@ export function mcpSetup() {
   const instructions = [
     'Connect to Sangam using Streamable HTTP.',
     `MCP server URL: ${url.href}`,
-    "Store the Sangam agent token in your client's secret store and send it as Authorization: Bearer <token>.",
+    "Store the Sangam access token in your client's secret store and send it as Authorization: Bearer <token>.",
     'Call search to discover Sangam operations and their permission requirements.',
     "Use skills.list and skills.get through execute to find and load the workspace's registered instructions.",
   ].join('\n')
@@ -64,17 +67,7 @@ async function checkMcpConnection(url: URL, token: string) {
 export function McpAccessSettings() {
   const config = useQuery(mcpSettingsQuery)
   const [check, setCheck] = useState<'idle' | 'checking' | 'connected' | 'rejected' | 'unavailable'>('idle')
-  const [copied, setCopied] = useState('')
   const { url, instructions } = mcpSetup()
-
-  async function copy(value: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(label)
-    } catch {
-      setCopied('Clipboard unavailable. Select the URL or setup instructions to copy them manually.')
-    }
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -91,71 +84,44 @@ export function McpAccessSettings() {
   }
 
   return (
-    <section
-      className="settings-panel mcp-access-settings"
+    <SettingsSection
       id="mcp-setup"
-      tabIndex={-1}
-      aria-labelledby="mcp-setup-title"
+      title="MCP setup"
+      info={
+        config.data?.enabled
+          ? 'To turn MCP off, set SANGAM_MCP_ENABLED=false on the server, then restart Sangam.'
+          : undefined
+      }
     >
-      <header>
-        <Cable aria-hidden="true" />
-        <div>
-          <h2 id="mcp-setup-title">MCP setup</h2>
-          <p>Connect an MCP client with a scoped token from Agent tokens.</p>
-        </div>
-        {config.data && <span className="scope-badge">{config.data.enabled ? 'Enabled' : 'Disabled'}</span>}
-      </header>
-      <div className="settings-panel-body">
-        {config.isPending && <StateMessage compact kind="loading" title="Checking server settings" />}
-        {config.isError && (
-          <StateMessage
-            compact
-            kind="error"
-            title="MCP settings unavailable"
-            action={
-              <button type="button" className="secondary-action" onClick={() => void config.refetch()}>
-                Retry
-              </button>
-            }
-          />
-        )}
-        {config.data?.enabled ? (
-          <>
-            <label className="settings-field mcp-access-field">
-              MCP server URL
-              <input readOnly value={url.href} />
-            </label>
-            <div className="token-actions">
-              <button
-                className="secondary-action"
-                type="button"
-                onClick={() => void copy(url.href, 'MCP URL copied')}
-              >
-                Copy MCP URL
-              </button>
-              <button
-                className="secondary-action"
-                type="button"
-                onClick={() => void copy(instructions, 'MCP setup copied')}
-              >
-                Copy MCP setup
-              </button>
-              <Link
-                className="secondary-action"
-                to="/activity"
-                search={{ view: 'activity', via: 'mcp', range: '7d' }}
-              >
-                View MCP activity
-              </Link>
+      {config.isPending && <StateMessage compact kind="loading" title="Loading MCP settings" />}
+      {config.isError && (
+        <StateMessage
+          compact
+          kind="error"
+          title="MCP settings could not be loaded"
+          action={<button onClick={() => void config.refetch()}>Retry</button>}
+        />
+      )}
+      {config.data?.enabled === false && (
+        <p className="settings-problem">
+          MCP is off. To use it, set <code>SANGAM_MCP_ENABLED=true</code> on the server, then restart Sangam.
+        </p>
+      )}
+      {config.data?.enabled && (
+        <>
+          <SettingRow label="Server URL" htmlFor="mcp-url">
+            <input id="mcp-url" className="mcp-url" readOnly value={url.href} />
+            <CopyButton label="Copy server URL" value={url.href} />
+          </SettingRow>
+          <details className="settings-disclosure">
+            <summary>Connect an agent</summary>
+            <div className="mcp-instructions">
+              <pre>{instructions}</pre>
+              <CopyButton label="Copy MCP setup" value={instructions} />
             </div>
-            {copied && <p role="status">{copied}</p>}
-            <details>
-              <summary>Client instructions</summary>
-              <p className="mcp-setup-instructions">{instructions}</p>
-            </details>
-            <form className="mcp-access-check" onSubmit={(event) => void submit(event)}>
-              <label className="settings-field mcp-access-field">
-                Agent token for connection check
+            <form className="settings-inline-form" onSubmit={(event) => void submit(event)}>
+              <label className="settings-field">
+                Access token to test
                 <input
                   name="mcp-token"
                   type="password"
@@ -165,50 +131,39 @@ export function McpAccessSettings() {
                   disabled={check === 'checking'}
                 />
               </label>
-              <button type="submit" className="secondary-action" disabled={check === 'checking'}>
-                Check connection
+              <button type="submit" disabled={check === 'checking'}>
+                Test connection
               </button>
             </form>
-            {check === 'checking' && <StateMessage compact kind="loading" title="Checking MCP connection" />}
-            {check === 'connected' && (
-              <StateMessage
-                compact
-                kind="success"
-                title="MCP connection works"
-                description="Sangam accepted the token and returned its tool catalog."
-              />
-            )}
+            {check === 'checking' && <StateMessage compact kind="loading" title="Testing the connection" />}
+            {check === 'connected' && <StateMessage compact kind="success" title="The connection works" />}
             {check === 'rejected' && (
               <StateMessage
                 compact
                 kind="error"
-                title="Token rejected"
-                description="Use an active Sangam agent token."
+                title="Sangam did not accept this token"
+                description="Use an access token that is not expired or revoked."
               />
             )}
             {check === 'unavailable' && (
               <StateMessage
                 compact
                 kind="error"
-                title="MCP connection failed"
-                description="Check the server, proxy, and SANGAM_MCP_ALLOWED_HOSTS, then retry."
+                title="The connection failed"
+                description="Check that SANGAM_MCP_ALLOWED_HOSTS includes this address, then try again."
               />
             )}
-            <p>
-              To disable MCP, set <code>SANGAM_MCP_ENABLED=false</code> and restart Sangam.
-            </p>
-          </>
-        ) : (
-          config.data && (
-            <StateMessage
-              compact
-              kind="empty"
-              title="MCP is disabled"
-              description="Set SANGAM_MCP_ENABLED=true and restart Sangam to accept MCP connections."
-            />
-          )
-        )}
-      </div>
-    </section>
+          </details>
+          <Link
+            className="settings-link"
+            to="/activity"
+            search={{ view: 'activity', via: 'mcp', range: '7d' }}
+          >
+            MCP activity
+            <ChevronRight size="var(--icon-control)" aria-hidden="true" />
+          </Link>
+        </>
+      )}
+    </SettingsSection>
   )
 }

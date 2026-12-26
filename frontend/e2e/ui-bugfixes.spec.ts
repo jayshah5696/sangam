@@ -42,7 +42,7 @@ ${Array.from({ length: 12 }, (_, index) => `<section><h2>Note ${index + 1}</h2><
 async function revealSidebar(page: Page) {
   await openIfClosed(
     page.getByRole('button', { name: /^Show (workspace|settings) sidebar$/ }),
-    page.getByRole('link', { name: /^Sangam (Documents, plainly\.|Settings)$/ }),
+    page.getByRole('link', { name: 'Sangam', exact: true }),
   )
 }
 
@@ -122,31 +122,27 @@ test('brand and tree counts keep visible labels in accessible names', async ({ p
 
   await page.goto('/')
   await revealSidebar(page)
-  await expect(page.getByRole('link', { name: 'Sangam Documents, plainly.', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Sangam', exact: true })).toBeVisible()
   const tree = page.locator('.sangam-file-tree')
   const row = tree.getByRole('treeitem', { name: folder })
   const drafts = tree.getByRole('treeitem', { name: /^Drafts\b/ })
   await expect(drafts).toBeVisible()
   if ((await drafts.getAttribute('aria-expanded')) === 'true') await drafts.click()
   await expect(row).toBeVisible()
-  const folderCount = row.locator('.file-tree-count')
-  const draftCount = drafts.locator('.file-tree-count')
-  await expect(folderCount).toHaveText('2')
-  const checkNames = async (documents: number) => {
-    await expect(row).toHaveAccessibleName(`${folder}, ${documents} documents`)
-    await expect(folderCount).toHaveText(String(documents))
-    await expect(folderCount).toBeVisible()
-    await expect(draftCount).toHaveText(/^\s*[1-9]\d*$/)
-    await expect(drafts).toHaveAccessibleName(`Drafts, ${await draftCount.innerText()} drafts`)
-    await expect(draftCount).toBeVisible()
+  const checkNames = async () => {
+    await expect(row).toHaveAccessibleName(folder)
+    await expect(drafts).toHaveAccessibleName('Drafts')
+    await expect
+      .poll(() => row.evaluate(() => document.getAnimations().length), 'the sidebar has finished opening')
+      .toBe(0)
     const results = await new AxeBuilder({ page }).withRules(['label-content-name-mismatch']).analyze()
     expect(results.violations).toEqual([])
     await expectNoHorizontalOverflow(page)
   }
-  await checkNames(2)
+  await checkNames()
   await row.click()
   await row.click()
-  await checkNames(2)
+  await checkNames()
   await capture(page, testInfo, 'accessible-counts-workspace')
 
   const added = await request.post('/api/v1/documents', {
@@ -156,14 +152,14 @@ test('brand and tree counts keep visible labels in accessible names', async ({ p
   expect(added.ok(), await added.text()).toBeTruthy()
   await page.reload()
   await revealSidebar(page)
-  await checkNames(3)
+  await checkNames()
 
   if (testInfo.project.name === 'chromium-desktop') {
     for (const width of [1101, 1099, 320]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/')
       await revealSidebar(page)
-      await checkNames(3)
+      await checkNames()
       await capture(page, testInfo, `accessible-counts-${width}`)
     }
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -171,7 +167,7 @@ test('brand and tree counts keep visible labels in accessible names', async ({ p
 
   await page.goto('/settings')
   await revealSidebar(page)
-  await expect(page.getByRole('link', { name: 'Sangam Settings', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Sangam', exact: true })).toBeVisible()
   const settingsResults = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
@@ -203,21 +199,19 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
   for (let index = 0; index < 60; index += 1) {
     await create(`Filler ${index}`, `${folder}/filler-${suffix}-${index}.md`)
   }
-  await create('Short', `A short ${suffix}/a.md`)
 
   await page.goto(`/documents/${selected.document_id}`)
   await revealSidebar(page)
   const tree = page.locator('.sangam-file-tree')
   const row = tree.getByRole('treeitem', { name: filename, exact: true })
-  const folderRow = tree.getByRole('treeitem', { name: `${folder}, 61 documents`, exact: true })
+  const folderRow = tree.getByRole('treeitem', { name: folder, exact: true })
   await expect(row).toBeInViewport()
-  const unusedWidth = (treeRow: typeof row, last: string) =>
-    treeRow.evaluate((element, selector) => {
-      const options = element.querySelector('.file-tree-options')!.getBoundingClientRect()
-      const edge = options.width ? options.left : element.getBoundingClientRect().right
-      return edge - element.querySelector(selector)!.getBoundingClientRect().right
-    }, last)
-  expect(await unusedWidth(row, '.file-tree-name')).toBeLessThanOrEqual(8)
+  const unusedWidth = await row.evaluate((element) => {
+    const options = element.querySelector('.file-tree-options')!.getBoundingClientRect()
+    const edge = options.width ? options.left : element.getBoundingClientRect().right
+    return edge - element.querySelector('.file-tree-name')!.getBoundingClientRect().right
+  })
+  expect(unusedWidth).toBeLessThanOrEqual(8)
   const sort = page.getByRole('button', { name: /^Sort:/ })
   const expectTabToReachTree = async () => {
     await sort.focus()
@@ -235,12 +229,6 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
   await expectTabToReachTree()
 
   await tree.evaluate((element) => element.scrollTo(0, 0))
-  const count = folderRow.locator('.file-tree-count')
-  await expect(count).toHaveText('61')
-  const countText = await count.boundingBox()
-  expect(countText!.width).toBeGreaterThan(10)
-  await expect(count).toBeInViewport({ ratio: 0.9 })
-  expect(await count.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
   const layout = await folderRow.evaluate((element) => {
     const name = element.querySelector('.file-tree-name')!
     const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT)
@@ -260,7 +248,6 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
       direction: getComputedStyle(name).direction,
       clipped: name.scrollWidth > name.clientWidth,
       lines: new Set(characters.map((rect) => Math.round(rect.top))).size,
-      countGap: element.querySelector('.file-tree-count')!.getBoundingClientRect().left - box.right,
     }
   })
   expect(layout).toMatchObject({
@@ -270,11 +257,6 @@ test('long tree names end in one line and Tab reaches a scrolled tree', async ({
     clipped: true,
     lines: 1,
   })
-  expect(layout.countGap).toBeGreaterThanOrEqual(0)
-  expect(await unusedWidth(folderRow, '.file-tree-count')).toBeLessThanOrEqual(8)
-  const shortFolder = tree.getByRole('treeitem', { name: `A short ${suffix}, 1 documents`, exact: true })
-  await expect(shortFolder).toBeInViewport()
-  expect(await unusedWidth(shortFolder, '.file-tree-count')).toBeLessThanOrEqual(8)
   await capture(page, testInfo, 'long-tree-names')
 
   await folderRow.focus()
@@ -395,14 +377,14 @@ test('Files has one search entry and Search returns cleanly to Files', async ({ 
   await page.getByRole('tab', { name: 'Search', exact: true }).click()
   await expect(page.getByRole('searchbox', { name: 'Search documents', exact: true })).toBeFocused()
   await page.getByRole('tab', { name: 'Files', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'New file', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New document in workspace', exact: true })).toBeVisible()
   await expectNoHorizontalOverflow(page)
 })
 
 for (const destination of [
-  { route: '/reconciliation', action: 'Review conflicts', heading: 'Reconciliation' },
-  { route: '/backups', action: 'Manage backups', heading: 'Backups' },
-  { route: '/karakeep', action: 'Manage imports', heading: 'Karakeep imports' },
+  { route: '/reconciliation', action: 'External file changes', heading: 'External file changes' },
+  { route: '/backups', action: 'Backups', heading: 'Backups' },
+  { route: '/karakeep', action: 'Karakeep imports', heading: 'Karakeep imports' },
 ]) {
   test(`Operations keeps Settings navigation on ${destination.route} and returns to the workspace`, async ({
     page,
@@ -412,7 +394,7 @@ for (const destination of [
     await page.getByRole('link', { name: 'Settings', exact: true }).click()
     await revealSidebar(page)
     const settingsNav = page.getByRole('navigation', { name: 'Settings pages' })
-    await settingsNav.getByRole('button', { name: /^Operations/ }).click()
+    await settingsNav.getByRole('button', { name: /^System/ }).click()
     const action = page.getByRole('link', { name: destination.action, exact: true })
     if (destination.route === '/karakeep' && !(await action.isVisible())) await page.goto(destination.route)
     else await action.click()
@@ -420,18 +402,12 @@ for (const destination of [
     await revealSidebar(page)
     await capture(page, testInfo, `operations-${destination.route.slice(1)}`)
     await expect(settingsNav).toBeVisible()
-    await expect(settingsNav.getByRole('button', { name: /^Operations/ })).toHaveAttribute(
-      'aria-current',
-      'page',
-    )
+    await expect(settingsNav.getByRole('button', { name: /^System/ })).toHaveAttribute('aria-current', 'page')
     await expect(page.getByRole('tab', { name: 'Files', exact: true })).toHaveCount(0)
     await expectNoHorizontalOverflow(page)
     await page.reload()
     await revealSidebar(page)
-    await expect(settingsNav.getByRole('button', { name: /^Operations/ })).toHaveAttribute(
-      'aria-current',
-      'page',
-    )
+    await expect(settingsNav.getByRole('button', { name: /^System/ })).toHaveAttribute('aria-current', 'page')
     await page.getByRole('button', { name: 'Back to workspace', exact: true }).click()
     await expect(page).toHaveURL(/\/publications$/)
     await page.goto(destination.route)
@@ -447,7 +423,7 @@ test('Operations rail stays correct on both sides of the sidebar breakpoint', as
     await page.goto('/backups')
     await revealSidebar(page)
     await expect(page.getByRole('navigation', { name: 'Settings pages' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Operations/ })).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByRole('button', { name: /^System/ })).toHaveAttribute('aria-current', 'page')
     await expectNoHorizontalOverflow(page)
   }
 })
@@ -525,10 +501,10 @@ test('mobile treats split workbench as single surface switcher with companion ba
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'false')
   await expect(tabs.nth(1)).toHaveAttribute('tabindex', '-1')
 
-  const companionBar = page.getByRole('region', { name: 'Connected companion surface' })
+  const companionBar = page.getByRole('region', { name: 'Switch document' })
   await expect(companionBar).toBeVisible()
   const companionButton = companionBar.getByRole('button')
-  await expect(companionButton).toContainText('Switch to source:')
+  await expect(companionButton).toContainText('Switch to source')
 
   await capture(page, testInfo, 'mobile-312-after-draft')
 
@@ -539,7 +515,7 @@ test('mobile treats split workbench as single surface switcher with companion ba
   await expect(page.getByRole('tabpanel', { name: /Research Source Note/ })).toBeVisible()
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'false')
 
-  await expect(companionBar.getByRole('button')).toContainText('Switch to draft:')
+  await expect(companionBar.getByRole('button')).toContainText('Switch to draft')
 
   await capture(page, testInfo, 'mobile-312-after-source')
 
@@ -593,7 +569,7 @@ test('mobile screen polish: left sidebar, right inspector sheet, chat, and setti
   await page.goto('/chat')
   const chatHeader = page.locator('.workspace-chat-header')
   await expect(chatHeader).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Return to workspace' })).toBeVisible()
+  await expect(chatHeader.getByRole('heading', { name: 'Chat' })).toBeVisible()
   await capture(page, testInfo, 'mobile-chat')
 
   await page.goto('/settings')
@@ -604,9 +580,9 @@ test('mobile screen polish: left sidebar, right inspector sheet, chat, and setti
   const settingsSidebar = page.getByRole('dialog', { name: 'Settings sidebar' })
   await expect(settingsSidebar).toBeVisible()
 
-  await settingsSidebar.getByRole('button', { name: /AI & models/ }).click()
+  await settingsSidebar.getByRole('button', { name: /^AI$/ }).click()
   await expect(page).toHaveURL(/category=models/)
-  await expect(page.getByRole('heading', { level: 1, name: 'AI & models' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'AI' })).toBeVisible()
 
   await capture(page, testInfo, 'mobile-settings')
 })

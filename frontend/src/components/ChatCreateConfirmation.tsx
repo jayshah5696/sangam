@@ -55,36 +55,25 @@ export function ChatCreateConfirmation({
   const formatName = FORMAT_LABEL[request.contentType]
   return (
     <section className="chat-effect-confirmation" role="alertdialog" aria-labelledby={titleId}>
-      <div>
-        <strong id={titleId}>
+      <header>
+        <h3 id={titleId}>
           Create {formatName} document "{request.title}"?
-        </strong>
-        <span>
-          The assistant prepared a new {formatName} document with {request.content.length.toLocaleString()}{' '}
-          characters
-          {request.path ? (
-            <>
-              {' '}
-              at <code>{request.path}</code>
-            </>
-          ) : null}
-          . Review the complete source before approval.
-        </span>
-        <pre className="chat-create-preview" aria-label="Document content to create">
-          <code>{request.content}</code>
-        </pre>
-        <small>No document is created until you approve the content shown above.</small>
-        {error && (
-          <p className="error-text" role="alert">
-            Creation failed. Retry or cancel.
-          </p>
-        )}
-      </div>
+        </h3>
+        {request.path && <code>{request.path}</code>}
+      </header>
+      <pre className="chat-create-preview" aria-label="Document content to create">
+        <code>{request.content}</code>
+      </pre>
+      {error && (
+        <p className="error-text" role="alert">
+          The document could not be created. Try again.
+        </p>
+      )}
       <div className="chat-effect-actions">
         <button autoFocus type="button" className="primary-button" disabled={pending} onClick={onApprove}>
-          {pending ? 'Creating…' : `Approve ${formatName} document creation`}
+          {pending ? 'Creating…' : 'Create document'}
         </button>
-        <button type="button" className="secondary-action" disabled={pending} onClick={onCancel}>
+        <button type="button" disabled={pending} onClick={onCancel}>
           Cancel
         </button>
       </div>

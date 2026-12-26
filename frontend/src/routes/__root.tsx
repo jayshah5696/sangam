@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { useIsFetching, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
 import type { QueryClient } from '@tanstack/react-query'
 import {
@@ -15,7 +15,6 @@ import {
   Settings,
   ShieldAlert,
   Trash2,
-  RefreshCw,
 } from 'lucide-react'
 import { api } from '../api'
 import { FileExplorerPanel } from '../components/FileExplorer'
@@ -149,7 +148,7 @@ function RootLayout() {
       <div className="workbench-center">
         {layoutRecovery.recovered && (
           <div className="layout-recovery-notice" role="status">
-            <span>The saved editor layout was invalid, so Sangam restored one clean group.</span>
+            <span>Your saved layout could not be opened, so it was reset.</span>
             <button onClick={layoutRecovery.dismiss}>Dismiss</button>
           </div>
         )}
@@ -198,11 +197,8 @@ function PrimarySidebar({
     <>
       <header className="sidebar-brandbar ui-rail-header">
         <Link to="/" className="sidebar-brand">
-          <img src="/sangam-mark.svg" alt="" />
-          <span>
-            <strong>Sangam</strong>
-            <small>{settings ? 'Settings' : 'Documents, plainly.'}</small>
-          </span>
+          <span className="sidebar-brand-mark" aria-hidden="true" />
+          <strong>Sangam</strong>
         </Link>
         <button
           className="quiet-icon"
@@ -290,36 +286,31 @@ function SidebarLinks({ onNavigate }: { onNavigate?: () => void }) {
       id: 'projects' as const,
       to: '/projects' as const,
       label: 'Projects',
-      short: 'Projects',
       icon: FolderKanban,
     },
     {
       id: 'chat' as const,
       to: '/chat' as const,
-      label: 'Workspace chat',
-      short: 'Chat',
+      label: 'Chat',
       icon: MessageSquareText,
     },
     {
       id: 'review' as const,
       to: '/review' as const,
-      label: 'Review changes',
-      short: 'Review',
+      label: 'Review',
       icon: ShieldAlert,
     },
     {
       id: 'publications' as const,
       to: '/publications' as const,
       label: 'Publications',
-      short: 'Publications',
       icon: Globe2,
     },
-    { id: 'trash' as const, to: '/trash' as const, label: 'Trash', short: 'Trash', icon: Trash2 },
+    { id: 'trash' as const, to: '/trash' as const, label: 'Trash', icon: Trash2 },
     {
       id: 'settings' as const,
       to: '/settings' as const,
       label: 'Settings',
-      short: 'Settings',
       icon: Settings,
     },
   ]
@@ -328,17 +319,15 @@ function SidebarLinks({ onNavigate }: { onNavigate?: () => void }) {
     <div className="sidebar-footer">
       {visibleLinks.length > 0 && (
         <nav className="sidebar-footer-nav" aria-label="Workspace tools">
-          {visibleLinks.map(({ to, label, short, icon: Icon }) => (
+          {visibleLinks.map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}
-              aria-label={label === short ? undefined : label}
-              title={label === short ? undefined : label}
               activeProps={{ className: 'active', 'aria-current': 'page' }}
               onClick={onNavigate}
             >
               <Icon size="var(--icon-inline)" aria-hidden="true" />
-              <span>{short}</span>
+              <span>{label}</span>
             </Link>
           ))}
         </nav>
@@ -349,7 +338,6 @@ function SidebarLinks({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 function WorkspaceFreshness() {
-  const fetching = useIsFetching()
   const [online, setOnline] = useState(() => navigator.onLine)
 
   useEffect(() => {
@@ -369,15 +357,9 @@ function WorkspaceFreshness() {
     refetchOnWindowFocus: true,
   })
   const conflictCount = conflicts.data?.conflicts.length ?? 0
-  if (online && !conflicts.isError && fetching === 0 && conflictCount === 0) return null
+  if (online && !conflicts.isError && conflictCount === 0) return null
 
-  const statusClass = !online
-    ? 'offline'
-    : conflicts.isError
-      ? 'unavailable'
-      : conflictCount
-        ? 'conflict'
-        : ''
+  const statusClass = !online ? 'offline' : conflicts.isError ? 'unavailable' : 'conflict'
 
   return (
     <div className={`workspace-freshness ${statusClass}`} role="status" aria-live="polite">
@@ -389,20 +371,16 @@ function WorkspaceFreshness() {
       ) : conflicts.isError ? (
         <button type="button" onClick={() => void conflicts.refetch()}>
           <CloudOff size="var(--icon-inline)" />
-          <span>Server unavailable · Retry</span>
+          <span>Server unavailable</span>
+          <span>Retry</span>
         </button>
-      ) : conflictCount ? (
+      ) : (
         <Link to="/reconciliation" aria-label={`${conflictCount} unresolved workspace conflicts`}>
           <ShieldAlert size="var(--icon-inline)" />
           <span>
             {conflictCount} unresolved {conflictCount === 1 ? 'conflict' : 'conflicts'}
           </span>
         </Link>
-      ) : (
-        <>
-          <RefreshCw className="spin" size="var(--icon-inline)" />
-          <span>Refreshing {fetching}</span>
-        </>
       )}
     </div>
   )

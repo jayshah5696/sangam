@@ -1,5 +1,3 @@
-import { ExternalLink } from 'lucide-react'
-
 export function CompletionRow({
   label,
   detail,
@@ -17,7 +15,6 @@ export function CompletionRow({
 }) {
   const openControl = href ? (
     <a className="secondary-action" href={href} target="_blank" rel="noreferrer">
-      <ExternalLink size="var(--icon-inline)" />
       {openLabel}
     </a>
   ) : (
@@ -33,12 +30,7 @@ export function CompletionRow({
       </div>
       <div className="chat-effect-complete-actions">
         {openControl}
-        <button
-          type="button"
-          className="secondary-action"
-          title="Dismiss banner (document is saved)"
-          onClick={onDismiss}
-        >
+        <button type="button" className="secondary-action" onClick={onDismiss}>
           Dismiss
         </button>
       </div>

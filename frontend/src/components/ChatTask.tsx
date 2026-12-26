@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { words } from '../activityCopy'
 import { api, ApiError, type TaskNote, type TaskState } from '../api'
 import { StateMessage } from './ui/StateMessage'
 import { queryKeys } from '../queryKeys'
@@ -19,16 +20,16 @@ export function ChatTask({
   })
   const overview = useRef<HTMLDivElement>(null)
   if (!threadId) return <StateMessage compact kind="empty" title="Start a conversation first" />
-  if (query.isPending) return <StateMessage compact kind="loading" title="Loading active task" />
+  if (query.isPending) return <StateMessage compact kind="loading" title="Loading task" />
   if (query.isError && !query.data)
     return (
       <StateMessage
         compact
         kind="error"
-        title="Active task could not be loaded"
+        title="The task could not be loaded"
         action={
           <button className="secondary-action" onClick={() => void query.refetch()}>
-            Retry task summary
+            Retry
           </button>
         }
       />
@@ -40,44 +41,23 @@ export function ChatTask({
       {sourceMessageId && (
         <TaskSource key={sourceMessageId} threadId={threadId} itemId={sourceMessageId} initiallyOpen />
       )}
-      <p className="chat-context-description">
-        What chat is keeping in mind. Edit a detail to guide the next reply.
-      </p>
       {(state.run_status === 'failed' || state.run_status === 'cancelled') && (
-        <p className="chat-context-description">Interrupted. Nothing is running.</p>
+        <p className="chat-context-description">The last reply was interrupted.</p>
       )}
       {state.stale && (
         <StateMessage
           compact
-          kind="error"
-          title="Some source messages changed"
-          description="Affected fields are omitted. The next chat turn rebuilds their context."
+          kind="empty"
+          title="Some details are out of date. The next reply updates them."
         />
       )}
       {state.coverage_incomplete && (
-        <StateMessage
-          compact
-          kind="empty"
-          title="Summary covers part of this conversation"
-          description="The latest messages still take precedence. Chat can read the original history for missing details."
-        />
+        <StateMessage compact kind="empty" title="This covers only part of the chat" />
       )}
       {query.isError && (
-        <StateMessage
-          compact
-          kind="error"
-          title="Task refresh failed"
-          description="Your draft is retained."
-        />
+        <StateMessage compact kind="error" title="The task could not be refreshed. Your edits are kept." />
       )}
-      {state.notes.length === 0 && (
-        <StateMessage
-          compact
-          kind="empty"
-          title="No active task summary yet"
-          description="A summary is created when older messages leave the model’s recent context."
-        />
-      )}
+      {state.notes.length === 0 && <StateMessage compact kind="empty" title="No task yet" />}
       {state.notes.map((note) => (
         <TaskField
           key={`${threadId}:${note.key}`}
@@ -86,27 +66,22 @@ export function ChatTask({
           onDismiss={() => overview.current?.focus()}
         />
       ))}
-      <details className="chat-task-details">
-        <summary>About this summary</summary>
-        <p>
-          Version {state.version}. This summary can be wrong. Your latest message takes precedence. It grants
-          no permissions or approvals, and opening it does not resume work.
-        </p>
-        <button className="secondary-action" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          {query.isFetching ? 'Refreshing…' : 'Refresh task summary'}
-        </button>
-      </details>
       {state.effects.length > 0 && (
         <details>
-          <summary>Current effect statuses</summary>
-          {state.effects.map((effect) => (
-            <p key={effect.effect_id}>
-              {effect.capability_id} · {effect.status}
-            </p>
-          ))}
-          <p>Pending review is incomplete. Opening this summary does not approve or resume an effect.</p>
+          <summary>Changes in this chat</summary>
+          <ul>
+            {state.effects.map((effect) => (
+              <li key={effect.effect_id} className="page-row-meta">
+                <span>{words(effect.capability_id)}</span>
+                <span>{words(effect.status)}</span>
+              </li>
+            ))}
+          </ul>
         </details>
       )}
+      <button disabled={query.isFetching} onClick={() => void query.refetch()}>
+        {query.isFetching ? 'Refreshing…' : 'Refresh'}
+      </button>
     </div>
   )
 }
@@ -164,30 +139,24 @@ function TaskField({ note, state, onDismiss }: { note: TaskNote; state: TaskStat
         </button>
       </div>
       {!editing && <p className="instruction-content">{note.text}</p>}
-      {dirty && <span className="chat-context-description">Unsaved correction</span>}
+      {dirty && <span className="chat-context-description">Not saved</span>}
       <div hidden={!editing}>
-        <label className="settings-field">
-          Correction for {note.key}
-          <textarea
-            ref={editor}
-            aria-label={`Correction for ${note.key}`}
-            rows={3}
-            maxLength={600}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-        </label>
-        <p className="chat-context-description">
-          Clear this field to remove it from the summary. Original messages are kept.
-        </p>
+        <textarea
+          ref={editor}
+          aria-label={`Correction for ${note.key}`}
+          rows={3}
+          maxLength={600}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
         {save.isError && (
           <StateMessage
             compact
             kind="error"
             title={
               save.error instanceof ApiError && save.error.status === 409
-                ? 'Task changed elsewhere. Discard and reload before saving.'
-                : 'Task correction could not be saved'
+                ? 'This changed somewhere else. Discard your changes, then edit again.'
+                : 'The change could not be saved'
             }
           />
         )}
@@ -245,24 +214,24 @@ function TaskSource({
   return (
     <div>
       <button className="secondary-action" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Close original message' : 'Read original message'}
+        {open ? 'Hide message' : 'Show message'}
       </button>
       {open && (
         <div>
-          {source.isPending && <StateMessage compact kind="loading" title="Loading source message" />}
-          {source.isError && <StateMessage compact kind="error" title="Source message could not be loaded" />}
+          {source.isPending && <StateMessage compact kind="loading" title="Loading message" />}
+          {source.isError && <StateMessage compact kind="error" title="The message could not be loaded" />}
           {entry && (
             <>
               <blockquote className="chat-task-source instruction-content">{entry.text}</blockquote>
-              <p className="chat-context-description">Original {entry.role} message</p>
+              <p className="chat-context-description">{entry.role === 'user' ? 'You' : 'AI'}</p>
               {offset > 0 && (
                 <button className="secondary-action" onClick={() => setOffset(Math.max(0, offset - 1200))}>
-                  Previous excerpt
+                  Previous part
                 </button>
               )}
               {entry.truncated && (
                 <button className="secondary-action" onClick={() => setOffset(offset + entry.text.length)}>
-                  Next excerpt
+                  Next part
                 </button>
               )}
             </>

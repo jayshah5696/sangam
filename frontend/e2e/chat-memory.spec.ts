@@ -143,7 +143,7 @@ test('saved facts survive reload, preserve stale drafts, and forget with cancell
   expect(response.ok()).toBeTruthy()
   await page.getByLabel('Edit fact').fill('My stale correction')
   await page.getByRole('button', { name: 'Save fact changes' }).click()
-  await expect(page.getByText('Memory changed elsewhere', { exact: true })).toBeVisible()
+  await expect(page.getByText('This fact changed elsewhere', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Edit fact')).toHaveValue('My stale correction')
   await page.getByRole('button', { name: 'Reload saved facts' }).click()
   await expect(page.getByLabel('Edit fact')).toHaveValue('My headset is Quest Pro')
@@ -189,7 +189,7 @@ test('suggestions require acceptance and explicit project facts remain scoped', 
     await expect(page.getByText('Suggested fact', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Edit fact', exact: true }).click()
     await page.getByRole('button', { name: 'Accept suggestion' }).click()
-    await expect(page.getByText('Saved fact', { exact: true })).toBeVisible()
+    await expect(page.getByText('Suggested fact', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Edit fact', exact: true }).click()
     for (const width of [320, 844]) {
       await page.setViewportSize({ width, height: width === 320 ? 568 : 390 })

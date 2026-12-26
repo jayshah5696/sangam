@@ -42,52 +42,40 @@ export function ChatEffectConfirmation({
       aria-labelledby={`review-title-${effect.effect_id}`}
       aria-describedby={`review-detail-${effect.effect_id}`}
     >
-      <header>
-        <p className="section-label">{review.label}</p>
+      <header id={`review-detail-${effect.effect_id}`}>
         <h3 id={`review-title-${effect.effect_id}`}>{review.title}</h3>
-        <p id={`review-detail-${effect.effect_id}`}>
-          {review.detail} · requested by {effect.requested_by} · expires at {expires}
-        </p>
-        {effect.effect_class === 'external' && <p>This can change what publication readers see.</p>}
+        {effect.effect_class === 'external' && <p>This changes what readers can see.</p>}
+        <div className="page-row-meta">
+          {review.detail.map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+          <span>Expires at {expires}</span>
+        </div>
       </header>
       {profile?.success && (
         <pre className="instruction-content" aria-label="Instructions to save">
-          {profile.data.content || '(Clear saved instructions)'}
+          {profile.data.content || '(Instructions are removed)'}
         </pre>
       )}
       {task?.success && (
-        <pre className="instruction-content" aria-label="Task correction to approve">
+        <pre className="instruction-content" aria-label="Correction to save">
           {`Current: ${task.data.before.notes.find((note) => note.key === task.data.key)?.text ?? ''}\n`}
-          {`Correction: ${task.data.text || '(Dismiss this field)'}\n`}
-          This changes task context only. It does not approve or resume other effects.
+          {`New: ${task.data.text || '(removed)'}`}
         </pre>
       )}
       {memory?.success && (
-        <pre className="instruction-content" aria-label="Fact change to approve">
-          {memory.data.previous_content ? `Current fact: ${memory.data.previous_content}\n` : ''}
-          {memory.data.action === 'forget'
-            ? 'Stop recalling this saved fact. The original transcript and past run evidence remain.'
-            : memory.data.content}
-          {memory.data.source_thread_id
-            ? `\nSource thread: ${memory.data.source_thread_id}`
-            : '\nSource: direct edit'}
-          {memory.data.source_item_id ? `\nSource message: ${memory.data.source_item_id}` : ''}
+        <pre className="instruction-content" aria-label="Fact">
+          {memory.data.previous_content ? `Current: ${memory.data.previous_content}\n` : ''}
+          {memory.data.action === 'forget' ? 'Past chats still contain it.' : `New: ${memory.data.content}`}
         </pre>
       )}
-      {error && (
-        <StateMessage
-          compact
-          kind="error"
-          title="The decision could not be completed"
-          description="Refresh the review before trying again."
-        />
-      )}
+      {error && <StateMessage compact kind="error" title="Your decision could not be saved. Try again." />}
       <div className="chat-effect-actions">
-        <button type="button" className="secondary-action" disabled={pending} onClick={onCancel}>
-          Cancel task
-        </button>
         <button type="button" className="primary-button" disabled={pending} onClick={onApprove}>
           {pending ? 'Applying…' : review.approveLabel}
+        </button>
+        <button type="button" disabled={pending} onClick={onCancel}>
+          Cancel
         </button>
       </div>
     </section>

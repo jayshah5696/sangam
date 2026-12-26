@@ -2,6 +2,7 @@ import { useCallback, useId, useState } from 'react'
 import { SlidersHorizontal, X } from 'lucide-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api, ApiError, type ChatProfileEntry } from '../api'
+import { InfoTip } from './ui/InfoTip'
 import { StateMessage } from './ui/StateMessage'
 import { ChatMemory } from './ChatMemory'
 import { ChatTask } from './ChatTask'
@@ -45,7 +46,7 @@ export function ChatInstructions({
           <SlidersHorizontal size="var(--icon-inline)" />
           Chat context
         </button>
-        {override && <span>Next-turn override ready</span>}
+        {override && <span>Instructions added for the next message</span>}
       </div>
       <ModalDialog
         ariaLabelledBy={`${contextId}-title`}
@@ -107,11 +108,6 @@ export function ChatInstructions({
             aria-labelledby={`${contextId}-instructions-tab`}
             hidden={tab !== 'instructions'}
           >
-            <p>
-              Personal preferences and the selected project's instructions guide chat. Your latest request
-              takes precedence. Permissions and approvals stay enforced.
-            </p>
-            <p>{projectId ? `Selected project: ${projectId}` : 'No project selected'}</p>
             {profile.isPending ? (
               <StateMessage compact kind="loading" title="Loading instructions" />
             ) : profile.isError && !profile.data ? (
@@ -139,7 +135,7 @@ export function ChatInstructions({
                 compact
                 kind="error"
                 title="Instructions could not be refreshed"
-                description="Your draft is preserved."
+                description="Your text is still here."
               />
             )}
             {savedMessage && (
@@ -149,54 +145,57 @@ export function ChatInstructions({
                 title={savedMessage}
                 action={
                   <button className="secondary-action" onClick={() => setSavedMessage('')}>
-                    Dismiss notification
+                    Dismiss
                   </button>
                 }
               />
             )}
-            <label className="settings-field">
-              Next turn only
+            <div className="settings-field">
+              <span>
+                <label htmlFor={`${contextId}-override`}>Next message only</label>
+                <InfoTip label="About Next message only">Clears after you send your next message.</InfoTip>
+              </span>
               <textarea
+                id={`${contextId}-override`}
                 maxLength={2000}
                 rows={3}
                 value={override}
                 onChange={(event) => onOverrideChange(event.target.value)}
               />
-            </label>
-            <p>
-              This override clears after your next message is sent. It does not change saved instructions.
-            </p>
+            </div>
             {override && (
               <button className="secondary-action" onClick={() => onOverrideChange('')}>
-                Discard next-turn override
+                Clear next message instructions
               </button>
             )}
-            {applied.data && applied.data.entries.length > 0 && (
-              <details>
-                <summary>Applied to the latest turn</summary>
-                {applied.data.entries.map((entry) => (
-                  <p key={entry.project_id ?? 'user'}>
-                    <strong>
-                      {entry.project_id ? `Project ${entry.project_id}` : 'Personal'} · version{' '}
-                      {entry.version}
-                    </strong>
-                    <span className="instruction-content">{entry.content || 'No saved instructions'}</span>
-                  </p>
-                ))}
-                {applied.data.instructions_override && (
-                  <p>Turn override: {applied.data.instructions_override}</p>
-                )}
-                {applied.data.memories.map((entry) => (
-                  <p key={`${entry.project_id ?? 'user'}:${entry.memory_id}`}>
-                    <strong>
-                      Saved fact {entry.memory_id} · version {entry.version}
-                    </strong>
-                    <span className="instruction-content">{entry.content}</span>
-                  </p>
-                ))}
-                <p>Corrected or forgotten facts are omitted from this current memory view.</p>
-              </details>
-            )}
+            {applied.data &&
+              (applied.data.entries.some((entry) => entry.content) ||
+                applied.data.instructions_override ||
+                applied.data.memories.length > 0) && (
+                <details>
+                  <summary>Used for the last answer</summary>
+                  {applied.data.entries
+                    .filter((entry) => entry.content)
+                    .map((entry) => (
+                      <p key={entry.project_id ?? 'user'}>
+                        <strong>{entry.project_id ? 'Project instructions' : 'Personal instructions'}</strong>
+                        <span className="instruction-content">{entry.content}</span>
+                      </p>
+                    ))}
+                  {applied.data.instructions_override && (
+                    <p>
+                      <strong>That message only</strong>
+                      <span className="instruction-content">{applied.data.instructions_override}</span>
+                    </p>
+                  )}
+                  {applied.data.memories.map((entry) => (
+                    <p key={`${entry.project_id ?? 'user'}:${entry.memory_id}`}>
+                      <strong>Saved fact</strong>
+                      <span className="instruction-content">{entry.content}</span>
+                    </p>
+                  ))}
+                </details>
+              )}
           </div>
           <div
             id={`${contextId}-facts`}
@@ -268,12 +267,14 @@ function ProfileEditor({
         />
       </label>
       <div className="chat-effect-actions">
-        <button className="primary-button" disabled={save.isPending} onClick={() => save.mutate(content)}>
+        <button disabled={save.isPending || !dirty} onClick={() => save.mutate(content)}>
           Save {scope} instructions
         </button>
-        <button className="secondary-action" disabled={save.isPending} onClick={() => save.mutate('')}>
-          Clear {scope} instructions
-        </button>
+        {baseline.content && (
+          <button className="secondary-action" disabled={save.isPending} onClick={() => save.mutate('')}>
+            Clear {scope} instructions
+          </button>
+        )}
         {dirty && (
           <button
             className="secondary-action"
@@ -295,7 +296,7 @@ function ProfileEditor({
             title={conflict ? 'Instructions changed elsewhere' : 'Instructions could not be saved'}
             description={
               conflict
-                ? 'Your draft is preserved. Reload the saved instructions before making another change.'
+                ? 'Your text is still here. Reload the saved instructions before you change them.'
                 : undefined
             }
           />

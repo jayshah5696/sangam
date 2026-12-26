@@ -198,7 +198,8 @@ it('starts a fresh Save after the server rejects a retry that later edits made s
   expect(screen.getByText('Draft changed in another view.')).toBeTruthy()
   await click('Retry action')
   expect(app.state().document.content).toBe('Mine, and more')
-  expect(screen.getByText('All changes saved')).toBeTruthy()
+  expect(screen.queryByText(/^Draft|^Saving/)).toBeNull()
+  expect(button('Save').disabled).toBe(true)
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
@@ -206,7 +207,7 @@ it('clears a background failure when the same background work succeeds', async (
   const app = await setup()
   app.server.on('refresh', () => failure('unavailable', 'Refresh failed.'))
   await flush(5000)
-  expect(screen.getByText('Background sync needs attention')).toBeTruthy()
+  expect(screen.getByText('Could not refresh')).toBeTruthy()
   app.server.on('refresh', () => reply(app.state()))
   await flush(5000)
   expect(screen.queryByText('Refresh failed.')).toBeNull()
@@ -245,7 +246,7 @@ it('stops with an error instead of looping when edits cannot be backed up', asyn
   await app.push(app.change({ can_update: false }))
   fireEvent.click(screen.getByRole('tab', { name: 'Second' }))
   await flush()
-  expect(screen.getByText(/could not be backed up/)).toBeTruthy()
+  expect(screen.getByText(/could not be added to the draft/)).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'First' })).toBeTruthy()
   expect(screen.getByText('Mine')).toBeTruthy()
 
@@ -265,8 +266,8 @@ it('keeps the assistant open when the proposal document cannot be opened', async
   app.server.on('open', () => failure('unavailable', 'Open failed.'))
   await click('Review elsewhere')
   expect(screen.getByText('Open failed.')).toBeTruthy()
-  expect(screen.getByRole('region', { name: 'Sangam assistant' })).toBeTruthy()
-  expect(screen.queryByRole('region', { name: 'Proposal review' })).toBeNull()
+  expect(screen.getByRole('region', { name: 'AI chat' })).toBeTruthy()
+  expect(screen.queryByRole('region', { name: 'Review suggested edits' })).toBeNull()
   expect(app.server.count('proposal_read')).toBe(0)
 
   app.server.on('open', () => reply(app.second))
@@ -310,16 +311,16 @@ it('shows Save, draft status, and Discard together or not at all', async () => {
   await setup({ draft: 'Backed up' })
   const visible = () => ({
     save: !button('Save').disabled,
-    status: screen.queryByText('Draft backed up')?.hidden === false,
+    status: screen.queryByText('Draft saved')?.hidden === false,
     discard: screen.queryByRole('button', { name: 'Discard draft' }) !== null,
     editor: screen.queryByRole('region', { name: 'Document editor' }) !== null,
   })
   expect(visible()).toEqual({ save: true, status: true, discard: true, editor: true })
-  await click('Review proposals')
+  await click('Suggested edits')
   expect(visible()).toEqual({ save: true, status: true, discard: true, editor: false })
   await click('Ask Sangam')
   expect(visible()).toEqual({ save: false, status: false, discard: false, editor: false })
   await click('New document')
   expect(visible()).toEqual({ save: false, status: false, discard: false, editor: false })
-  expect(screen.queryByRole('region', { name: 'Sangam assistant' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'AI chat' })).toBeNull()
 })

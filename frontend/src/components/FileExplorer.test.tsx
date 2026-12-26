@@ -4,10 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentSummary, Folder, OrganizationOperation } from '../api'
+import { queryKeys } from '../queryKeys'
 import { FileExplorerPanel } from './FileExplorer'
 
 const state = vi.hoisted(() => ({
   activeId: 'doc-1',
+  pathname: '/documents/doc-1',
   documents: Array.of<DocumentSummary>(),
   folders: Array.of<Folder>(),
   ensureDocumentOpen: vi.fn(),
@@ -19,7 +21,11 @@ const state = vi.hoisted(() => ({
     vi.fn<(operations: OrganizationOperation[]) => Promise<{ status: string; items: [] }>>(),
 }))
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(async () => undefined) }))
+vi.mock('@tanstack/react-router', () => ({
+  useLocation: ({ select }: { select: (location: { pathname: string }) => boolean }) =>
+    select({ pathname: state.pathname }),
+  useNavigate: () => vi.fn(async () => undefined),
+}))
 
 vi.mock('../workbench', () => ({
   findGroup: () => ({ activeTabId: state.activeId }),
@@ -141,6 +147,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => void stored.set(key, value),
   })
   state.activeId = 'doc-1'
+  state.pathname = '/documents/doc-1'
   state.documents = [document, paper, draft]
   state.folders = [folder]
   vi.clearAllMocks()
@@ -154,25 +161,31 @@ afterEach(() => {
 })
 
 describe('FileExplorerPanel', () => {
-  it('names rows with their counts and selects the active document', async () => {
+  it('names rows and selects the active document', async () => {
     await renderExplorer()
-    expect(row('projects, 3 documents').getAttribute('aria-expanded')).toBe('true')
-    expect(row('Drafts, 1 drafts')).toBeTruthy()
+    expect(row('projects').getAttribute('aria-expanded')).toBe('true')
+    expect(row('Drafts')).toBeTruthy()
     expect(row('note.md').getAttribute('aria-selected')).toBe('true')
     expect(row('note.md').tabIndex).toBe(0)
   })
 
+  it('selects nothing while no document page is open', async () => {
+    state.pathname = '/settings'
+    await renderExplorer()
+    expect(row('note.md').getAttribute('aria-selected')).toBe('false')
+  })
+
   it('keeps a folder collapsed after a refetch and after a reload', async () => {
     const { client, unmount } = await renderExplorer()
-    fireEvent.click(row('projects, 3 documents'))
+    fireEvent.click(row('projects'))
     expect(screen.queryByRole('treeitem', { name: 'note.md' })).toBeNull()
     state.documents = [...state.documents, { ...draft, document_id: 'draft-2', title: 'Another' }]
     await act(() => client.invalidateQueries())
     await screen.findByRole('treeitem', { name: 'Another' })
-    expect(row('projects, 3 documents').getAttribute('aria-expanded')).toBe('false')
+    expect(row('projects').getAttribute('aria-expanded')).toBe('false')
     unmount()
     await renderExplorer()
-    expect(row('projects, 3 documents').getAttribute('aria-expanded')).toBe('false')
+    expect(row('projects').getAttribute('aria-expanded')).toBe('false')
   })
 
   it('shows a new document name at once and keeps focus on the same document', async () => {
@@ -199,8 +212,28 @@ describe('FileExplorerPanel', () => {
     await waitFor(() => expect(client.isFetching()).toBe(1))
     expect(screen.getAllByRole('treeitem', { name: /^(plans|projects)/ })).toHaveLength(1)
     await act(async () => finishFolders([renamed]))
-    await screen.findByRole('treeitem', { name: 'plans, 3 documents' })
+    await screen.findByRole('treeitem', { name: 'plans' })
     expect(screen.getAllByRole('treeitem', { name: /^(plans|projects)/ })).toHaveLength(1)
+  })
+
+  it('waits for documents when the folders are already cached', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(queryKeys.folders.root, [folder])
+    render(
+      <QueryClientProvider client={client}>
+        <FileExplorerPanel />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('status').textContent).toContain('Loading documents')
+    expect(screen.queryByRole('treeitem')).toBeNull()
+    await screen.findByRole('treeitem', { name: 'note.md' })
+  })
+
+  it('reports folders that could not be loaded', async () => {
+    state.listFolders.mockRejectedValue(new Error('offline'))
+    await renderExplorer()
+    expect(screen.getByRole('alert').textContent).toContain('Folders could not be loaded')
+    expect(row('note.md')).toBeTruthy()
   })
 
   it('restores the old name and reports the failure when a rename fails', async () => {
@@ -224,16 +257,16 @@ describe('FileExplorerPanel', () => {
 
   it('offers no rename or menu on the virtual Drafts folder', async () => {
     await renderExplorer()
-    fireEvent.keyDown(row('Drafts, 1 drafts'), { key: 'F2' })
+    fireEvent.keyDown(row('Drafts'), { key: 'F2' })
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Options for Drafts' })).toBeNull()
-    fireEvent.contextMenu(row('Drafts, 1 drafts'))
+    fireEvent.contextMenu(row('Drafts'))
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('opens the ancestors of a hidden document before it is renamed from the command palette', async () => {
     await renderExplorer()
-    fireEvent.keyDown(row('projects, 3 documents'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(row('projects'), { key: 'ArrowLeft' })
     expect(screen.queryByRole('treeitem', { name: 'note.md' })).toBeNull()
     act(() => void globalThis.dispatchEvent(new Event('sangam:explorer-rename-selection')))
     expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('note.md')
@@ -251,8 +284,8 @@ describe('FileExplorerPanel', () => {
   it('moves a folder once when its contents are selected too', async () => {
     state.folders = [folder, { ...folder, folder_id: 'folder-2', path: 'archive', name: 'archive' }]
     await renderExplorer()
-    fireEvent.click(row('projects, 3 documents'))
-    fireEvent.click(row('projects, 3 documents'))
+    fireEvent.click(row('projects'))
+    fireEvent.click(row('projects'))
     fireEvent.click(row('note.md'), { ctrlKey: true })
     fireEvent.click(screen.getByRole('button', { name: 'Move selected items' }))
     fireEvent.click(screen.getByRole('option', { name: 'archive', hidden: true }))

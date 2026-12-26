@@ -7,45 +7,58 @@ import {
   type OrganizationOperation,
 } from './api'
 
-/** The IDs people read in review cards: enough to recognise, short enough to scan. */
+/** Enough of an ID to recognise it when its name is not known. */
 export function shortId(value: string): string {
   return value.length > 12 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value
 }
 
-export function organizationOperationTitle(operation: OrganizationOperation) {
+/** Names of the documents, projects, and tags a change can point at, by ID. */
+export type ResourceNames = ReadonlyMap<string, string>
+const noNames: ResourceNames = new Map()
+const nameOf = (names: ResourceNames, id: string) => names.get(id) ?? shortId(id)
+
+export function organizationOperationTitle(operation: OrganizationOperation, names = noNames) {
   if (operation.kind === 'create_folder') return `Create folder ${operation.path}`
-  if (operation.kind === 'materialize_document')
-    return `Save draft ${shortId(operation.document_id)} to workspace`
-  if (operation.kind === 'move_document') return `Move document ${shortId(operation.document_id)}`
-  if (operation.kind === 'trash_document') return `Move document ${shortId(operation.document_id)} to Trash`
   if (operation.kind === 'create_tag') return `Create tag "${operation.name}"`
-  if (operation.kind === 'restore_document') return `Restore document ${shortId(operation.document_id)}`
-  if (operation.kind === 'duplicate_document') return `Duplicate document ${shortId(operation.document_id)}`
   if (operation.kind === 'move_folder') return `Move folder ${operation.expected_source_path}`
-  if (operation.kind === 'update_document_metadata')
-    return `Update document ${shortId(operation.document_id)} metadata`
-  return `Update folder ${shortId(operation.folder_id)} metadata`
+  if (operation.kind === 'update_folder_metadata')
+    return `Update details of folder ${nameOf(names, operation.folder_id)}`
+  const document = nameOf(names, operation.document_id)
+  if (operation.kind === 'materialize_document') return `Save draft ${document} to a file`
+  if (operation.kind === 'move_document') return `Move document ${document}`
+  if (operation.kind === 'trash_document') return `Move document ${document} to Trash`
+  if (operation.kind === 'restore_document') return `Restore document ${document}`
+  if (operation.kind === 'duplicate_document') return `Duplicate document ${document}`
+  return `Update details of document ${document}`
 }
 
-export function organizationOperationDetail(operation: OrganizationOperation) {
+export function organizationOperationDetail(operation: OrganizationOperation, names = noNames): string[] {
+  const tags = (ids: string[]) => ids.map((id) => nameOf(names, id)).join(', ') || 'none'
   if (operation.kind === 'create_folder')
-    return `New path: ${operation.path} · category ${operation.category ?? 'none'} · ${operation.tag_ids.length} tags`
-  if (operation.kind === 'materialize_document')
-    return `New path: ${operation.destination_path} · revision ${shortId(operation.expected_revision_id)}`
+    return [
+      ...(operation.category ? [`Category ${operation.category}`] : []),
+      ...(operation.tag_ids.length ? [`Tags ${tags(operation.tag_ids)}`] : []),
+    ]
+  if (operation.kind === 'materialize_document') return [`To ${operation.destination_path}`]
   if (operation.kind === 'move_document')
-    return `${operation.expected_source_path} → ${operation.destination_path} · revision ${shortId(operation.expected_revision_id)}`
-  if (operation.kind === 'trash_document')
-    return `${operation.expected_source_path} → Trash · revision ${shortId(operation.expected_revision_id)}`
-  if (operation.kind === 'create_tag') return `Color ${operation.color} · not applied to anything yet`
-  if (operation.kind === 'restore_document')
-    return `Content of revision ${shortId(operation.revision_id)} becomes the next revision after ${shortId(operation.expected_revision_id)}`
-  if (operation.kind === 'duplicate_document') {
-    const destination = operation.destination_path ?? 'an unsaved draft'
-    return `Copy of revision ${shortId(operation.expected_revision_id)} at ${destination}${operation.title ? ` titled "${operation.title}"` : ''}`
-  }
+    return [`From ${operation.expected_source_path} to ${operation.destination_path}`]
+  if (operation.kind === 'trash_document') return [`From ${operation.expected_source_path}`]
+  if (operation.kind === 'create_tag') return [`Color ${operation.color}`]
+  if (operation.kind === 'restore_document') return [`Brings back version ${shortId(operation.revision_id)}`]
+  if (operation.kind === 'duplicate_document')
+    return [
+      operation.destination_path ? `To ${operation.destination_path}` : 'To an unsaved draft',
+      ...(operation.title ? [`Titled "${operation.title}"`] : []),
+    ]
   if (operation.kind === 'move_folder')
-    return `${operation.expected_source_path} → ${operation.destination_path} · ${operation.expected_descendant_documents} descendant documents`
-  return `Category ${operation.expected_category ?? 'none'} → ${operation.category ?? 'none'} · tags ${operation.expected_tag_ids.length ? operation.expected_tag_ids.join(', ') : 'none'} → ${operation.tag_ids.length ? operation.tag_ids.join(', ') : 'none'} · metadata version ${operation.expected_metadata_version}`
+    return [
+      `From ${operation.expected_source_path} to ${operation.destination_path}`,
+      `Moves ${operation.expected_descendant_documents} document${operation.expected_descendant_documents === 1 ? '' : 's'}`,
+    ]
+  return [
+    `Category from ${operation.expected_category ?? 'none'} to ${operation.category ?? 'none'}`,
+    `Tags from ${tags(operation.expected_tag_ids)} to ${tags(operation.tag_ids)}`,
+  ]
 }
 
 const projectRoleSchema = z.enum(['source', 'draft', 'output', 'note', 'decision'])
@@ -108,79 +121,87 @@ export function parseProjectChange(preview: ChatEffect['preview']): ProjectChang
   return parsed.success ? parsed.data.change : null
 }
 
-export function projectChangeTitle(change: ProjectChange) {
-  const project = 'project_id' in change ? shortId(change.project_id) : ''
+export function projectChangeTitle(change: ProjectChange, names = noNames) {
+  const project = 'project_id' in change ? nameOf(names, change.project_id) : ''
   switch (change.kind) {
     case 'create_project':
       return `Create project "${change.name}"`
     case 'add_document':
-      return `Add document ${shortId(change.document_id)} to project ${project}`
+      return `Add document ${nameOf(names, change.document_id)} to project ${project}`
     case 'remove_document':
-      return `Remove document ${shortId(change.document_id)} from project ${project}`
+      return `Remove document ${nameOf(names, change.document_id)} from project ${project}`
     case 'update_details':
       return `Update project ${project}`
     case 'update_member':
-      return `Change document ${shortId(change.document_id)} in project ${project}`
+      return `Change document ${nameOf(names, change.document_id)} in project ${project}`
     case 'add_thread':
-      return `Attach conversation ${shortId(change.thread_id)} to project ${project}`
+      return `Add chat ${shortId(change.thread_id)} to project ${project}`
     case 'remove_thread':
-      return `Detach conversation ${shortId(change.thread_id)} from project ${project}`
+      return `Remove chat ${shortId(change.thread_id)} from project ${project}`
     case 'add_annotation':
-      return `Attach annotation ${shortId(change.annotation_id)} to project ${project}`
+      return `Add annotation ${shortId(change.annotation_id)} to project ${project}`
     case 'remove_annotation':
-      return `Detach annotation ${shortId(change.annotation_id)} from project ${project}`
+      return `Remove annotation ${shortId(change.annotation_id)} from project ${project}`
   }
 }
 
-export function projectChangeDetail(change: ProjectChange) {
+const projectApproveLabel = {
+  create_project: 'Create project',
+  add_document: 'Add document',
+  remove_document: 'Remove document',
+  update_details: 'Update project',
+  update_member: 'Change document',
+  add_thread: 'Add chat',
+  remove_thread: 'Remove chat',
+  add_annotation: 'Add annotation',
+  remove_annotation: 'Remove annotation',
+} satisfies Record<ProjectChange['kind'], string>
+
+export function projectChangeDetail(change: ProjectChange, names = noNames): string[] {
   switch (change.kind) {
     case 'create_project':
-      return [change.description, change.create_brief ? 'with a purpose brief' : 'without a purpose brief']
-        .filter(Boolean)
-        .join(' · ')
+      return present([change.description, change.create_brief ? 'Includes a brief' : 'No brief'])
     case 'add_document':
-      return [
-        `Role ${change.role}`,
-        change.pinned_page ? `pinned to page ${change.pinned_page}` : null,
-        change.notes ? `note: ${change.notes}` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    case 'remove_document':
-      return 'Membership only; the document itself is not changed'
-    case 'update_details':
-      return (
-        [
-          change.name ? `Name "${change.name}"` : null,
-          change.description ? `purpose "${change.description}"` : null,
-          change.brief_document_id ? `brief document ${shortId(change.brief_document_id)}` : null,
-          change.active_document_id ? `active document ${shortId(change.active_document_id)}` : null,
-          change.active_thread_id ? `active conversation ${shortId(change.active_thread_id)}` : null,
-          change.expected_version ? `project version ${change.expected_version}` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ') || 'No change'
-      )
     case 'update_member':
-      return (
-        [
-          change.role ? `Role ${change.role}` : null,
-          change.pinned_page ? `pinned to page ${change.pinned_page}` : null,
-          change.notes ? `note: ${change.notes}` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ') || 'No change'
-      )
-    case 'add_thread':
-      return 'The conversation appears in the project; it is not changed'
+      return presentOrNoChange([
+        change.role && `Role: ${change.role}`,
+        change.pinned_page && `Page ${change.pinned_page}`,
+        change.notes && `Note: ${change.notes}`,
+      ])
+    case 'remove_document':
+      return ['The document itself is kept.']
+    case 'update_details':
+      return presentOrNoChange([
+        change.name && `Name: ${change.name}`,
+        change.description && `Purpose: ${change.description}`,
+        change.brief_document_id && `Brief: ${nameOf(names, change.brief_document_id)}`,
+        change.active_document_id && `Current document: ${nameOf(names, change.active_document_id)}`,
+        change.active_thread_id && `Current chat: ${shortId(change.active_thread_id)}`,
+      ])
     case 'remove_thread':
-      return 'Membership only; the conversation is not changed'
-    case 'add_annotation':
-      return 'The annotation appears in the project; it is not changed'
+      return ['The chat itself is kept.']
     case 'remove_annotation':
-      return 'Membership only; the annotation itself is not changed'
+      return ['The annotation itself is kept.']
+    case 'add_thread':
+    case 'add_annotation':
+      return []
   }
 }
+
+function present(facts: Array<string | number | boolean | null | undefined>): string[] {
+  return facts.filter(Boolean).map(String)
+}
+
+function presentOrNoChange(facts: Parameters<typeof present>[0]): string[] {
+  const shown = present(facts)
+  return shown.length > 0 ? shown : ['No change']
+}
+
+export const accessLabel = {
+  private: 'Only me',
+  unlisted: 'Anyone with the link',
+  public: 'Public',
+} as const
 
 const publicationChangeSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -222,9 +243,8 @@ const annotationChangeSchema = z.discriminatedUnion('kind', [
 ])
 
 export type EffectReview = {
-  label: string
   title: string
-  detail: string
+  detail: string[]
   approveLabel: string
 }
 
@@ -235,54 +255,55 @@ const annotationTypeLabel = {
   bookmark: 'bookmark',
   citation_marker: 'citation marker',
 } as const
+const memoryVerb = {
+  forget: 'Forget',
+  accept: 'Save',
+  suggest: 'Suggest',
+  save: 'Save',
+} as const
 
 /**
  * The review card text for the effects that are one exact change to one resource.
  * Returns null when the effect is not one of them or its preview is malformed, so the
  * caller can refuse to show an approval it cannot describe.
  */
-export function describeEffectReview(effect: ChatEffect): EffectReview | null {
+export function describeEffectReview(effect: ChatEffect, names = noNames): EffectReview | null {
   if (effect.capability_id === 'correct_task_state') {
     const parsed = taskCorrectionPreviewSchema.safeParse(effect.preview)
     return parsed.success
-      ? {
-          label: 'Active task',
-          title: 'Correct this task field?',
-          detail: `${parsed.data.key} · version ${parsed.data.expected_version}`,
-          approveLabel: 'Approve task correction',
-        }
+      ? { title: 'Correct what chat remembers about this task?', detail: [], approveLabel: 'Save correction' }
       : null
   }
   if (effect.capability_id === 'update_chat_memory') {
     const parsed = chatMemoryChangeSchema.safeParse(effect.preview)
-    return parsed.success
-      ? {
-          label: 'Saved memory',
-          title: `${parsed.data.action === 'forget' ? 'Forget' : parsed.data.action === 'accept' ? 'Accept' : parsed.data.action === 'suggest' ? 'Suggest' : 'Save'} this fact?`,
-          detail: `${parsed.data.memory_id} · ${parsed.data.project_id ?? 'Personal'} · version ${parsed.data.expected_version}`,
-          approveLabel: 'Approve memory change',
-        }
-      : null
+    if (!parsed.success) return null
+    const { action, project_id: projectId } = parsed.data
+    const verb = memoryVerb[action]
+    return {
+      title: `${verb} this fact?`,
+      detail: projectId ? [`For project ${nameOf(names, projectId)}`] : [],
+      approveLabel: `${verb} fact`,
+    }
   }
   if (effect.capability_id === 'update_chat_profile') {
     const parsed = chatProfileUpdateSchema.safeParse(effect.preview)
-    return parsed.success
-      ? {
-          label: 'Saved instructions',
-          title: parsed.data.project_id ? 'Change project instructions?' : 'Change personal instructions?',
-          detail: `${parsed.data.project_id ?? 'Personal profile'} · version ${parsed.data.expected_version}`,
-          approveLabel: 'Approve instruction change',
-        }
-      : null
+    if (!parsed.success) return null
+    const { project_id: projectId } = parsed.data
+    return {
+      title: projectId
+        ? `Change instructions for project ${nameOf(names, projectId)}?`
+        : 'Change your instructions?',
+      detail: [],
+      approveLabel: 'Save instructions',
+    }
   }
   if (effect.capability_id === 'update_project') {
     const change = parseProjectChange(effect.preview)
     return change
       ? {
-          label: 'Project change',
-          title: projectChangeTitle(change),
-          detail: projectChangeDetail(change),
-          approveLabel: 'Approve project change',
+          title: projectChangeTitle(change, names),
+          detail: projectChangeDetail(change, names),
+          approveLabel: projectApproveLabel[change.kind],
         }
       : null
   }
@@ -290,64 +311,46 @@ export function describeEffectReview(effect: ChatEffect): EffectReview | null {
     const parsed = z.object({ change: publicationChangeSchema }).safeParse(effect.preview)
     if (!parsed.success) return null
     const change = parsed.data.change
-    const id = shortId(change.publication_id)
-    if (change.kind === 'unpublish') {
+    const publication = nameOf(names, change.publication_id)
+    if (change.kind === 'unpublish')
       return {
-        label: 'Publication',
-        title: `Withdraw publication ${id}`,
-        detail: `Readers lose access at once · publication version ${change.expected_version}`,
-        approveLabel: 'Approve withdrawal',
+        title: `Unpublish ${publication}`,
+        detail: ['Readers lose access immediately.'],
+        approveLabel: 'Unpublish',
       }
-    }
     return {
-      label: 'Publication',
-      title: `Change publication ${id}`,
-      detail: [
-        change.slug ? `Slug ${change.slug}` : null,
-        change.access_policy ? `access ${change.access_policy}` : null,
-        change.revision_id ? `publishes revision ${shortId(change.revision_id)}` : null,
-        `publication version ${change.expected_version}`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      approveLabel: 'Approve publication change',
+      title: `Change publication ${publication}`,
+      detail: present([
+        change.slug && `Address: /p/${change.slug}`,
+        change.access_policy && `Who can open it: ${accessLabel[change.access_policy]}`,
+        change.revision_id && `Publishes version ${shortId(change.revision_id)}`,
+      ]),
+      approveLabel: 'Change publication',
     }
   }
   if (effect.capability_id === 'annotate_pdf') {
     const parsed = z.object({ change: annotationChangeSchema }).safeParse(effect.preview)
     if (!parsed.success) return null
     const change = parsed.data.change
-    const approveLabel = 'Approve annotation change'
     if (change.kind === 'create') {
       const note = change.note ?? ''
       return {
-        label: 'PDF annotation',
-        title: `Add a ${annotationTypeLabel[change.annotation_type]} to page ${change.page_number} of document ${shortId(change.document_id)}`,
-        detail: note.length > NOTE_LIMIT ? `${note.slice(0, NOTE_LIMIT)}…` : note || 'No note text',
-        approveLabel,
+        title: `Add a ${annotationTypeLabel[change.annotation_type]} to page ${change.page_number} of document ${nameOf(names, change.document_id)}`,
+        detail: present([note.length > NOTE_LIMIT ? `${note.slice(0, NOTE_LIMIT)}…` : note]),
+        approveLabel: 'Add annotation',
       }
     }
     const id = shortId(change.annotation_id)
-    if (change.kind === 'delete') {
-      return {
-        label: 'PDF annotation',
-        title: `Delete annotation ${id}`,
-        detail: `annotation version ${change.expected_version}`,
-        approveLabel,
-      }
-    }
+    if (change.kind === 'delete')
+      return { title: `Delete annotation ${id}`, detail: [], approveLabel: 'Delete annotation' }
     return {
-      label: 'PDF annotation',
       title: `Edit annotation ${id}`,
-      detail: [
-        change.note ? `note: ${change.note.slice(0, NOTE_LIMIT)}` : null,
-        change.tags ? `tags ${change.tags.join(', ') || 'none'}` : null,
-        change.color ? `color ${change.color}` : null,
-        `annotation version ${change.expected_version}`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      approveLabel,
+      detail: present([
+        change.note != null && `Note: ${change.note.slice(0, NOTE_LIMIT) || 'none'}`,
+        change.tags && `Tags: ${change.tags.join(', ') || 'none'}`,
+        change.color && `Color: ${change.color}`,
+      ]),
+      approveLabel: 'Save annotation',
     }
   }
   return null

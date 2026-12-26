@@ -50,7 +50,7 @@ async function persisted(request: APIRequestContext, id: string) {
 
 test('review inbox explains an empty queue', async ({ page }) => {
   await page.goto('/review')
-  await expect(page.getByRole('heading', { name: 'Review changes' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Review', exact: true })).toBeVisible()
   await expect(page.getByText('Nothing needs review')).toBeVisible()
 })
 
@@ -61,16 +61,13 @@ test('real late retrieval, source location, edited apply and exact persisted rev
 }, testInfo) => {
   const { proposal, source } = editorial
   await page.goto('/review')
-  const card = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: proposal.summary! }) })
+  const card = page.getByRole('article').filter({ hasText: proposal.summary! })
   await expect(card.getByText('Make the draft match the source passage.')).toBeVisible()
   await expect(
     card.getByText('An external writing guide suggests a shorter tone; this has not been verified.'),
   ).toBeVisible()
-  await expect(card.locator('.review-supporting-passages').first()).not.toContainText(
-    'external writing guide',
-  )
+  await expect(card.getByRole('region', { name: 'Sources' })).not.toContainText('external writing guide')
+  await card.getByText('Background', { exact: true }).click()
   await expect(card.locator('.review-retrieved-sources')).toContainText(source.title)
   const changedSource = await request.patch(`/api/v1/documents/${source.document_id}`, {
     headers: { 'Idempotency-Key': randomUUID() },
@@ -80,18 +77,18 @@ test('real late retrieval, source location, edited apply and exact persisted rev
     },
   })
   expect(changedSource.ok()).toBeTruthy()
-  await card.getByRole('link', { name: 'Open source', exact: true }).click()
+  await card.getByRole('region', { name: 'Sources' }).getByRole('link', { name: source.title }).click()
   await expect(page).toHaveURL(new RegExp(`revision=${source.current_revision_id}`))
-  await expect(page.getByRole('region', { name: 'Exact cited passage' })).toBeInViewport()
-  await expect(page.getByRole('region', { name: 'Exact cited passage' })).toBeFocused()
-  await expect(page.getByRole('region', { name: 'Exact cited passage' })).toContainText(
+  await expect(page.getByRole('region', { name: 'Cited passage' })).toBeInViewport()
+  await expect(page.getByRole('region', { name: 'Cited passage' })).toBeFocused()
+  await expect(page.getByRole('region', { name: 'Cited passage' })).toContainText(
     'Exact evidence for the editorial change.',
   )
   await page.screenshot({ path: testInfo.outputPath('editorial-pinned-source.png'), scale: 'css' })
   await page.goto('/review')
   await card.getByRole('button', { name: 'Edit wording' }).click()
   const edited = '# Editorial draft\n\nReviewer-approved wording, with exact source support.\n'
-  await card.getByLabel('Editable proposed wording').fill(edited)
+  await card.getByLabel('Suggested wording').fill(edited)
   await page.screenshot({ path: testInfo.outputPath('editorial-edited.png'), fullPage: true, scale: 'css' })
   await card.getByRole('button', { name: 'Apply edited change' }).click()
   await expect(card).toHaveCount(0)
@@ -126,11 +123,11 @@ test('editorial pinned source can be kept, reopened with an evidence locator and
   expect(changed.ok(), await changed.text()).toBeTruthy()
   await page.goto('/review')
   const review = page.getByRole('article').filter({
-    has: page.getByRole('heading', { name: proposal.summary! }),
+    hasText: proposal.summary!,
   })
-  await review.getByRole('link', { name: 'Open source', exact: true }).click()
+  await review.getByRole('region', { name: 'Sources' }).getByRole('link', { name: source.title }).click()
   expect(new URL(page.url()).searchParams.has('quoteStart')).toBe(true)
-  const quoted = page.getByRole('region', { name: 'Exact cited passage' })
+  const quoted = page.getByRole('region', { name: 'Cited passage' })
   await expect(quoted).toBeFocused()
   const passage = page.locator('.citation-evidence .markdown-preview p').filter({
     hasText: 'Exact evidence for the editorial change.',
@@ -148,9 +145,10 @@ test('editorial pinned source can be kept, reopened with an evidence locator and
   }
   await openResearch()
   const evidence = page.getByRole('article', { name: `Evidence from ${source.title}` })
-  await expect(evidence).toContainText(source.current_revision_id.slice(0, 8))
-  await evidence.getByRole('button', { name: 'Source', exact: true }).click()
+  await expect(evidence).toContainText('Exact evidence for the editorial change.')
+  await evidence.getByRole('button', { name: source.title, exact: true }).click()
   await expect(page).toHaveURL(/text=.*&start=/)
+  expect(new URL(page.url()).searchParams.get('revision')).toBe(source.current_revision_id)
   const sourceIsRevealed = async () => {
     if (await page.evaluate(() => matchMedia('(max-width: 900px)').matches))
       await expect(page.getByRole('dialog', { name: 'Document inspector', exact: true })).not.toBeVisible()
@@ -177,7 +175,7 @@ test('editorial pinned source can be kept, reopened with an evidence locator and
     for (const width of [901, 899, 320, 844]) {
       await page.setViewportSize({ width, height: width === 844 ? 390 : 844 })
       await openResearch()
-      await evidence.getByRole('button', { name: 'Source', exact: true }).click()
+      await evidence.getByRole('button', { name: source.title, exact: true }).click()
       await sourceIsRevealed()
       if (width === 901) await expect(page.locator('.document-inspector')).toBeVisible()
     }
@@ -187,7 +185,7 @@ test('editorial pinned source can be kept, reopened with an evidence locator and
   await expect(page.locator('.citation-evidence mark')).toHaveText('Exact evidence for the editorial change.')
   await sourceIsRevealed()
   await page.screenshot({ path: testInfo.outputPath('editorial-evidence-source.png'), scale: 'css' })
-  await page.getByRole('button', { name: 'Close cited revision' }).click()
+  await page.getByRole('button', { name: 'Close cited version' }).click()
   const cleared = new URL(page.url()).searchParams
   for (const key of ['revision', 'text', 'start', 'representation', 'quoteStart', 'quoteEnd'])
     expect(cleared.has(key)).toBe(false)
@@ -228,11 +226,9 @@ test('concurrent document edit preserves reviewed wording and permits dismiss', 
 }) => {
   const { proposal } = editorial
   await page.goto('/review')
-  const card = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: proposal.summary! }) })
+  const card = page.getByRole('article').filter({ hasText: proposal.summary! })
   await card.getByRole('button', { name: 'Edit wording' }).click()
-  await card.getByLabel('Editable proposed wording').fill('Reviewer draft that must not be lost')
+  await card.getByLabel('Suggested wording').fill('Reviewer draft that must not be lost')
   await page.route(`**/chat/proposals/${proposal.proposal_id}/apply`, async (route) => {
     const changed = await request.patch(`/api/v1/documents/${proposal.document_id}`, {
       headers: { 'Idempotency-Key': randomUUID() },
@@ -243,11 +239,10 @@ test('concurrent document edit preserves reviewed wording and permits dismiss', 
   })
   await card.getByRole('button', { name: 'Apply edited change' }).click()
   await expect(card.getByRole('alert').filter({ hasText: 'could not be applied' })).toBeVisible()
-  await expect(card.getByLabel('Editable proposed wording')).toHaveValue(
-    'Reviewer draft that must not be lost',
-  )
+  await expect(card.getByLabel('Suggested wording')).toHaveValue('Reviewer draft that must not be lost')
   expect((await persisted(request, proposal.document_id)).content).toBe('Concurrent human update')
   await card.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await card.getByRole('button', { name: 'Dismiss suggestion' }).click()
   await expect(card).toHaveCount(0)
 })
 
@@ -268,14 +263,12 @@ test('revision request prefills the actual ChatPanel and explicit Send persists 
   await expect(page.getByRole('heading', { name: /^Crisp workspace/ })).toBeVisible()
   const sidebar = page.getByRole('button', { name: 'Show workspace sidebar' })
   if (await sidebar.isVisible()) await sidebar.click()
-  await page.getByRole('link', { name: 'Review changes', exact: true }).click()
-  const card = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: proposal.summary! }) })
-  const trigger = card.getByRole('button', { name: 'Request a revision', exact: true })
+  await page.getByRole('link', { name: 'Review', exact: true }).click()
+  const card = page.getByRole('article').filter({ hasText: proposal.summary! })
+  const trigger = card.getByRole('button', { name: 'Request changes', exact: true })
   await trigger.focus()
   await page.keyboard.press('Enter')
-  const feedback = card.getByLabel('What should be revised?')
+  const feedback = card.getByLabel('What should change?')
   await expect(feedback).toBeFocused()
   await feedback.fill('Tighten the paragraph and keep the exact source quote.')
   await page.keyboard.press('Escape')
@@ -290,7 +283,7 @@ test('revision request prefills the actual ChatPanel and explicit Send persists 
   })
   expect(advanced.ok()).toBeTruthy()
   const advancedDocument = documentSchema.parse(await advanced.json())
-  await card.getByRole('button', { name: 'Prepare revision request in chat' }).click()
+  await card.getByRole('button', { name: 'Continue in chat' }).click()
   await expect(page).toHaveURL(/\/chat\?/)
   const composer = page.getByRole('textbox', { name: 'ChatKit composer' })
   await expect(composer).toHaveValue(new RegExp(proposal.proposal_id))
@@ -309,7 +302,7 @@ test('revision request prefills the actual ChatPanel and explicit Send persists 
   expect((composerBox?.x ?? 0) + (composerBox?.width ?? 0)).toBeLessThanOrEqual(viewportWidth)
   const preparedFeedback = await composer.inputValue()
   const frame = page.locator('openai-chatkit')
-  const retry = page.getByRole('button', { name: 'Retry workspace chat' })
+  const retry = page.getByRole('button', { name: 'Reconnect' })
   for (let interruption = 0; interruption < 2; interruption += 1) {
     const instance = await frame.getAttribute('data-editorial-instance')
     expect(instance).not.toBeNull()
@@ -373,20 +366,16 @@ test('a deleted document context does not discard the revision feedback handoff'
     }),
   )
   await page.goto('/review')
-  const card = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: proposal.summary! }) })
-  await card.getByRole('button', { name: 'Request a revision', exact: true }).click()
-  await card
-    .getByLabel('What should be revised?')
-    .fill('Keep this feedback after the document context fails.')
+  const card = page.getByRole('article').filter({ hasText: proposal.summary! })
+  await card.getByRole('button', { name: 'Request changes', exact: true }).click()
+  await card.getByLabel('What should change?').fill('Keep this feedback after the document context fails.')
   const removed = await request.delete(`/api/v1/documents/${proposal.document_id}`, {
     headers: { 'Idempotency-Key': randomUUID() },
     data: { expected_revision_id: proposal.expected_revision_id },
   })
   expect(removed.ok()).toBeTruthy()
-  await card.getByRole('button', { name: 'Prepare revision request in chat' }).click()
-  await expect(page.getByText('Document context could not be loaded')).toBeVisible()
+  await card.getByRole('button', { name: 'Continue in chat' }).click()
+  await expect(page.getByText('The document could not be loaded')).toBeVisible()
   await page.getByRole('button', { name: 'Continue without document' }).click()
   const composer = page.getByRole('textbox', { name: 'ChatKit composer' })
   await expect(composer).toHaveValue(/Keep this feedback/)
@@ -411,14 +400,12 @@ test('editorial layout contains controls at breakpoints and minimum width', asyn
   editorial,
 }, testInfo) => {
   await page.goto('/review')
-  const card = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: editorial.proposal.summary! }) })
+  const card = page.getByRole('article').filter({ hasText: editorial.proposal.summary! })
   for (const width of [651, 649, 320, 844]) {
     await page.setViewportSize({ width, height: width === 844 ? 390 : 844 })
     await expect(page.locator('.workbench-shell')).toHaveCSS('width', `${width}px`)
-    await card.getByRole('button', { name: 'Request a revision', exact: true }).click()
-    await expect(card.getByLabel('What should be revised?')).toBeVisible()
+    await card.getByRole('button', { name: 'Request changes', exact: true }).click()
+    await expect(card.getByLabel('What should change?')).toBeVisible()
     const dimensions = await page.evaluate(() => ({
       width: innerWidth,
       scrollWidth: document.documentElement.scrollWidth,

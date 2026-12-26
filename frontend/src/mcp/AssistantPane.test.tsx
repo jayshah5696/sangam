@@ -55,7 +55,7 @@ function setup(initial: Partial<Workspace> = {}) {
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
-const contextSelect = () => screen.getByLabelText<HTMLSelectElement>('Assistant context')
+const contextSelect = () => screen.getByLabelText<HTMLSelectElement>('Include')
 const flush = (milliseconds = 0) => act(() => vi.advanceTimersByTimeAsync(milliseconds))
 async function click(name: string) {
   fireEvent.click(button(name))
@@ -72,23 +72,23 @@ function messages(ids: string[], nextCursor: string | null = null): Conversation
 
 async function failSubmission({ server }: ReturnType<typeof setup>, outcome: 'rejected' | 'unknown') {
   server.on('assistant_submit', () => failure('unavailable', 'Connection lost.', outcome))
-  fireEvent.change(screen.getByLabelText('Message to Sangam'), { target: { value: 'Explain this' } })
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Explain this' } })
   await click('Send message')
 }
 
 it('releases the pane after an unconfirmed submission is discarded, keeping the message', async () => {
   const pane = setup()
   await failSubmission(pane, 'unknown')
-  expect(screen.getByText('Submission not confirmed')).toBeTruthy()
-  expect(button('Close assistant').disabled).toBe(true)
+  expect(screen.getByText('Message not confirmed')).toBeTruthy()
+  expect(button('Close AI chat').disabled).toBe(true)
 
-  await click('Discard unconfirmed submission')
-  expect(screen.queryByText('Submission not confirmed')).toBeNull()
-  expect(screen.getByLabelText<HTMLTextAreaElement>('Message to Sangam').value).toBe('Explain this')
+  await click('Stop retrying')
+  expect(screen.queryByText('Message not confirmed')).toBeNull()
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Message').value).toBe('Explain this')
 
   await click('Discard message')
   expect(pane.onUnsavedChange).toHaveBeenLastCalledWith(false)
-  await click('Close assistant')
+  await click('Close AI chat')
   expect(pane.onClose).toHaveBeenCalledOnce()
 })
 
@@ -96,7 +96,7 @@ it('retries an unconfirmed submission with the same key only after checking for 
   const pane = setup()
   await failSubmission(pane, 'unknown')
   pane.server.on('assistant_get', () => failure('not_found', 'Unknown request.'))
-  await click('Retry submission')
+  await click('Retry message')
   const submissions = pane.server.actions.filter((action) => action.type === 'assistant_submit')
   expect(pane.server.count('assistant_get')).toBe(1)
   expect(submissions).toHaveLength(2)
@@ -105,7 +105,7 @@ it('retries an unconfirmed submission with the same key only after checking for 
 
 it('returns to drafting without a retry when the server rejects the submission', async () => {
   await failSubmission(setup(), 'rejected')
-  expect(screen.queryByRole('button', { name: 'Retry submission' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry message' })).toBeNull()
   expect(button('Send message').disabled).toBe(false)
 })
 
@@ -117,7 +117,7 @@ it('falls back to the active document when the selected passage becomes unavaila
   expect(contextSelect().value).toBe('active')
 
   pane.server.on('assistant_submit', () => reply(makeAssistantResult({ run_id: null })))
-  fireEvent.change(screen.getByLabelText('Message to Sangam'), { target: { value: 'Explain' } })
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Explain' } })
   await click('Send message')
   expect(pane.server.actions).toContainEqual(expect.objectContaining({ selection_text: '' }))
 })
@@ -171,7 +171,7 @@ it('applies a status change that arrives while another read is in flight', async
   pane.server.on('assistant_get', () => answer('needs_review'))
   pane.update({ workspace: makeWorkspace({ assistant_request_key: 'k1', assistant_status: 'needs_review' }) })
   await flush()
-  expect(screen.getByText('Review required')).toBeTruthy()
+  expect(screen.getByText('Suggested edit ready')).toBeTruthy()
 
   pane.server.on('assistant_get', () => slow.promise)
   pane.update({ workspace: makeWorkspace({ assistant_request_key: 'k1', assistant_status: 'running' }) })
@@ -181,7 +181,7 @@ it('applies a status change that arrives while another read is in flight', async
   await flush()
   slow.resolve(answer('needs_review'))
   await flush(1000)
-  expect(screen.getByText('Assistant turn completed')).toBeTruthy()
+  expect(screen.getByText('Answer ready')).toBeTruthy()
 })
 
 it('applies a read that finishes after the workspace announces the same completion', async () => {
@@ -194,7 +194,7 @@ it('applies a read that finishes after the workspace announces the same completi
   pane.update({ workspace: makeWorkspace({ assistant_request_key: 'k1', assistant_status: 'completed' }) })
   completing.resolve(reply(makeAssistantResult({ run_id: null })))
   await flush()
-  expect(screen.getByText('Assistant turn completed')).toBeTruthy()
+  expect(screen.getByText('Answer ready')).toBeTruthy()
 })
 
 it('drops a read for a request that a newer request replaced', async () => {
@@ -206,7 +206,7 @@ it('drops a read for a request that a newer request replaced', async () => {
   pane.update({ workspace: makeWorkspace({ assistant_request_key: 'k2' }) })
   slow.resolve(reply(makeAssistantResult({ status: 'failed', run_id: null })))
   await flush()
-  expect(screen.queryByText('Assistant request failed')).toBeNull()
+  expect(screen.queryByText('Request failed')).toBeNull()
   await flush(1000)
-  expect(screen.getByText('Assistant turn completed')).toBeTruthy()
+  expect(screen.getByText('Answer ready')).toBeTruthy()
 })

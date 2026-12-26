@@ -50,8 +50,6 @@ type RowProps = {
   id: string
   name: string
   kind: WorkspaceNode['kind']
-  count: number | undefined
-  countLabel: string
   editable: boolean
   level: number
   position: number
@@ -66,8 +64,7 @@ type RowProps = {
 }
 
 const Row = memo(function Row(props: RowProps) {
-  const { id, name, kind, count, renaming, onRenameEnd } = props
-  const countLabel = `${count} ${props.countLabel}`
+  const { id, name, kind, renaming, onRenameEnd } = props
   return (
     <div
       role="treeitem"
@@ -76,7 +73,7 @@ const Row = memo(function Row(props: RowProps) {
       data-kind={kind}
       data-drop={props.dropTarget || undefined}
       data-held={props.held || undefined}
-      aria-label={count === undefined ? name : `${name}, ${countLabel}`}
+      aria-label={name}
       aria-level={props.level}
       aria-posinset={props.position}
       aria-setsize={props.setSize}
@@ -109,12 +106,7 @@ const Row = memo(function Row(props: RowProps) {
         <>
           <span className="file-tree-name" title={name}>
             {name}
-          </span>{' '}
-          {count !== undefined && (
-            <span className="file-tree-count" title={countLabel}>
-              {count}
-            </span>
-          )}
+          </span>
           {props.editable && (
             <button
               type="button"
@@ -406,8 +398,6 @@ export function WorkspaceTree({
                 id={node.id}
                 name={pendingName?.id === node.id ? pendingName.name : node.name}
                 kind={node.kind}
-                count={node.count}
-                countLabel={node.countLabel}
                 editable={node.editable}
                 level={level}
                 position={position}

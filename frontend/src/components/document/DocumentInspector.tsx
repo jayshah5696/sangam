@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, GitFork, Maximize2, NotebookTabs } from 'lucide-react'
+import { ArrowRight, Maximize2, MoreHorizontal } from 'lucide-react'
 import { api, type Document, type Revision } from '../../api'
 import { chatNavigationState } from '../../chatNavigation'
 import { useDocumentSession, useDocumentSessions } from '../../documentSessions'
@@ -21,7 +21,6 @@ import { ActionMenu } from '../ActionMenu'
 import { workspaceLayoutPatch, workspaceLayoutPresets } from '../../workspaceLayout'
 
 import { WorkspaceEvidenceRail } from '../evidence/WorkspaceEvidenceRail'
-import { DocumentBacklinks } from './DocumentBacklinks'
 import { DocumentSourcesAndNotes } from './DocumentSourcesAndNotes'
 import { DocumentCommentsRail } from './DocumentCommentsRail'
 import { SelectableHtmlText } from '../SelectableHtmlText'
@@ -30,11 +29,10 @@ import { InteractiveExplanationRail } from './InteractiveExplanationRail'
 import { DocumentAssignmentsRail } from './DocumentAssignmentsRail'
 import { queryKeys } from '../../queryKeys'
 import { PdfReplacementControl } from './PdfReplacementControl'
-import { HistoryList } from './HistoryList'
+import { HistoryList, versionLabel } from './HistoryList'
 import { PublicationEditor } from './PublicationEditor'
 import { MetadataEditor } from './MetadataEditor'
 import { DocumentSkillControl } from './DocumentSkillControl'
-import { formatDateTime } from '../../formatDateTime'
 
 const ChatPanel = lazy(() => import('../ChatPanel').then((module) => ({ default: module.ChatPanel })))
 const standardInspectorTabs = ['properties', 'research', 'outline', 'history', 'chat', 'comments'] as const
@@ -69,15 +67,9 @@ export function DocumentInspector({
   const navigate = useNavigate()
   const { preferences, updatePreferences } = useTheme()
   const isNarrow = useMediaQuery('(max-width: 900px)')
-  const commentsQuery = useQuery({
-    queryKey: queryKeys.documents.comments(documentId),
-    queryFn: () => api.listComments(documentId),
-    enabled: Boolean(documentId),
-  })
-  const unresolvedCommentsCount = commentsQuery.data?.filter((c) => !c.resolved_at).length ?? 0
   const [showAlternativeDrafts, setShowAlternativeDrafts] = useState(false)
   const pdf = document.content_type === 'application/pdf'
-  const inspectorTabs = standardInspectorTabs
+  const markdown = document.content_type === 'text/markdown'
   const preferredTab = preferences.rightTab
   const tab = isNarrow && preferredTab === 'chat' ? 'properties' : preferredTab
   const openChat = () =>
@@ -120,11 +112,6 @@ export function DocumentInspector({
     queryKey: queryKeys.tags.root,
     queryFn: api.listTags,
     enabled: tab === 'properties',
-  })
-  const htmlJavascript = useQuery({
-    queryKey: queryKeys.htmlJavascriptSettings.root,
-    queryFn: api.getHtmlJavascriptSettings,
-    enabled: document.content_type === 'text/html',
   })
   const publicationQuery = useQuery({
     queryKey: queryKeys.publications.forDocument(documentId),
@@ -184,13 +171,38 @@ export function DocumentInspector({
   const setComparison = (from: string, to: string) => {
     sessions.updateSession(documentId, { compareFrom: from, compareTo: to })
   }
-  const className = `history-panel document-inspector ui-rail ui-rail--surface ${tab === 'chat' ? 'mode-chat' : ''}`
+  const className = `history-panel document-inspector ui-rail ${tab === 'chat' ? 'mode-chat' : ''}`
   const panel = (
     <>
-      <div className="right-panel-header ui-rail-header">
-        <strong>Inspector</strong>
+      <div className="inspector-header">
+        <div className="inspector-tabs" role="tablist" aria-label="Document inspector">
+          {standardInspectorTabs.map((candidate) => (
+            <button
+              role="tab"
+              id={`inspector-tab-${candidate}`}
+              aria-controls="inspector-panel"
+              aria-selected={tab === candidate}
+              data-autofocus={tab === candidate ? '' : undefined}
+              tabIndex={tab === candidate ? 0 : -1}
+              className={tab === candidate ? 'active' : ''}
+              key={candidate}
+              onClick={() => setTab(candidate)}
+              onKeyDown={activateTabFromKeyboard}
+            >
+              {candidate.charAt(0).toUpperCase() + candidate.slice(1)}
+            </button>
+          ))}
+        </div>
         <div className="inspector-header-actions">
-          <ActionMenu label="Workspace layouts" icon={<NotebookTabs size="var(--icon-control)" />}>
+          <button
+            className="icon-button"
+            aria-label="Collapse document inspector"
+            title="Hide panel"
+            onClick={onCollapse}
+          >
+            <ArrowRight size="var(--icon-control)" />
+          </button>
+          <ActionMenu label="Workspace layouts" icon={<MoreHorizontal size="var(--icon-control)" />}>
             {(close) =>
               workspaceLayoutPresets.map((preset) => (
                 <button
@@ -204,46 +216,12 @@ export function DocumentInspector({
                     close()
                   }}
                 >
-                  <strong>{preset.label}</strong>
-                  <small>{preset.description}</small>
+                  {preset.label}
                 </button>
               ))
             }
           </ActionMenu>
-          <button
-            className="icon-button"
-            aria-label="Collapse document inspector"
-            title="Collapse document inspector"
-            onClick={onCollapse}
-          >
-            <ArrowRight size="var(--icon-control)" />
-          </button>
         </div>
-      </div>
-      <div
-        className={`inspector-tabs inspector-tabs-${inspectorTabs.length}`}
-        role="tablist"
-        aria-label="Document inspector"
-      >
-        {inspectorTabs.map((candidate) => (
-          <button
-            role="tab"
-            id={`inspector-tab-${candidate}`}
-            aria-controls="inspector-panel"
-            aria-selected={tab === candidate}
-            data-autofocus={tab === candidate ? '' : undefined}
-            tabIndex={tab === candidate ? 0 : -1}
-            className={tab === candidate ? 'active' : ''}
-            key={candidate}
-            onClick={() => setTab(candidate)}
-            onKeyDown={activateTabFromKeyboard}
-          >
-            {candidate.charAt(0).toUpperCase() + candidate.slice(1)}
-            {candidate === 'comments' && unresolvedCommentsCount > 0 && (
-              <span className="tab-count-badge">{unresolvedCommentsCount}</span>
-            )}
-          </button>
-        ))}
       </div>
       <div
         className="inspector-tab-panel"
@@ -254,16 +232,16 @@ export function DocumentInspector({
         {tab === 'properties' && (
           <>
             <MetadataEditor
-              key={document.metadata_version}
+              key={`${documentId}:${document.metadata_version}`}
               document={document}
               tags={tagsQuery.data ?? []}
-              htmlJavascriptEnabled={htmlJavascript.data?.enabled}
               onUpdated={onUpdated}
             />
-            {document.content_type === 'text/markdown' && <DocumentSkillControl document={document} />}
+            {markdown && <DocumentSkillControl document={document} />}
             {pdf && <PdfReplacementControl document={document} />}
             {document.content_type !== 'application/pdf' && !publicationQuery.isLoading && (
               <PublicationEditor
+                key={documentId}
                 document={document}
                 publication={publicationQuery.data ?? null}
                 draftSaved={session.saveState === 'saved'}
@@ -273,7 +251,6 @@ export function DocumentInspector({
                 }}
               />
             )}
-            <DocumentBacklinks document={document} enabled={tab === 'properties'} />
           </>
         )}
         {tab === 'research' && (
@@ -287,48 +264,37 @@ export function DocumentInspector({
         )}
         {tab === 'outline' && (
           <section className="outline-panel">
-            {document.content_type === 'application/pdf' && (
-              <div className="pdf-inspector-summary">
-                <strong>{document.pdf_page_count ?? '…'} pages</strong>
-                <small>Extraction: {document.pdf_extraction_status ?? 'pending'}</small>
-                <small>SHA-256 {document.content_hash}</small>
-              </div>
-            )}
-            {document.content_type !== 'application/pdf' &&
-              headings.map((heading) => (
-                <button
-                  key={`${heading.line}:${heading.text}`}
-                  style={{ paddingLeft: 8 + (heading.level - 1) * 10 }}
-                  onClick={() => {
-                    onScrollToLine?.(heading.line)
-                    onFocusEditor()
-                  }}
-                  title={`Jump to line ${heading.line}`}
-                >
-                  <span>{heading.text}</span>
-                  <small>Ln {heading.line}</small>
-                </button>
-              ))}
-            {document.content_type !== 'application/pdf' && headings.length === 0 && (
-              <p className="small-muted">No Markdown headings in this document.</p>
+            {headings.map((heading) => (
+              <button
+                key={`${heading.line}:${heading.text}`}
+                style={{ paddingLeft: 8 + (heading.level - 1) * 10 }}
+                onClick={() => {
+                  onScrollToLine?.(heading.line)
+                  onFocusEditor()
+                }}
+              >
+                <span>{heading.text}</span>
+              </button>
+            ))}
+            {headings.length === 0 && (
+              <StateMessage
+                compact
+                kind="empty"
+                title={markdown ? 'No headings yet' : 'Outlines are available for Markdown documents'}
+              />
             )}
           </section>
         )}
         {tab === 'history' && (
           <>
-            {document.content_type !== 'application/pdf' && (
-              <div className="alternative-conclusions-trigger-bar">
-                <button
-                  type="button"
-                  className="secondary-action button-sm"
-                  onClick={() => setShowAlternativeDrafts(true)}
-                  title="Explore alternative conclusions without overwriting the original"
-                  aria-label="Explore alternative conclusions"
-                >
-                  <GitFork size="var(--icon-detail)" />
-                  <span>Explore another conclusion</span>
-                </button>
-              </div>
+            {!pdf && (
+              <button
+                type="button"
+                className="secondary-action"
+                onClick={() => setShowAlternativeDrafts(true)}
+              >
+                Alternative drafts
+              </button>
             )}
             <AlternativeDraftsModal
               document={document}
@@ -336,24 +302,21 @@ export function DocumentInspector({
               onClose={() => setShowAlternativeDrafts(false)}
               onDocumentUpdated={(updated) => onUpdated(updated)}
             />
-            {historyQuery.isLoading && <StateMessage kind="loading" title="Loading history" />}
+            {historyQuery.isLoading && <StateMessage compact kind="loading" title="Loading history" />}
             {(historyQuery.isError || readRevision.isError || fromQuery.isError || toQuery.isError) && (
-              <StateMessage kind="error" title="Could not load revision" />
+              <StateMessage kind="error" title="Could not load this version" />
             )}
-            {document.content_type !== 'application/pdf' && (
+            {!pdf && compareFrom && (
               <section className="compare-controls">
                 <label>
                   From
                   <select
-                    value={compareFrom ?? ''}
-                    onChange={(event) => {
-                      if (event.target.value) setComparison(event.target.value, compareTo)
-                    }}
+                    value={compareFrom}
+                    onChange={(event) => setComparison(event.target.value, compareTo)}
                   >
-                    <option value="">Choose a revision…</option>
                     {history.map((revision) => (
                       <option key={revision.revision_id} value={revision.revision_id}>
-                        {revision.operation} · {formatDateTime(revision.created_at)}
+                        {versionLabel(revision)}
                       </option>
                     ))}
                   </select>
@@ -362,26 +325,22 @@ export function DocumentInspector({
                   To
                   <select
                     value={compareTo}
-                    onChange={(event) => {
-                      if (compareFrom) setComparison(compareFrom, event.target.value)
-                    }}
+                    onChange={(event) => setComparison(compareFrom, event.target.value)}
                   >
                     {history.map((revision) => (
                       <option key={revision.revision_id} value={revision.revision_id}>
-                        {revision.operation} · {formatDateTime(revision.created_at)}
+                        {versionLabel(revision)}
                       </option>
                     ))}
                   </select>
                 </label>
-                {fromRevision && toRevision && fromRevision.revision_id !== toRevision.revision_id && (
-                  <button
-                    onClick={() =>
-                      sessions.updateSession(documentId, { compareFrom: undefined, compareTo: undefined })
-                    }
-                  >
-                    Close comparison
-                  </button>
-                )}
+                <button
+                  onClick={() =>
+                    sessions.updateSession(documentId, { compareFrom: undefined, compareTo: undefined })
+                  }
+                >
+                  Close comparison
+                </button>
               </section>
             )}
             {document.content_type !== 'application/pdf' &&
@@ -397,7 +356,7 @@ export function DocumentInspector({
                 data-source-revision={previewRevision.revision_id}
               >
                 <header>
-                  <strong>Rendered revision</strong>
+                  <strong>{versionLabel(previewRevision)}</strong>
                   <button className="secondary-action" onClick={() => setPreviewRevision(null)}>
                     Close
                   </button>
@@ -436,43 +395,20 @@ export function DocumentInspector({
                 disabled={historyQuery.isFetchingNextPage}
                 onClick={() => void historyQuery.fetchNextPage()}
               >
-                Load older revisions
+                Show older versions
               </button>
-            )}
-            {document.content_type !== 'application/pdf' && (
-              <section className="review-evidence-section" aria-label="Review evidence">
-                <div className="review-evidence-header">
-                  <h4>Supporting evidence</h4>
-                  <p className="small-muted">Evidence citations collected for this draft</p>
-                </div>
-                <WorkspaceEvidenceRail document={document} />
-              </section>
             )}
           </>
         )}
         {chatActivated && (
           <section className="inspector-chat-surface" hidden={tab !== 'chat'}>
             <header className="inspector-chat-toolbar">
-              <div>
-                <strong>Document chat</strong>
-                <span>
-                  {selectedText
-                    ? `${selectedText.length.toLocaleString()} selected characters`
-                    : document.title}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="secondary-action"
-                aria-label="Open full chat"
-                title="Open full chat"
-                onClick={() => void openChat()}
-              >
+              <button type="button" className="secondary-action" onClick={() => void openChat()}>
                 <Maximize2 size="var(--icon-inline)" />
                 Open full chat
               </button>
             </header>
-            <Suspense fallback={<StateMessage kind="loading" title="Preparing document chat" />}>
+            <Suspense fallback={<StateMessage kind="loading" title="Opening chat" />}>
               <ChatPanel
                 compact
                 document={document}

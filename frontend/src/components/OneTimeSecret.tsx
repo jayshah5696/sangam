@@ -1,5 +1,4 @@
-import { useState, type ReactNode } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { useState } from 'react'
 
 export function OneTimeSecret({
   title,
@@ -8,7 +7,6 @@ export function OneTimeSecret({
   copyLabel,
   setupCopies = [],
   compact = false,
-  icon,
   dismissLabel,
   onDismiss,
 }: {
@@ -18,7 +16,6 @@ export function OneTimeSecret({
   copyLabel: string
   setupCopies?: readonly { label: string; copiedLabel: string; value: string }[]
   compact?: boolean
-  icon?: ReactNode
   dismissLabel?: string
   onDismiss?: () => void
 }) {
@@ -34,52 +31,46 @@ export function OneTimeSecret({
     }
   }
 
+  const dismiss = onDismiss && (
+    <button type="button" onClick={onDismiss}>
+      {dismissLabel ?? 'Done'}
+    </button>
+  )
+
   return (
     <div className={`one-time-token${compact ? ' compact' : ''}`}>
-      <div className="one-time-secret-heading" role="status">
-        {icon}
-        <span>
-          <strong>{title}</strong>
-          {description && <small>{description}</small>}
-        </span>
+      <div role="status">
+        <strong>{title}</strong>
+        {description && <p>{description}</p>}
       </div>
       <code>{value}</code>
-      <div className="token-actions">
-        <button className="secondary-action" type="button" onClick={() => void copy(value, copyLabel)}>
-          {copied === copyLabel ? <Check size="var(--icon-inline)" /> : <Copy size="var(--icon-inline)" />}
+      <div className="settings-actions">
+        <button
+          className={compact ? undefined : 'primary-button'}
+          type="button"
+          onClick={() => void copy(value, copyLabel)}
+        >
           {copied === copyLabel ? 'Copied' : copyLabel}
         </button>
-        {onDismiss && (
-          <button className="secondary-action" type="button" onClick={onDismiss}>
-            <Check size="var(--icon-inline)" /> {dismissLabel ?? 'Done'}
-          </button>
-        )}
+        {setupCopies.length === 0 && dismiss}
       </div>
       {setupCopies.length > 0 && (
-        <div className="one-time-secret-setup" role="group" aria-label="Client setup">
-          <small>Client setup</small>
-          <div className="token-actions">
-            {setupCopies.map(({ label, copiedLabel, value: instructions }) => (
-              <button
-                className="secondary-action"
-                key={label}
-                type="button"
-                onClick={() => void copy(instructions, label)}
-              >
-                {copied === label ? <Check size="var(--icon-inline)" /> : <Copy size="var(--icon-inline)" />}
-                {copied === label ? copiedLabel : label}
-              </button>
-            ))}
-          </div>
+        <div className="settings-actions" role="group" aria-label="Agent setup">
+          {setupCopies.map(({ label, copiedLabel, value: instructions }) => (
+            <button key={label} type="button" onClick={() => void copy(instructions, label)}>
+              {copied === label ? copiedLabel : label}
+            </button>
+          ))}
         </div>
       )}
       {copyState?.status === 'failed' && (
-        <small className="copy-feedback error-text" role="alert">
+        <p className="error-text" role="alert">
           {copyState.label === copyLabel
-            ? 'Clipboard access failed. Copy the value manually.'
-            : 'Clipboard access failed. Try copying the setup again.'}
-        </small>
+            ? 'Could not copy. Copy the value manually.'
+            : 'Could not copy the setup. Try again.'}
+        </p>
       )}
+      {setupCopies.length > 0 && <div className="dialog-actions">{dismiss}</div>}
     </div>
   )
 }

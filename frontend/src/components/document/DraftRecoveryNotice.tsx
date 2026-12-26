@@ -4,8 +4,8 @@ import type { DraftPersistenceOperation, DraftPersistenceState } from '../../doc
 
 export function offlineRecoveryMessage(state: DraftPersistenceState) {
   return state === 'persisted'
-    ? 'You are offline. A recovery copy is stored in this browser; Sangam will save after reconnecting.'
-    : 'You are offline. Browser recovery is not yet confirmed. Keep this tab open or export a recovery copy.'
+    ? 'You are offline. Your changes are kept in this browser and will be saved when you reconnect.'
+    : 'You are offline. Your changes are not stored yet. Keep this tab open, or copy your text.'
 }
 
 export function recoveryFilename(title: string, contentType: string) {
@@ -59,31 +59,33 @@ export function DraftRecoveryNotice({
     <div className="notice error-notice draft-recovery-notice" role="alert">
       <div className="draft-recovery-copy">
         <strong>
-          {staleCopy ? 'Browser recovery cleanup failed' : 'Browser draft recovery is unavailable'}
+          {staleCopy
+            ? 'An old copy could not be removed from this browser'
+            : 'Your changes are not stored in this browser'}
         </strong>
         <span>
           {staleCopy
-            ? 'The server copy is saved, but Sangam could not remove an older browser recovery copy.'
-            : 'Sangam could not confirm a recovery copy in this browser. Closing this tab could lose changes that have not reached the server.'}
+            ? 'Your document is saved.'
+            : 'If you close this tab, changes that are not saved yet are lost.'}
         </span>
         {error && <small>{error}</small>}
-        {copyStatus === 'copied' && <small role="status">Draft copied to the clipboard.</small>}
+        {copyStatus === 'copied' && <small role="status">Copied.</small>}
         {copyStatus === 'failed' && (
-          <small role="status">Clipboard access failed. Download the recovery file instead.</small>
+          <small role="status">Your text could not be copied. Download it instead.</small>
         )}
       </div>
       <div className="draft-recovery-actions">
         <button type="button" disabled={retrying} onClick={onRetry}>
-          {retrying ? 'Retrying…' : 'Retry browser storage'}
+          {retrying ? 'Retrying…' : 'Retry'}
         </button>
         <button type="button" onClick={() => void copyDraft()}>
-          Copy draft
+          Copy my text
         </button>
         <button
           type="button"
           onClick={() => downloadRecoveryFile(content, recoveryFilename(title, contentType))}
         >
-          Download recovery file
+          Download my text
         </button>
       </div>
     </div>

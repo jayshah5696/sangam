@@ -21,11 +21,11 @@ export function snippetParts(snippet: string): SnippetPart[] {
   return parts
 }
 
-/** Where the passage is, for example "Hardware requirements · line 7" or "Page 8". */
+/** Where the passage is, for example "Hardware requirements, line 7" or "Page 8". */
 export function matchLocationLabel(match: SearchMatch): string | null {
   switch (match.source) {
     case 'content':
-      if (match.heading && match.line) return `${match.heading} · line ${match.line}`
+      if (match.heading && match.line) return `${match.heading}, line ${match.line}`
       return match.line ? `Line ${match.line}` : null
     case 'pdf_page':
       return match.page_number ? `Page ${match.page_number}` : null

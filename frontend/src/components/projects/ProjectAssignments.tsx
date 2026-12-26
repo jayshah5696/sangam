@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
+import { ChevronRight, MoreHorizontal } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { api, type Assignment, type ProjectDetail } from '../../api'
 import { citationHref } from '../../citationNavigation'
+import { ActionMenu, ActionMenuItem } from '../ActionMenu'
+import { CappedList } from '../ui/CappedList'
+import { InfoTip } from '../ui/InfoTip'
 import { StateMessage } from '../ui/StateMessage'
 import { ProjectDialog } from './ProjectDialog'
 import { queryKeys } from '../../queryKeys'
-import { formatDateTime } from '../../formatDateTime'
 
 type ProjectDocument = ProjectDetail['documents'][number]
 
@@ -25,8 +28,8 @@ type BriefingChange = Awaited<ReturnType<typeof api.projectBriefing>>['changes']
 const changeLabel = {
   source_changed: 'Source updated',
   document_changed: 'Edited',
-  applied_edit: 'Edit applied',
-  pending_proposal: 'Needs review',
+  applied_edit: 'Suggested edit applied',
+  pending_proposal: 'Suggested edit',
 } satisfies Record<BriefingChange['kind'], string>
 
 const timeLimits = [
@@ -36,7 +39,7 @@ const timeLimits = [
   { seconds: 600, label: '10 minutes' },
 ] as const
 
-/** One assignment as a compact row: status, budget, and the controls that apply to its state. */
+/** One review as a compact row: status, spending, and the controls that apply to its state. */
 export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
   const client = useQueryClient()
   const [steering, setSteering] = useState<string | null>(null)
@@ -60,72 +63,55 @@ export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
   const active = assignment.status === 'running' || assignment.status === 'queued'
   const resumable = assignment.status === 'paused' || assignment.status === 'failed'
   const terminal = assignment.status === 'stopped' || assignment.status === 'exhausted'
-  const tokens = assignment.input_tokens + assignment.output_tokens
+  const failed = assignment.status === 'failed' || assignment.status === 'exhausted'
   return (
     <article className="assignment-row">
       <div className="assignment-row-main">
         <div className="assignment-row-header">
-          <p className="assignment-row-title">{assignment.instructions}</p>
-          <span className={`scope-badge assignment-status ${assignment.status}`}>
+          <p>{assignment.instructions}</p>
+          <span className={failed ? 'scope-badge assignment-failed' : 'assignment-status'}>
             {statusLabel[assignment.status]}
           </span>
         </div>
-        <p className="assignment-row-meta">
-          <span>
-            Attempt {assignment.steps} of {assignment.max_steps} · {Math.round(assignment.elapsed_seconds)}s
-            of {assignment.max_seconds}s{tokens > 0 && ` · ${tokens.toLocaleString()} tokens`}
-            {assignment.max_budget_cents
-              ? ` · $${(assignment.consumed_budget_cents / 100).toFixed(2)} of $${(assignment.max_budget_cents / 100).toFixed(2)}`
-              : ''}
-          </span>
-        </p>
-
-        {assignment.current_finding && (
-          <div className="assignment-section">
-            <h4 className="assignment-section-label">Current finding</h4>
-            <p className="assignment-section-body">{assignment.current_finding}</p>
-          </div>
-        )}
-
-        {(assignment.produced_artifacts.length > 0 || assignment.artifact_ids.length > 0) && (
-          <div className="assignment-section">
-            <h4 className="assignment-section-label">Produced</h4>
-            <ul className="assignment-produced-list">
-              {assignment.produced_artifacts.map((name, i) => (
-                <li key={i}>{name}</li>
-              ))}
-              {assignment.artifact_ids.map((id) => (
-                <li key={id}>
-                  <Link to="/documents/$documentId" params={{ documentId: id }}>
-                    Project review ({id.slice(0, 8)})
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {assignment.working_on && (
-          <div className="assignment-section">
-            <h4 className="assignment-section-label">Working on</h4>
-            <p className="assignment-section-body">{assignment.working_on}</p>
-          </div>
-        )}
-
+        {assignment.max_budget_cents ? (
+          <p className="assignment-status">
+            Spent ${(assignment.consumed_budget_cents / 100).toFixed(2)} of $
+            {(assignment.max_budget_cents / 100).toFixed(2)}
+          </p>
+        ) : null}
         {assignment.needs_judgment && (
-          <div className="assignment-judgment-box">
-            <h4 className="assignment-section-label">Needs your judgment</h4>
-            <p className="assignment-section-body">{assignment.needs_judgment}</p>
-            <button className="secondary-action" onClick={() => setSteering((s) => (s === null ? '' : null))}>
+          <div className="assignment-section">
+            <h4>Needs your judgment</h4>
+            <p>{assignment.needs_judgment}</p>
+            <button
+              className="secondary-action"
+              aria-expanded={steering !== null}
+              onClick={() => setSteering((s) => (s === null ? '' : null))}
+            >
               Respond
             </button>
           </div>
         )}
-
-        {assignment.child_assignments.length > 0 && (
+        {assignment.current_finding && (
           <div className="assignment-section">
-            <h4 className="assignment-section-label">Child work</h4>
-            <p className="assignment-section-body">{assignment.child_assignments.length} delegated task(s)</p>
+            <h4>Current finding</h4>
+            <p>{assignment.current_finding}</p>
+          </div>
+        )}
+        {assignment.working_on && (
+          <div className="assignment-section">
+            <h4>Working on</h4>
+            <p>{assignment.working_on}</p>
+          </div>
+        )}
+        {assignment.produced_artifacts.length > 0 && (
+          <div className="assignment-section">
+            <h4>Created</h4>
+            <ul>
+              {assignment.produced_artifacts.map((name, i) => (
+                <li key={i}>{name}</li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
@@ -137,7 +123,7 @@ export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
         ))}
         {assignment.proposal_ids.map((id) => (
           <a key={id} className="secondary-action" href={`/review#proposal-${id}`}>
-            Review candidate
+            Review suggested edit
           </a>
         ))}
         {!terminal && (
@@ -160,25 +146,39 @@ export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
                 Resume
               </button>
             )}
-            <button
-              className="secondary-action"
-              aria-expanded={steering !== null}
-              onClick={() => setSteering(steering === null ? '' : null)}
+            <ActionMenu
+              label="Review actions"
+              className="icon-button row-menu"
+              icon={<MoreHorizontal size="var(--icon-control)" />}
             >
-              Steer
-            </button>
-            <button
-              className="secondary-action"
-              disabled={control.isPending}
-              onClick={() => control.mutate('stop')}
-            >
-              Stop
-            </button>
+              {(close) => (
+                <>
+                  <ActionMenuItem
+                    onSelect={() => {
+                      setSteering('')
+                      close()
+                    }}
+                  >
+                    Add guidance
+                  </ActionMenuItem>
+                  <ActionMenuItem
+                    className="danger"
+                    disabled={control.isPending}
+                    onSelect={() => {
+                      control.mutate('stop')
+                      close()
+                    }}
+                  >
+                    Stop
+                  </ActionMenuItem>
+                </>
+              )}
+            </ActionMenu>
           </>
         )}
       </div>
       {assignment.error && (
-        <StateMessage compact kind="error" title="Review needs attention" description={assignment.error} />
+        <StateMessage compact kind="error" title="The review did not finish" description={assignment.error} />
       )}
       {!terminal && steering !== null && (
         <form
@@ -189,9 +189,8 @@ export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
           }}
         >
           <input
-            aria-label="Steering instructions"
+            aria-label="Guidance for the review"
             className="project-modal-input"
-            placeholder="Add guidance for the next attempt"
             value={steering}
             maxLength={4000}
             autoFocus
@@ -206,7 +205,7 @@ export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
         <StateMessage
           compact
           kind="error"
-          title="Control was not confirmed"
+          title="The review could not be changed"
           description={control.error.message}
         />
       )}
@@ -215,17 +214,15 @@ export function AssignmentStatus({ assignment }: { assignment: Assignment }) {
 }
 
 /**
- * Project Home's single "what needs me" panel. It merges outstanding work (pending reviews,
- * updated sources) with recorded changes since the last marked visit, without duplicates.
+ * What changed in the project since the last marked visit. Updated sources stay listed until
+ * someone marks them reviewed. Suggested edits have their own row on Home.
  */
 export function ProjectBriefing({
   project,
-  reviews,
   updatedSources,
   onOpenDocument,
 }: {
   project: ProjectDetail
-  reviews: { pending: number; stale: number }
   updatedSources: ProjectDocument[]
   onOpenDocument: (doc: ProjectDocument) => void
 }) {
@@ -250,22 +247,14 @@ export function ProjectBriefing({
   const changes = (briefing.data?.changes ?? []).filter(
     (change) => change.kind !== 'pending_proposal' && !updatedIds.has(change.document_id),
   )
-  const reviewCount = reviews.pending + reviews.stale
   if (briefing.isPending) return null
-  if (!briefing.isError && reviewCount === 0 && updatedSources.length === 0 && changes.length === 0) {
+  if (!briefing.isError && updatedSources.length === 0 && changes.length === 0) {
     return null
   }
   return (
-    <section className="project-briefing" aria-label="Since your last visit">
-      <header className="project-briefing-header">
-        <div>
-          <h2>Since your last visit</h2>
-          {briefing.data && (
-            <p className="small-muted">
-              {briefing.data.since ? formatDateTime(briefing.data.since) : 'First recorded visit'}
-            </p>
-          )}
-        </div>
+    <section className="page-section" aria-label="Since your last visit">
+      <header>
+        <h2>Since your last visit</h2>
         {changes.length > 0 && (
           <button className="secondary-action" disabled={visit.isPending} onClick={() => visit.mutate()}>
             Mark as seen
@@ -276,7 +265,7 @@ export function ProjectBriefing({
         <StateMessage
           compact
           kind="error"
-          title="Could not load recorded changes"
+          title="Changes could not be loaded"
           description={briefing.error.message}
           action={
             <button className="secondary-action" onClick={() => void briefing.refetch()}>
@@ -285,56 +274,54 @@ export function ProjectBriefing({
           }
         />
       )}
-      <ul className="project-briefing-list">
-        {reviewCount > 0 && (
-          <li className="project-briefing-row">
-            <span className="scope-badge workspace">Needs review</span>
-            <Link className="project-briefing-title" to="/review">
-              {reviews.pending > 0 &&
-                `${reviews.pending} proposed ${reviews.pending === 1 ? 'change' : 'changes'}`}
-              {reviews.pending > 0 && reviews.stale > 0 && ' · '}
-              {reviews.stale > 0 && `${reviews.stale} stale, needs a fresh candidate`}
-            </Link>
-          </li>
-        )}
-        {updatedSources.map((doc) => (
-          <li key={doc.document_id} className="project-briefing-row">
-            <span className="scope-badge">Source updated</span>
-            <button className="project-briefing-title" onClick={() => onOpenDocument(doc)}>
-              {doc.document_title}
-            </button>
-          </li>
-        ))}
-        {changes.map((change, index) => (
-          <li key={`${change.kind}-${change.document_id}-${index}`} className="project-briefing-row">
-            <span className="scope-badge">{changeLabel[change.kind]}</span>
-            <a
-              className="project-briefing-title"
-              href={citationHref({ documentId: change.document_id, revisionId: change.revision_id })}
-            >
-              {change.title}
-            </a>
-            {change.previous_revision_id && (
+      <CappedList>
+        {[
+          ...updatedSources.map((doc) => (
+            <li key={doc.document_id} className="list-row">
+              <button className="list-row-open" onClick={() => onOpenDocument(doc)}>
+                <span className="list-row-title">{doc.document_title}</span>
+                <span className="list-row-aside">Source updated</span>
+                <ChevronRight size="var(--icon-inline)" aria-hidden="true" />
+              </button>
+            </li>
+          )),
+          ...changes.map((change, index) => (
+            <li key={`${change.kind}-${change.document_id}-${index}`} className="list-row">
               <a
-                className="project-briefing-aside"
-                href={`/documents/${change.document_id}?revision=${change.previous_revision_id}`}
-                aria-label={`Previous version of ${change.title}`}
+                className="list-row-open"
+                href={citationHref({ documentId: change.document_id, revisionId: change.revision_id })}
               >
-                Previous version
+                <span className="list-row-title">{change.title}</span>
+                <span className="list-row-aside">{changeLabel[change.kind]}</span>
+                <ChevronRight size="var(--icon-inline)" aria-hidden="true" />
               </a>
-            )}
-          </li>
-        ))}
-      </ul>
-      {briefing.data?.truncated && <p className="small-muted">Showing the latest 100 recorded changes.</p>}
+              {change.previous_revision_id && (
+                <a
+                  className="secondary-action"
+                  href={`/documents/${change.document_id}?revision=${change.previous_revision_id}`}
+                  aria-label={`Previous version of ${change.title}`}
+                >
+                  Previous version
+                </a>
+              )}
+            </li>
+          )),
+        ]}
+      </CappedList>
+      {briefing.data?.truncated && <p className="small-muted">Only the latest 100 changes are listed.</p>}
       {visit.isError && (
-        <StateMessage compact kind="error" title="Visit was not recorded" description={visit.error.message} />
+        <StateMessage
+          compact
+          kind="error"
+          title="Changes could not be marked as seen"
+          description={visit.error.message}
+        />
       )}
     </section>
   )
 }
 
-/** Server-run project reviews: a one-line entry point, a start dialog, and one row per review. */
+/** Project reviews: a start button and one row per review. */
 export function ProjectReviews({ project }: { project: ProjectDetail }) {
   const [starting, setStarting] = useState(false)
   const assignments = useQuery({
@@ -344,11 +331,13 @@ export function ProjectReviews({ project }: { project: ProjectDetail }) {
       query.state.data?.some((a) => a.status === 'running' || a.status === 'queued') ? 1500 : false,
   })
   return (
-    <section className="project-reviews" aria-label="Project reviews">
-      <header className="project-briefing-header">
-        <div>
+    <section className="page-section" aria-label="Project reviews">
+      <header>
+        <div className="page-section-title">
           <h2>Reviews</h2>
-          <p className="small-muted">Check claims against your sources. Findings stay private.</p>
+          <InfoTip label="About reviews">
+            An agent checks the claims in your drafts against your sources. Only you see the findings.
+          </InfoTip>
         </div>
         <button className="secondary-action" onClick={() => setStarting(true)}>
           Start review
@@ -358,7 +347,7 @@ export function ProjectReviews({ project }: { project: ProjectDetail }) {
         <StateMessage
           compact
           kind="error"
-          title="Could not load reviews"
+          title="Reviews could not be loaded"
           description={assignments.error.message}
         />
       )}
@@ -407,9 +396,6 @@ function StartReviewDialog({ project, onClose }: { project: ProjectDetail; onClo
           start.mutate()
         }}
       >
-        <p className="small-muted">
-          Runs on the server, so you can close this page. Draft changes always wait for your review.
-        </p>
         <label className="project-modal-field">
           What should the review look for?
           <textarea
@@ -462,7 +448,7 @@ function StartReviewDialog({ project, onClose }: { project: ProjectDetail; onClo
             description={start.error.message}
           />
         )}
-        <div className="project-detail-actions">
+        <div className="dialog-actions">
           <button type="button" className="secondary-action" onClick={onClose}>
             Cancel
           </button>

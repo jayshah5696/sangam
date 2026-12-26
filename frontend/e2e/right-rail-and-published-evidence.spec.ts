@@ -118,8 +118,6 @@ test('right rail presets answer the user question across writing, research, and 
   const researchTab = page.getByRole('tab', { name: 'Research', exact: true })
   await expect(researchTab).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('radio', { name: 'Edit', exact: true })).toBeChecked()
-  await expect(page.locator('.document-sources-notes')).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Sources and related notes' })).toBeVisible()
 
   await layoutsMenu.click()
   const researchPreset = page.getByRole('menuitem', { name: /Research/i })
@@ -128,6 +126,7 @@ test('right rail presets answer the user question across writing, research, and 
 
   await expect(page.getByRole('radio', { name: 'Split', exact: true })).toBeChecked()
   await expect(researchTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Workspace evidence' })).toBeVisible()
 
   await layoutsMenu.click()
   const reviewPreset = page.getByRole('menuitem', { name: /Review/i })
@@ -137,8 +136,7 @@ test('right rail presets answer the user question across writing, research, and 
   await expect(page.getByRole('radio', { name: 'Preview', exact: true })).toBeChecked()
   const historyTab = page.getByRole('tab', { name: 'History', exact: true })
   await expect(historyTab).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.review-evidence-section')).toBeVisible()
-  await expect(page.getByText('Supporting evidence')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Versions' })).toBeVisible()
 })
 
 test('published evidence drawer allows readers to inspect citations and locate passages (#329)', async ({
@@ -153,23 +151,21 @@ test('published evidence drawer allows readers to inspect citations and locate p
   const drawerToggle = page.locator('.evidence-drawer-toggle')
   await expect(drawerToggle).toBeVisible()
   await expect(drawerToggle).toContainText('Evidence')
-  await expect(drawerToggle.locator('.evidence-badge')).toHaveText('2')
+  await expect(drawerToggle.locator('.evidence-count')).toHaveText('2')
 
   await drawerToggle.click()
   const drawer = page.locator('.publication-evidence-drawer')
   await expect(drawer).toBeVisible()
-  await expect(drawer.getByRole('heading', { name: 'Evidence drawer' })).toBeVisible()
+  await expect(drawer.getByRole('heading', { name: 'Evidence', exact: true })).toBeVisible()
 
-  const cards = drawer.locator('.drawer-evidence-card')
+  const cards = drawer.locator('.drawer-evidence')
   await expect(cards).toHaveCount(2)
 
-  const publicLink = cards.first().locator('a.source-public-link')
+  const publicLink = cards.first().getByRole('link')
   await expect(publicLink).toBeVisible()
   await expect(publicLink).toHaveAttribute('href', /\/p\/source-public-/)
 
-  const privateBadge = cards.nth(1).locator('.source-private-badge')
-  await expect(privateBadge).toBeVisible()
-  await expect(privateBadge).toHaveText('Workspace source')
+  await expect(cards.nth(1).getByRole('link')).toHaveCount(0)
 
   const locateBtn = cards.first().getByRole('button', { name: 'Find in text' })
   await expect(locateBtn).toBeVisible()
@@ -179,16 +175,16 @@ test('published evidence drawer allows readers to inspect citations and locate p
   await expect(highlighted).toBeVisible()
   await expect(highlighted).toContainText('photovoltaic efficiency improved by 14%')
 
-  const searchInput = drawer.getByRole('searchbox', { name: 'Filter evidence' })
+  const searchInput = drawer.getByRole('searchbox', { name: 'Search evidence' })
   if (await searchInput.isVisible()) {
     await searchInput.fill('Thermal stability')
-    await expect(drawer.locator('.drawer-evidence-card')).toHaveCount(1)
+    await expect(drawer.locator('.drawer-evidence')).toHaveCount(1)
     await expect(drawer.getByText('Thermal stability holds up to 85C')).toBeVisible()
     await searchInput.fill('')
-    await expect(drawer.locator('.drawer-evidence-card')).toHaveCount(2)
+    await expect(drawer.locator('.drawer-evidence')).toHaveCount(2)
   }
 
-  const closeBtn = drawer.getByRole('button', { name: 'Close evidence drawer' })
+  const closeBtn = drawer.getByRole('button', { name: 'Close evidence' })
   await closeBtn.click()
   await expect(drawer).not.toBeVisible()
 })
@@ -223,7 +219,6 @@ test('capture multi-theme visual evidence for before/after comparison', async ({
   const layoutsMenu = page.getByRole('button', { name: 'Workspace layouts', exact: true })
   await layoutsMenu.click()
   await page.getByRole('menuitem', { name: /Writing/i }).click()
-  await expect(page.locator('.document-sources-notes')).toBeVisible()
 
   for (const theme of themes) {
     await page.evaluate((val) => document.documentElement.setAttribute('data-theme', val), theme)

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Cpu, Plus, RefreshCw, ServerCog, ShieldAlert, Sparkles, TestTube2 } from 'lucide-react'
 import { ChatSkills } from './ChatSkills'
 import { WorkspaceAgentSettings } from './WorkspaceAgentSettings'
+import { SettingRow } from './ui/SettingRow'
+import { SettingsSection } from './ui/SettingsSection'
 import { StateMessage } from './ui/StateMessage'
 import {
   ApiError,
@@ -14,7 +15,21 @@ import {
 } from '../api'
 import { queryKeys } from '../queryKeys'
 
-const autonomyModes: ChatModelSettingsData['autonomy_mode'][] = ['review', 'private', 'workspace']
+/** `warning` says what agents can do without a question, so it stays on the page. */
+const autonomyModes: { id: ChatModelSettingsData['autonomy_mode']; name: string; warning?: string }[] = [
+  { id: 'review', name: 'Ask before every change' },
+  {
+    id: 'private',
+    name: 'Ask before publishing',
+    warning: 'Agents can change and delete private documents without asking you.',
+  },
+  {
+    id: 'workspace',
+    name: 'Never ask',
+    warning: 'Agents can change, delete, and publish documents without asking you.',
+  },
+]
+const shortCatalog = 8
 
 function settingsSignature(data: ChatModelSettingsData): string {
   return JSON.stringify({
@@ -47,6 +62,7 @@ export function ChatModelSettings() {
   const [workspaceEnabled, setWorkspaceEnabled] = useState(true)
   const [autonomyMode, setAutonomyMode] = useState<ChatModelSettingsData['autonomy_mode']>('review')
   const [search, setSearch] = useState('')
+  const [showAll, setShowAll] = useState(false)
   const [manualConnection, setManualConnection] = useState('openrouter')
   const [manualModel, setManualModel] = useState('')
   const [manualModels, setManualModels] = useState<ChatModelInfo[]>([])
@@ -134,25 +150,33 @@ export function ChatModelSettings() {
   const catalog = useMemo(() => {
     const deduped = new Map<string, ChatModelInfo>()
     for (const model of [...(models.data?.catalog ?? []), ...manualModels]) deduped.set(model.id, model)
+    const added = new Set(manualModels.map((model) => model.id))
+    const saved = new Set(models.data?.enabled_models)
     const term = search.trim().toLowerCase()
-    return [...deduped.values()].filter(
-      (model) =>
-        !term ||
-        model.name.toLowerCase().includes(term) ||
-        model.model_id.toLowerCase().includes(term) ||
-        model.connection_name.toLowerCase().includes(term),
-    )
+    return [...deduped.values()]
+      .filter(
+        (model) =>
+          !term ||
+          model.name.toLowerCase().includes(term) ||
+          model.model_id.toLowerCase().includes(term) ||
+          model.connection_name.toLowerCase().includes(term),
+      )
+      .sort(
+        (left, right) =>
+          Number(added.has(right.id) || saved.has(right.id)) -
+          Number(added.has(left.id) || saved.has(left.id)),
+      )
   }, [manualModels, models.data, search])
 
   const groups = useMemo(() => {
     const grouped = new Map<string, ChatModelInfo[]>()
-    for (const model of catalog) {
+    for (const model of showAll ? catalog : catalog.slice(0, shortCatalog)) {
       const list = grouped.get(model.connection_id) ?? []
       list.push(model)
       grouped.set(model.connection_id, list)
     }
     return [...grouped.entries()]
-  }, [catalog])
+  }, [catalog, showAll])
 
   const toggleModel = (model: ChatModelInfo) => {
     if (model.compatibility === 'unsupported') return
@@ -171,30 +195,21 @@ export function ChatModelSettings() {
   }
 
   if (models.isLoading || connections.isLoading || runtime.isLoading) {
-    return (
-      <section className="settings-panel" id="chat-models" tabIndex={-1}>
-        <StateMessage kind="loading" title="Loading AI connections…" />
-      </section>
-    )
+    return <StateMessage kind="loading" title="Loading AI settings" />
   }
-  if (
-    models.isError ||
-    connections.isError ||
-    runtime.isError ||
-    !models.data ||
-    !connections.data ||
-    !runtime.data
-  ) {
+  if (!models.data || !connections.data || !runtime.data) {
     return (
-      <section className="settings-panel settings-query-error" id="chat-models" tabIndex={-1} role="alert">
-        <strong>AI settings could not be loaded.</strong>
-        <button
-          className="secondary-action"
-          onClick={() => void Promise.all([models.refetch(), connections.refetch(), runtime.refetch()])}
-        >
-          Retry
-        </button>
-      </section>
+      <StateMessage
+        kind="error"
+        title="AI settings could not be loaded"
+        action={
+          <button
+            onClick={() => void Promise.all([models.refetch(), connections.refetch(), runtime.refetch()])}
+          >
+            Retry
+          </button>
+        }
+      />
     )
   }
 
@@ -207,96 +222,64 @@ export function ChatModelSettings() {
   })
   const dirty = settingsSignature(models.data) !== draftSignature
   const valid = enabled.size > 0 && enabled.has(defaultModel)
+  const autonomyWarning = autonomyModes.find((mode) => mode.id === autonomyMode)?.warning
 
   return (
-    <section className="settings-panel" id="chat-models" tabIndex={-1}>
-      <header>
-        <Cpu size="var(--icon-section)" />
-        <div>
-          <h2>AI connections & models</h2>
-          <p>Connect any compatible endpoint, then choose the models available to workspace chat.</p>
-        </div>
-        <span className="scope-badge workspace">Shared workspace</span>
-      </header>
-      <div className="settings-panel-body chat-model-settings">
-        <div className="setting-row">
-          <div>
-            <strong>Workspace inference</strong>
-            <small>
-              Controls model requests. Provider credentials are separate from the ChatKit browser transport.
-            </small>
-          </div>
-          <label className="compact-switch">
-            <input
-              type="checkbox"
-              checked={workspaceEnabled}
-              onChange={(event) => setWorkspaceEnabled(event.target.checked)}
-            />
-            <span>{workspaceEnabled ? 'On' : 'Off'}</span>
-          </label>
-        </div>
-
-        <div
-          className={`setting-row chat-autonomy-setting mode-${autonomyMode}`}
-          id="agent-permission-mode"
-          tabIndex={-1}
+    <>
+      {runtime.data.transport_status === 'misconfigured' && (
+        <p className="settings-problem" role="status">
+          AI chat cannot start yet. Set <code>SANGAM_CHATKIT_DOMAIN_KEY</code> on the server, then restart
+          Sangam.
+        </p>
+      )}
+      <SettingRow label="AI chat" htmlFor="ai-chat">
+        <input
+          id="ai-chat"
+          type="checkbox"
+          checked={workspaceEnabled}
+          onChange={(event) => setWorkspaceEnabled(event.target.checked)}
+        />
+      </SettingRow>
+      <SettingRow id="agent-permission-mode" label="When agents ask first" htmlFor="autonomy-mode">
+        <select
+          id="autonomy-mode"
+          value={autonomyMode}
+          aria-describedby={autonomyWarning ? 'autonomy-warning' : undefined}
+          onChange={(event) =>
+            setAutonomyMode(autonomyModes.find((mode) => mode.id === event.target.value)?.id ?? 'review')
+          }
         >
-          <div>
-            <strong>
-              <ShieldAlert size="var(--icon-inline)" /> Agent permission mode
-            </strong>
-            <small>
-              Review pauses every effect for an exact decision. Private runs private changes without a prompt
-              and asks before anything changes what readers see. YOLO runs every authorized effect
-              immediately, including publication. Normal actor and path permissions still apply.
-            </small>
-          </div>
-          <select
-            aria-label="Agent permission mode"
-            value={autonomyMode}
-            onChange={(event) =>
-              setAutonomyMode(autonomyModes.find((mode) => mode === event.target.value) ?? 'review')
-            }
-          >
-            <option value="review">Review every effect</option>
-            <option value="private">Private · ask before publishing</option>
-            <option value="workspace">YOLO · run without approval</option>
-          </select>
-        </div>
-
-        <WorkspaceAgentSettings />
-
-        <div className="setting-row chat-transport-setting">
-          <div>
-            <strong>ChatKit browser transport</strong>
-            <small>{runtime.data.transport_message}</small>
-            {runtime.data.transport_status === 'misconfigured' && (
-              <code>Set SANGAM_CHATKIT_DOMAIN_KEY on the server, then restart Sangam.</code>
-            )}
-          </div>
-          <span className={`connection-status status-${runtime.data.transport_status}`}>
-            {runtime.data.transport_status === 'ready' ? 'Ready' : 'Needs setup'}
-          </span>
-        </div>
-
-        <div className="connection-list" aria-label="Provider connections">
-          {connections.data.map((connection) => (
-            <ConnectionCard key={connection.connection_id} connection={connection} onChanged={invalidate} />
+          {autonomyModes.map((mode) => (
+            <option key={mode.id} value={mode.id}>
+              {mode.name}
+            </option>
           ))}
-        </div>
+        </select>
+      </SettingRow>
+      {autonomyWarning && (
+        <p className="settings-problem" id="autonomy-warning" role="status">
+          {autonomyWarning}
+        </p>
+      )}
+      <WorkspaceAgentSettings />
 
-        <details className="agent-advanced-disclosure connection-create">
-          <summary>Add an OpenAI-compatible connection</summary>
+      <SettingsSection id="ai-connections" title="Connections">
+        {connections.data.map((connection) => (
+          <ConnectionSettings key={connection.connection_id} connection={connection} onChanged={invalidate} />
+        ))}
+        <details className="settings-disclosure">
+          <summary>Add a connection</summary>
           <form
-            className="connection-form"
+            className="settings-form"
             onSubmit={(event) => {
               event.preventDefault()
               createConnection.mutate()
             }}
           >
-            <label>
+            <label className="settings-field">
               Connection ID
               <input
+                required
                 value={newConnection.connection_id}
                 placeholder="local-vllm"
                 onChange={(event) =>
@@ -304,194 +287,213 @@ export function ChatModelSettings() {
                 }
               />
             </label>
-            <label>
-              Display name
-              <input
-                value={newConnection.name}
-                placeholder="Local vLLM"
-                onChange={(event) => setNewConnection((value) => ({ ...value, name: event.target.value }))}
-              />
-            </label>
-            <label>
-              API protocol
-              <select
-                value={newConnection.protocol}
-                onChange={(event) => {
-                  const val = event.target.value
-                  if (val === 'openai_responses' || val === 'openai_chat_completions') {
-                    setNewConnection((value) => ({ ...value, protocol: val }))
-                  }
-                }}
-              >
-                <option value="openai_responses">Responses API</option>
-                <option value="openai_chat_completions">Chat Completions API</option>
-              </select>
-            </label>
-            <label>
-              Base URL
-              <input
-                value={newConnection.base_url}
-                placeholder="https://provider.example/v1"
-                onChange={(event) =>
-                  setNewConnection((value) => ({ ...value, base_url: event.target.value }))
-                }
-              />
-            </label>
-            <label className="connection-credential-field">
-              Credential environment variable <span>(optional for local endpoints)</span>
-              <input
-                value={newConnection.credential_env ?? ''}
-                placeholder="MY_PROVIDER_API_KEY"
-                onChange={(event) =>
-                  setNewConnection((value) => ({ ...value, credential_env: event.target.value || null }))
-                }
-              />
-            </label>
-            <button className="secondary-action" disabled={createConnection.isPending}>
-              <Plus size="var(--icon-inline)" />
-              {createConnection.isPending ? 'Adding…' : 'Add connection'}
-            </button>
-            {createConnection.isError && (
-              <p className="error-text" role="alert">
-                {createConnection.error.message}
-              </p>
-            )}
+            <ConnectionFields
+              value={newConnection}
+              onChange={(change) => setNewConnection((value) => ({ ...value, ...change }))}
+            />
+            <div className="settings-actions">
+              <button disabled={createConnection.isPending}>Add connection</button>
+              {createConnection.isError && (
+                <span className="error-text" role="alert">
+                  {createConnection.error.message}
+                </span>
+              )}
+            </div>
           </form>
         </details>
+      </SettingsSection>
 
-        <div className="settings-subtitle">
-          <div>
-            <ServerCog size="var(--icon-control)" />
-            <strong>Model catalog</strong>
-          </div>
-          <span>{catalog.length} models</span>
-        </div>
-        <form className="chat-model-add" onSubmit={addManualModel}>
-          <select
-            aria-label="Manual model connection"
-            value={selectedManualConnection}
-            onChange={(event) => setManualConnection(event.target.value)}
-          >
-            {connections.data.map((connection) => (
-              <option key={connection.connection_id} value={connection.connection_id}>
-                {connection.name}
-              </option>
-            ))}
-          </select>
-          <input
-            value={manualModel}
-            placeholder="Manual model ID"
-            aria-label="Manual model ID"
-            onChange={(event) => setManualModel(event.target.value)}
-          />
-          <button className="secondary-action" disabled={!manualModel.trim()}>
-            <Plus size="var(--icon-inline)" /> Add unknown model
-          </button>
-        </form>
-        <p className="small-muted">
-          Manual models are marked unknown. Enabling one records an explicit operator override.
-        </p>
+      <SettingsSection id="chat-models" title="AI models">
         <input
           className="chat-model-search"
           type="search"
-          placeholder="Search models or connections"
-          aria-label="Search models or connections"
+          placeholder="Search models"
+          aria-label="Search models"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-
-        <div className="chat-model-groups">
-          {groups.map(([connectionId, connectionModels]) => (
-            <div className="chat-model-group" key={connectionId}>
-              <p className="section-label">{connectionModels[0]?.connection_name ?? connectionId}</p>
-              {connectionModels.map((model) => {
-                const isEnabled = enabled.has(model.id)
-                return (
-                  <div className={`chat-model-row compatibility-${model.compatibility}`} key={model.id}>
-                    <label className="chat-model-toggle">
-                      <input
-                        type="checkbox"
-                        checked={isEnabled}
-                        disabled={model.compatibility === 'unsupported'}
-                        onChange={() => toggleModel(model)}
-                      />
-                      <span className="chat-model-name">
-                        <strong>{model.name}</strong>
-                        <small>{model.model_id}</small>
-                        <i>
-                          {model.protocol.replaceAll('_', ' ')} · {model.compatibility}
-                        </i>
+        {groups.map(([connectionId, connectionModels]) => (
+          <div key={connectionId}>
+            {connections.data.length > 1 && <h3>{connectionModels[0]?.connection_name}</h3>}
+            {connectionModels.map((model) => {
+              const isEnabled = enabled.has(model.id)
+              return (
+                <div className="chat-model-row" key={model.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={isEnabled}
+                      disabled={model.compatibility === 'unsupported'}
+                      onChange={() => toggleModel(model)}
+                    />
+                    <span>{model.name}</span>
+                    <code>{model.model_id}</code>
+                    {model.compatibility !== 'verified' && (
+                      <span className="muted">
+                        {model.compatibility === 'unsupported' ? 'Does not work with Sangam' : 'Not tested'}
                       </span>
-                    </label>
-                    <label className={`chat-model-default ${isEnabled ? '' : 'is-hidden'}`}>
-                      <input
-                        type="radio"
-                        name="chat-default-model"
-                        checked={defaultModel === model.id}
-                        disabled={!isEnabled}
-                        onChange={() => setDefaultModel(model.id)}
-                      />
-                      <span>Default</span>
-                    </label>
-                  </div>
-                )
-              })}
-            </div>
-          ))}
-          {groups.length === 0 && <p className="small-muted">No models match your search.</p>}
-        </div>
-
-        <div className="chat-model-save">
-          {save.isError && (
-            <span className="error-text" role="alert">
-              {save.error instanceof ApiError && save.error.kind === 'conflict'
-                ? 'Settings changed elsewhere. Reload before saving.'
-                : save.error.message}
-            </span>
-          )}
-          {save.isSuccess && !dirty && (
-            <span className="operation-result success" role="status">
-              <Check size="var(--icon-inline)" /> Saved
-            </span>
-          )}
-          <button
-            className="primary-button"
-            disabled={!dirty || !valid || save.isPending}
-            onClick={() => save.mutate()}
-          >
-            {save.isPending ? 'Saving…' : 'Save AI settings'}
-          </button>
-        </div>
-
-        <div className="settings-subtitle" id="chat-skills" tabIndex={-1}>
-          <div>
-            <Sparkles size="var(--icon-control)" />
-            <strong>Chat skills</strong>
+                    )}
+                  </label>
+                  <label className="chat-model-default" data-enabled={isEnabled}>
+                    <input
+                      type="radio"
+                      name="chat-default-model"
+                      checked={defaultModel === model.id}
+                      disabled={!isEnabled}
+                      onChange={() => setDefaultModel(model.id)}
+                    />
+                    Default
+                  </label>
+                </div>
+              )
+            })}
           </div>
-        </div>
+        ))}
+        {catalog.length === 0 && (
+          <StateMessage
+            compact
+            kind="empty"
+            title={search ? 'No models match your search' : 'No models yet'}
+          />
+        )}
+        {catalog.length > shortCatalog && (
+          <button className="show-more" onClick={() => setShowAll((value) => !value)}>
+            {showAll ? 'Show fewer' : `Show ${catalog.length - shortCatalog} more`}
+          </button>
+        )}
+        <details className="settings-disclosure">
+          <summary>Add a model by ID</summary>
+          <form className="settings-inline-form" onSubmit={addManualModel}>
+            {connections.data.length > 1 && (
+              <select
+                aria-label="Connection"
+                value={selectedManualConnection}
+                onChange={(event) => setManualConnection(event.target.value)}
+              >
+                {connections.data.map((connection) => (
+                  <option key={connection.connection_id} value={connection.connection_id}>
+                    {connection.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              value={manualModel}
+              placeholder="publisher/model"
+              aria-label="Model ID"
+              onChange={(event) => setManualModel(event.target.value)}
+            />
+            <button disabled={!manualModel.trim()}>Add model</button>
+          </form>
+        </details>
+      </SettingsSection>
+
+      <SettingsSection id="chat-skills" title="Chat skills">
         <ChatSkills />
+      </SettingsSection>
+
+      <div className="settings-save" data-visible={dirty || save.isError}>
+        <span role="status" className="visually-hidden">
+          {save.isSuccess && !dirty ? 'AI settings saved' : ''}
+        </span>
+        {save.isError ? (
+          <span className="error-text" role="alert">
+            {save.error instanceof ApiError && save.error.kind === 'conflict'
+              ? 'These settings changed elsewhere. Reload the page before you save.'
+              : save.error.message}
+          </span>
+        ) : (
+          dirty && !valid && <span className="muted">Choose at least one model and a default.</span>
+        )}
+        <button
+          className="primary-button"
+          disabled={!dirty || !valid || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save AI settings
+        </button>
       </div>
-    </section>
+    </>
   )
 }
 
-function ConnectionCard({
+const connectionProblems = {
+  disabled: 'Off',
+  missing_credential: null,
+  ready: null,
+  unreachable: 'Cannot connect',
+  incompatible: 'Not compatible',
+} satisfies Record<ProviderConnection['status'], string | null>
+
+function ConnectionFields({
+  value,
+  onChange,
+}: {
+  value: ProviderConnectionInput
+  onChange: (change: Partial<ProviderConnectionInput>) => void
+}) {
+  return (
+    <>
+      <label className="settings-field">
+        Name
+        <input required value={value.name} onChange={(event) => onChange({ name: event.target.value })} />
+      </label>
+      <label className="settings-field">
+        Base URL
+        <input
+          required
+          value={value.base_url}
+          onChange={(event) => onChange({ base_url: event.target.value })}
+        />
+      </label>
+      <label className="settings-field">
+        API type
+        <select
+          value={value.protocol}
+          onChange={(event) => {
+            const protocol = event.target.value
+            if (protocol === 'openai_responses' || protocol === 'openai_chat_completions') {
+              onChange({ protocol })
+            }
+          }}
+        >
+          <option value="openai_responses">Responses API</option>
+          <option value="openai_chat_completions">Chat Completions API</option>
+        </select>
+      </label>
+      <label className="settings-field">
+        Server variable that holds the API key
+        <input
+          value={value.credential_env ?? ''}
+          placeholder="MY_PROVIDER_API_KEY"
+          onChange={(event) => onChange({ credential_env: event.target.value || null })}
+        />
+      </label>
+    </>
+  )
+}
+
+function ConnectionSettings({
   connection,
   onChanged,
 }: {
   connection: ProviderConnection
   onChanged: () => Promise<void>
 }) {
-  const [draft, setDraft] = useState<ProviderConnectionInput>({
+  const saved: ProviderConnectionInput = {
     name: connection.name,
     protocol: connection.protocol,
     base_url: connection.base_url,
     credential_env: connection.credential_env,
     enabled: connection.enabled,
-  })
+  }
+  const [draft, setDraft] = useState(saved)
   const save = useMutation({
     mutationFn: () => api.updateChatConnection(connection, draft),
-    onSuccess: onChanged,
+    onSuccess: ({ name, protocol, base_url, credential_env, enabled }) => {
+      setDraft({ name, protocol, base_url, credential_env, enabled })
+      return onChanged()
+    },
   })
   const test = useMutation({
     mutationFn: () => api.testChatConnection(connection.connection_id),
@@ -501,108 +503,62 @@ function ConnectionCard({
     mutationFn: () => api.refreshConnectionModels(connection.connection_id),
     onSuccess: onChanged,
   })
-  const dirty =
-    JSON.stringify(draft) !==
-    JSON.stringify({
-      name: connection.name,
-      protocol: connection.protocol,
-      base_url: connection.base_url,
-      credential_env: connection.credential_env,
-      enabled: connection.enabled,
-    })
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  const problem = connectionProblems[connection.status]
+  const error = test.error ?? refresh.error ?? save.error
   return (
-    <article className="connection-card">
-      <div className="connection-card-heading">
-        <div>
-          <strong>{connection.name}</strong>
-          <code>{connection.connection_id}</code>
+    <>
+      <details className="connection">
+        <summary>
+          <span>{connection.name}</span>
+          {problem && (
+            <span className={connection.status === 'disabled' ? 'muted' : 'error-text'} role="note">
+              {problem}
+            </span>
+          )}
+        </summary>
+        <div className="settings-form">
+          <ConnectionFields
+            value={draft}
+            onChange={(change) => setDraft((value) => ({ ...value, ...change }))}
+          />
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(event) => setDraft((value) => ({ ...value, enabled: event.target.checked }))}
+            />
+            Use this connection
+          </label>
+          <div className="settings-actions">
+            <button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+              Save connection
+            </button>
+            <button disabled={test.isPending || dirty} onClick={() => test.mutate()}>
+              {test.isPending ? 'Testing…' : 'Test connection'}
+            </button>
+            <button disabled={refresh.isPending || dirty} onClick={() => refresh.mutate()}>
+              {refresh.isPending ? 'Finding models…' : 'Find models'}
+            </button>
+            {test.isSuccess && !error && (
+              <span className="muted" role="status">
+                {test.data.message}
+              </span>
+            )}
+          </div>
         </div>
-        <span className={`connection-status status-${connection.status}`}>
-          {connection.status.replace('_', ' ')}
-        </span>
-      </div>
-      <div className="connection-fields">
-        <label>
-          Name
-          <input
-            value={draft.name}
-            onChange={(event) => setDraft((value) => ({ ...value, name: event.target.value }))}
-          />
-        </label>
-        <label>
-          Protocol
-          <select
-            value={draft.protocol}
-            onChange={(event) => {
-              const val = event.target.value
-              if (val === 'openai_responses' || val === 'openai_chat_completions') {
-                setDraft((value) => ({ ...value, protocol: val }))
-              }
-            }}
-          >
-            <option value="openai_responses">Responses API</option>
-            <option value="openai_chat_completions">Chat Completions API</option>
-          </select>
-        </label>
-        <label>
-          Base URL
-          <input
-            value={draft.base_url}
-            onChange={(event) => setDraft((value) => ({ ...value, base_url: event.target.value }))}
-          />
-        </label>
-        <label>
-          Credential environment variable
-          <input
-            value={draft.credential_env ?? ''}
-            onChange={(event) =>
-              setDraft((value) => ({ ...value, credential_env: event.target.value || null }))
-            }
-          />
-        </label>
-      </div>
-      <div className="connection-actions">
-        <label className="compact-switch">
-          <input
-            type="checkbox"
-            checked={draft.enabled}
-            onChange={(event) => setDraft((value) => ({ ...value, enabled: event.target.checked }))}
-          />
-          <span>{draft.enabled ? 'Enabled' : 'Disabled'}</span>
-        </label>
-        <button className="secondary-action" disabled={test.isPending || dirty} onClick={() => test.mutate()}>
-          <TestTube2 size="var(--icon-inline)" /> {test.isPending ? 'Testing…' : 'Test'}
-        </button>
-        <button
-          className="secondary-action"
-          disabled={refresh.isPending || dirty}
-          onClick={() => refresh.mutate()}
-        >
-          <RefreshCw size="var(--icon-inline)" className={refresh.isPending ? 'spin' : ''} />
-          {refresh.isPending ? 'Discovering…' : 'Discover models'}
-        </button>
-        <button className="primary-button" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? 'Saving…' : 'Save connection'}
-        </button>
-      </div>
-      {!connection.credential_present && connection.credential_env && (
-        <small>Credential missing. Set {connection.credential_env} on the server and restart.</small>
+      </details>
+      {connection.status === 'missing_credential' && (
+        <p className="settings-problem">
+          The API key is missing. Set <code>{connection.credential_env}</code> on the server, then restart
+          Sangam.
+        </p>
       )}
-      {connection.last_error && (
-        <small className="error-text" role="alert">
-          {connection.last_error}
-        </small>
+      {(error || connection.last_error) && (
+        <p className="error-text" role="alert">
+          {error?.message ?? connection.last_error}
+        </p>
       )}
-      {test.isSuccess && (
-        <small className="operation-result success" role="status">
-          {test.data.message}
-        </small>
-      )}
-      {(test.isError || refresh.isError || save.isError) && (
-        <small className="error-text" role="alert">
-          {(test.error ?? refresh.error ?? save.error)?.message}
-        </small>
-      )}
-    </article>
+    </>
   )
 }

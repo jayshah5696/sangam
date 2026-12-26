@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, FileText, Folder as FolderIcon, X } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 
 import { api, writeFailureMessage, type Document, type Folder } from '../../api'
 import { defaultFilename, materializePath } from '../../documentWorkspaceState'
@@ -43,7 +43,7 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
       onUpdated?.(updated)
       onClose()
     },
-    onError: (err) => setError(writeFailureMessage(err, 'The draft could not be saved to that path.')),
+    onError: (err) => setError(writeFailureMessage(err, 'The draft could not be saved to that folder.')),
   })
 
   const moveMutation = useMutation({
@@ -64,7 +64,7 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     if (!filename.trim()) {
-      setError('Please provide a valid filename.')
+      setError('Enter a file name.')
       return
     }
     setError(null)
@@ -77,25 +77,6 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
 
   return (
     <div className="location-control-popover-content">
-      <div className="location-control-popover-header">
-        <div>
-          <h4 className="location-control-title">{isDraft ? 'Draft location' : 'Document location'}</h4>
-          <p className="location-control-description">
-            {isDraft
-              ? 'This document is a saved draft. Choose a workspace path to materialize it into a file.'
-              : 'Choose a folder or rename the file in your workspace.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="location-control-close"
-          onClick={onClose}
-          aria-label="Close location popover"
-        >
-          <X size="var(--icon-inline)" aria-hidden="true" />
-        </button>
-      </div>
-
       <form className="location-control-form" onSubmit={handleSubmit}>
         <div className="location-control-field">
           <label className="location-control-field-label" htmlFor="location-folder-select">
@@ -103,11 +84,10 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
           </label>
           <select
             id="location-folder-select"
-            aria-label="Workspace folder"
             value={folder}
             onChange={(event) => setFolder(event.target.value)}
           >
-            <option value="">Workspace root</option>
+            <option value="">No folder</option>
             {(foldersQuery.data ?? []).map((f) => (
               <option key={f.folder_id} value={f.path}>
                 {f.path}
@@ -118,14 +98,12 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
 
         <div className="location-control-field">
           <label className="location-control-field-label" htmlFor="location-filename-input">
-            Filename
+            File name
           </label>
           <input
             id="location-filename-input"
-            aria-label="Workspace filename"
             value={filename}
             onChange={(event) => setFilename(event.target.value)}
-            placeholder="document.md"
           />
         </div>
 
@@ -140,7 +118,7 @@ function LocationPopoverForm({ document, saveState, onClose, onUpdated }: Locati
             className="primary-button"
             disabled={isPending || !filename.trim() || !isSaveReady}
           >
-            {isPending ? 'Moving…' : isDraft ? 'Move to folder' : 'Move file'}
+            {isPending ? 'Moving…' : 'Move document'}
           </button>
         </div>
       </form>
@@ -185,7 +163,7 @@ export function DocumentLocationControl({ document, saveState, onUpdated }: Docu
   }, [isOpen])
 
   const isDraft = !document.path
-  const label = document.path ?? 'Saved draft'
+  const label = document.path ?? 'Draft'
 
   return (
     <div className="location-control">
@@ -196,22 +174,17 @@ export function DocumentLocationControl({ document, saveState, onUpdated }: Docu
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         aria-haspopup="dialog"
-        aria-label={`Document location: ${label}. Click to change location.`}
+        aria-label={`Move document: ${label}`}
       >
-        {isDraft ? (
-          <FileText size="var(--icon-inline)" aria-hidden="true" />
-        ) : (
-          <FolderIcon size="var(--icon-inline)" aria-hidden="true" />
-        )}
         <span className="location-control-label">{label}</span>
-        <ChevronDown size="var(--icon-inline)" className="location-control-chevron" aria-hidden="true" />
+        <ChevronDown size="var(--icon-inline)" aria-hidden="true" />
       </button>
 
       {isOpen && (
         <div
           ref={popoverRef}
           role="dialog"
-          aria-label={isDraft ? 'Draft location' : 'Workspace location'}
+          aria-label={isDraft ? 'Move draft' : 'Move document'}
           className="location-control-popover"
         >
           <LocationPopoverForm

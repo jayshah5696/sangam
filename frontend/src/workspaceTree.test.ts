@@ -77,7 +77,7 @@ describe('buildWorkspaceTree', () => {
   it('groups unmaterialized documents under Drafts and keeps duplicate titles and slashes', () => {
     const draft = { ...materializedDocument, document_id: 'draft-1', path: null, title: 'Notes/Ideas' }
     const tree = buildWorkspaceTree([draft, { ...draft, document_id: 'draft-2' }], [], 'modified')
-    expect(tree.roots[0]).toMatchObject({ id: DRAFTS_ID, name: 'Drafts', count: 2 })
+    expect(tree.roots[0]).toMatchObject({ id: DRAFTS_ID, name: 'Drafts', editable: false })
     expect(names(tree.roots)).toEqual(['1 Drafts', '2 Notes/Ideas', '2 Notes/Ideas'])
   })
 

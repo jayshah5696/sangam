@@ -8,6 +8,7 @@ import { api, type ActivityFilters } from '../api'
 import { ActivityHistory } from '../components/activity/ActivityHistory'
 import { ActivityInsights } from '../components/activity/ActivityInsights'
 import { activateTabFromKeyboard } from '../components/tabKeyboard'
+import { PageHeader } from '../components/ui/PageHeader'
 import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
 
@@ -55,23 +56,22 @@ function ActivityPage() {
   }
 
   return (
-    <section className="activity-page">
-      <header>
-        <div>
-          <h1>Activity</h1>
-          <p>Understand agent work, investigate problems, and review the immutable operation ledger.</p>
-        </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Refresh activity"
-          title="Refresh activity"
-          disabled={refreshing}
-          onClick={() => setRefresh((current) => ({ anchor: new Date(), key: current.key + 1 }))}
-        >
-          <RefreshCw className={refreshing ? 'spin' : undefined} size="var(--icon-control)" />
-        </button>
-      </header>
+    <section className="page activity-page">
+      <PageHeader
+        title="Activity"
+        action={
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Refresh activity"
+            title="Refresh activity"
+            disabled={refreshing}
+            onClick={() => setRefresh((current) => ({ anchor: new Date(), key: current.key + 1 }))}
+          >
+            <RefreshCw className={refreshing ? 'spin' : undefined} size="var(--icon-control)" />
+          </button>
+        }
+      />
 
       <div className="activity-view-tabs" role="tablist" aria-label="Activity views">
         {(['insights', 'activity'] as const).map((view) => (
@@ -85,19 +85,12 @@ function ActivityPage() {
             onKeyDown={activateTabFromKeyboard}
             onClick={() => updateSearch({ view })}
           >
-            {view === 'insights' ? 'Insights' : 'Activity'}
+            {view === 'insights' ? 'Overview' : 'History'}
           </button>
         ))}
       </div>
 
-      {invalidRange && (
-        <StateMessage
-          compact
-          kind="error"
-          title="Start must not be after end"
-          description="Choose an end time after the start time."
-        />
-      )}
+      {invalidRange && <StateMessage compact kind="error" title="Choose an end time after the start time" />}
 
       {search.view === 'insights' ? (
         <ActivityInsights search={search} summary={summary} onSearchChange={updateSearch} />

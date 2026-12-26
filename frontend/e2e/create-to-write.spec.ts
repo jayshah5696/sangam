@@ -13,8 +13,8 @@ test('Home resumes work and exposes one document creation menu', async ({
 }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('sangam.home-project', ''))
   await page.goto('/')
-  const home = page.locator('.welcome')
-  const recent = home.locator('.welcome-recent').first()
+  const home = page.locator('.page')
+  const recent = home.getByRole('region', { name: 'Recent' })
   await expect(recent.getByRole('link', { name: seededWorkspace.documentTitle })).toBeVisible()
   await expect(home.getByRole('button', { name: 'Capture', exact: true })).toHaveCount(1)
   const create = home.getByRole('button', { name: 'New document', exact: true })
@@ -50,7 +50,7 @@ test('Home creation stays reachable across compact widths and themes', async ({
 }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('sangam.home-project', ''))
   await page.goto('/')
-  await expect(page.locator('.welcome-recent').first()).toContainText(seededWorkspace.documentTitle)
+  await expect(page.getByRole('region', { name: 'Recent' })).toContainText(seededWorkspace.documentTitle)
   for (const theme of ['parchment', 'cobalt', 'river', 'midnight']) {
     await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
@@ -137,6 +137,7 @@ test('creating an HTML draft from Home opens it ready to write', async ({ page, 
 
 test('creating a draft from the command palette opens it ready to write', async ({ page, request }) => {
   await page.goto('/')
+  await expect(page.getByRole('button', { name: 'New document', exact: true })).toBeVisible()
   await page.locator('body').press('ControlOrMeta+k')
   await page.getByRole('textbox', { name: 'Search workspace and actions' }).fill('New document')
   await page.getByRole('option', { name: /New document/ }).click()
@@ -154,8 +155,8 @@ test('creating a workspace file opens it ready to write', async ({ page, request
     page.locator('#workspace-tab-files'),
   )
   await page.locator('#workspace-tab-files').click()
-  await page.getByRole('button', { name: 'New file' }).click()
-  await page.getByRole('textbox', { name: 'New file path' }).fill(`notes/new-${crypto.randomUUID()}.md`)
+  await page.getByRole('button', { name: 'New document in workspace' }).click()
+  await page.getByRole('textbox', { name: 'New document path' }).fill(`notes/new-${crypto.randomUUID()}.md`)
   await page.locator('.explorer-create').getByRole('button', { name: 'Create' }).click()
 
   await expect(page.getByRole('radio', { name: 'edit' })).toHaveAttribute('aria-checked', 'true')

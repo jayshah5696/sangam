@@ -57,11 +57,11 @@ async function bootstrap() {
   } catch (error) {
     console.error('Sangam could not safely migrate legacy browser drafts.', error)
     reactRoot.render(
-      <main className="welcome" role="alert">
-        <h1>Draft storage needs attention.</h1>
+      <main className="startup-error" role="alert">
+        <h1>Your saved drafts could not be checked</h1>
         <p>
-          Sangam could not verify protected browser storage. Older draft data was not intentionally removed,
-          but its durability cannot be confirmed until this check succeeds.
+          Drafts that this browser saved earlier may not be safe until this check works. Sangam did not delete
+          them.
         </p>
         <button className="primary-button" onClick={() => window.location.reload()}>
           Try again

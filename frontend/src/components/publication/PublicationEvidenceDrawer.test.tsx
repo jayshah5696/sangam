@@ -42,7 +42,7 @@ describe('PublicationEvidenceDrawer', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('renders evidence list with claims, quotes, badges, and public links', () => {
+  it('renders evidence list with claims, quotes, and links to public sources only', () => {
     const onClose = vi.fn()
     const onHighlight = vi.fn()
     render(
@@ -54,15 +54,14 @@ describe('PublicationEvidenceDrawer', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: /Evidence Drawer/i })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Evidence' })).toBeDefined()
     expect(screen.getByText('Thermal Stress Report')).toBeDefined()
     expect(screen.getByText(/Solar arrays degrade slower/i)).toBeDefined()
     expect(screen.getByText(/Degradation rate was limited to 0.2%/i)).toBeDefined()
     expect(screen.getByText(/Page 14/i)).toBeDefined()
-    expect(screen.getByText(/rev_abcd/i)).toBeDefined()
-    expect(screen.getByText('Workspace source')).toBeDefined()
+    expect(screen.queryByRole('link', { name: /Thermal Stress Report/ })).toBeNull()
 
-    const publicLink = screen.getByRole('link', { name: /Public source/i })
+    const publicLink = screen.getByRole('link', { name: /Global Photovoltaic Benchmark/ })
     expect(publicLink.getAttribute('href')).toBe('/p/pv-benchmark-2025')
 
     const findButtons = screen.getAllByRole('button', { name: /Find in text/i })
@@ -70,7 +69,7 @@ describe('PublicationEvidenceDrawer', () => {
     fireEvent.click(findButtons[0]!)
     expect(onHighlight).toHaveBeenCalledWith(sampleEvidence[0]!.selected_text)
 
-    const closeBtn = screen.getByRole('button', { name: /Close evidence drawer/i })
+    const closeBtn = screen.getByRole('button', { name: /Close evidence/i })
     fireEvent.click(closeBtn)
     expect(onClose).toHaveBeenCalled()
   })

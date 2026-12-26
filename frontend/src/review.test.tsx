@@ -181,7 +181,10 @@ describe('review inbox', () => {
     ]
 
     render(<ReviewInbox />)
+    expect(screen.queryByLabelText('Reason (optional)')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^Dismiss$/ }))
+    expect(mockDismissChatProposal).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion' }))
 
     await waitFor(() => {
       expect(mockDismissChatProposal).toHaveBeenCalledWith('prop-dismiss-test', '')
@@ -189,7 +192,54 @@ describe('review inbox', () => {
     })
   })
 
-  it('renders editorial two-pane questions: what changed, why, supporting citations, and retrieved sources', () => {
+  it('fills only the first Apply button when several suggestions wait', () => {
+    testProposals = ['one', 'two', 'three'].map((id) => ({
+      ...stubProposal,
+      proposal_id: id,
+      status: 'pending',
+    }))
+    render(<ReviewInbox />)
+
+    const apply = screen.getAllByRole('button', { name: 'Apply change' })
+    expect(apply.map((button) => button.className)).toEqual([
+      'primary-button',
+      'secondary-action',
+      'secondary-action',
+    ])
+  })
+
+  it.each([
+    ['Lines 3\u20133', 'Line 3'],
+    ['Lines 3\u20135', 'Lines 3 to 5'],
+    ['Section 4.1', 'Section 4.1'],
+  ])('shows the source location %s as %s', (location, text) => {
+    testProposals = [
+      {
+        ...stubProposal,
+        status: 'pending',
+        model_opinion: 'A shorter tone reads better.',
+        citations: [
+          {
+            document_id: 'doc-src-1',
+            title: 'Guide',
+            path: null,
+            snippet: 'Quoted.',
+            location,
+            page_number: null,
+            annotation_id: null,
+            revision_id: 'rev-src-1',
+            available: true,
+          },
+        ],
+      },
+    ]
+    render(<ReviewInbox />)
+
+    expect(screen.getByText(text)).toBeTruthy()
+    expect(screen.getByText('Unverified AI opinion')).toBeTruthy()
+  })
+
+  it('shows what changed, why, what to check first, the sources, and what the AI read', () => {
     testProposals = [
       {
         proposal_id: 'prop-12345678',
@@ -234,19 +284,20 @@ describe('review inbox', () => {
 
     render(<ReviewInbox />)
 
-    expect(screen.getByText('What changed & why')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Architecture Overview' })).toBeTruthy()
+    expect(screen.getByText('Clarify deployment section')).toBeTruthy()
     expect(screen.getByText('The previous section lacked production container instructions.')).toBeTruthy()
-    expect(screen.getByText('Judgment needed')).toBeTruthy()
+    expect(screen.getByText('Check first')).toBeTruthy()
     expect(
       screen.getByText('Confirm whether Docker or Podman is the preferred container runtime.'),
     ).toBeTruthy()
 
-    expect(screen.getByText('Supporting passages')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Sources' })).toBeTruthy()
     expect(screen.getByText('Production Guide')).toBeTruthy()
     expect(screen.getByText('Containers must be run in unprivileged user namespaces.')).toBeTruthy()
-    expect(screen.getByText(/Location: Section 4\.1/)).toBeTruthy()
+    expect(screen.getByText(/Section 4\.1/)).toBeTruthy()
 
-    expect(screen.getByText('Sources retrieved during turn')).toBeTruthy()
+    expect(screen.getByText('Read by the AI')).toBeTruthy()
     expect(screen.getByText('Infrastructure RFC')).toBeTruthy()
   })
 
@@ -276,19 +327,18 @@ describe('review inbox', () => {
     render(<ReviewInbox />)
 
     expect(screen.getByTestId('merge-view')).toBeTruthy()
-    expect(screen.queryByLabelText('Editable proposed wording')).toBeNull()
+    expect(screen.queryByLabelText('Suggested wording')).toBeNull()
 
     const editBtn = screen.getByRole('button', { name: /Edit wording/i })
     fireEvent.click(editBtn)
 
     // SAFETY: textarea retrieved by label is an HTMLTextAreaElement
-    const textarea = screen.getByLabelText('Editable proposed wording') as HTMLTextAreaElement
+    const textarea = screen.getByLabelText('Suggested wording') as HTMLTextAreaElement
     expect(textarea.value).toBe('Draft by AI agent.')
 
     fireEvent.change(textarea, { target: { value: 'Refined by human reviewer.' } })
 
-    expect(screen.getByText('Edited')).toBeTruthy()
-    const resetBtn = screen.getByRole('button', { name: /Reset to proposal/i })
+    const resetBtn = screen.getByRole('button', { name: /Undo my edits/i })
     expect(resetBtn).toBeTruthy()
 
     const applyBtn = screen.getByRole('button', { name: /Apply edited change/i })
@@ -296,7 +346,7 @@ describe('review inbox', () => {
 
     fireEvent.click(resetBtn)
     expect(textarea.value).toBe('Draft by AI agent.')
-    expect(screen.queryByText('Edited')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Undo my edits/i })).toBeNull()
 
     fireEvent.change(textarea, { target: { value: 'Refined by human reviewer final.' } })
     fireEvent.click(screen.getByRole('button', { name: /Apply edited change/i }))
@@ -334,13 +384,13 @@ describe('review inbox', () => {
 
     render(<ReviewInbox />)
 
-    const requestRevBtn = screen.getByRole('button', { name: /Request a revision/i })
+    const requestRevBtn = screen.getByRole('button', { name: /Request changes/i })
     fireEvent.click(requestRevBtn)
 
-    const input = screen.getByPlaceholderText(/e\.g\. Tighten the second paragraph/i)
+    const input = screen.getByLabelText('What should change?')
     fireEvent.change(input, { target: { value: 'Please add benchmarks to the performance section' } })
 
-    const sendBtn = screen.getByRole('button', { name: /Prepare revision request in chat/i })
+    const sendBtn = screen.getByRole('button', { name: 'Continue in chat' })
     fireEvent.click(sendBtn)
 
     await waitFor(() => {
@@ -388,6 +438,6 @@ describe('review inbox', () => {
 
     render(<ReviewInbox />)
 
-    expect(screen.getByText('Source document deleted or inaccessible.')).toBeTruthy()
+    expect(screen.getByText('The source was deleted or cannot be opened.')).toBeTruthy()
   })
 })

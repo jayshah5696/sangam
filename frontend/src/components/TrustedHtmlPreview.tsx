@@ -55,14 +55,14 @@ export function TrustedHtmlPreview({
     })
   }, [frameKey, appSlug, publicationToken])
   if (!suppliedGrant && grant.isLoading) {
-    return <StateMessage kind="loading" title="Preparing isolated HTML preview" />
+    return <StateMessage kind="loading" title="Opening HTML preview" />
   }
   if (!activeGrant) {
     return (
       <StateMessage
         kind="error"
-        title="Interactive HTML preview could not be opened"
-        description="Check the workspace JavaScript policy and isolated preview host configuration."
+        title="The HTML preview could not be opened"
+        description="Make sure that JavaScript in HTML documents is on in settings."
       />
     )
   }
