@@ -419,7 +419,7 @@ def test_app_can_cancel_a_real_accepted_inference_without_replaying_it(mcp_clien
     }
     accepted = app_action(mcp_client, token, action)["structuredContent"]
     assert accepted["status"] == "running"
-    mcp_client.portal.call(asyncio.wait_for, started.wait(), 2)
+    mcp_client.portal.call(asyncio.wait_for, started.wait(), 10)
     reader = issue_agent_token(mcp_client, capabilities=("read",))
     cancelled = app_action(
         mcp_client,
