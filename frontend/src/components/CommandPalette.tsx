@@ -25,6 +25,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../api'
+import { adoptDocumentInCache } from '../documentCache'
 import { useDocumentSessions } from '../documentSessions'
 import { canSplitActiveGroup } from '../splitPolicy'
 import { findGroup, useWorkbench } from '../workbench'
@@ -78,7 +79,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
     onSuccess: async (document) => {
       createKeyRef.current = null
       sessions.openForWriting(document)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
+      adoptDocumentInCache(queryClient, document)
       workbench.ensureDocumentOpen(document.document_id, document.title, workbench.activeGroupId)
       await navigate({ to: '/documents/$documentId', params: { documentId: document.document_id } })
     },

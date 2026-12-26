@@ -26,6 +26,7 @@ import {
   type OrganizationOperation,
   type Tag,
 } from '../api'
+import { adoptDocumentInCache } from '../documentCache'
 import { useDocumentSessions } from '../documentSessions'
 import { ModalDialog } from './ui/ModalDialog'
 import { overlayContainer } from './ui/overlayContainer'
@@ -171,8 +172,9 @@ export function FileExplorerPanel() {
       setCreateMode(null)
       setCreatePath('')
       setError(null)
-      await refresh()
-      if (result.document) {
+      if (!result.document) await refresh()
+      else {
+        adoptDocumentInCache(queryClient, result.document)
         sessions.openForWriting(result.document)
         workbench.ensureDocumentOpen(
           result.document.document_id,
@@ -219,7 +221,7 @@ export function FileExplorerPanel() {
   const duplicate = useMutation({
     mutationFn: (document: DocumentSummary) => api.duplicateDocument(document),
     onSuccess: async (created) => {
-      await refresh()
+      adoptDocumentInCache(queryClient, created)
       workbench.ensureDocumentOpen(created.document_id, created.title, workbench.activeGroupId)
       await navigate({ to: '/documents/$documentId', params: { documentId: created.document_id } })
     },
