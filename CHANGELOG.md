@@ -5,6 +5,8 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-25
+
 ### Added
 
 - Add an optional workspace agent for chat. In YOLO mode, it runs small programs over the app's own operations, so it can do what the owner can do. It is off by default.
@@ -13,6 +15,7 @@ All notable changes to Sangam are documented in this file. Releases follow
 - Add `GET /api/v1/changes`, which lists saved changes across the workspace.
 - Change reasoning effort, the step limit, and web research in **Settings** without a restart.
 - Add a `deleted_only` filter to `GET /api/v1/documents`.
+- Bundle the interface, reading and code fonts, so every machine shows the same text (#638).
 
 ### Changed
 
@@ -23,6 +26,10 @@ All notable changes to Sangam are documented in this file. Releases follow
 - Keep saves fast during a backup. Writes now pause only while Sangam takes a snapshot.
 - Speed up search, folder lists, backlinks, activity summaries and PDF page loads.
 - Release the memory of PDF pages that are far from view.
+- Refresh every page with one layout, less text and one name for each concept (#644). Some settings categories have new names, but their links still work.
+- Offer **Replace link** instead of **Copy link** and **Open** for pages shared by link, because the stored URL does not work without its token (#644).
+- Revoke the link of an unlisted page when its document moves to Trash. After a restore, replace the link to share the page again (#642).
+- Use Inter as the default interface font. Browsers with saved preferences keep their font (#638).
 - Replace `@pierre/trees` with Sangam's own file tree (#587). Large workspaces draw and update faster, and the first load is smaller. On touch screens, rows are 44px tall, and a long press opens the menu or starts a drag.
 
 ### Fixed
@@ -30,6 +37,9 @@ All notable changes to Sangam are documented in this file. Releases follow
 - Remember which folders are collapsed in the file tree. They used to open again after each refresh.
 - List every document in workspaces with more than 10,000 documents.
 - Show the matching passage when a search and the text differ only by accents.
+- Stop saves, chat approvals, assignments, imports, publications and backups from entering invalid states after a race, a retry or a restart (#642).
+- Keep all preferences after a reload when the Geist font or the **Comments** tab is selected (#638).
+- Keep editor line numbers aligned when reduced motion is on (#638).
 
 ### Security
 
@@ -38,7 +48,15 @@ All notable changes to Sangam are documented in this file. Releases follow
 - Stop the workspace agent from changing or testing provider connections and from editing agent tokens.
 - Upgrade `pypdf` to 7.4.2 to fix CVE-2026-150312, a resource exhaustion flaw in PDF parsing.
 
-See the generated notes attached to each GitHub Release.
+### Upgrade notes
+
+- This release adds migrations `049_csv_documents.sql`, `050_chat_agent_settings.sql` and `051_search_rows.sql`. They run at startup. Migration 051 rebuilds the search index, so the first start can take longer on a large workspace. Migrations only go forward, so create and verify a backup first. A rollback to an older version needs that backup.
+- Installs without Docker need SQLite 3.43 or newer.
+- Check published pages that link to other documents. Those links no longer serve the document, so publish each linked document that readers need.
+- `openpyxl` is a new dependency, and `pypdf` moves to version 7. No new secret is required.
+
+Follow the [release checklist](docs/operations/release-checklist.md) before
+upgrading.
 
 ## [0.16.0] - 2026-12-21
 
