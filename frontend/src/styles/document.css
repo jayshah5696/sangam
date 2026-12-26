@@ -636,6 +636,7 @@ button:disabled { cursor: not-allowed; opacity: .56; }
   .document-title h1 { font-size: var(--text-input-mobile); }
   :is(
     .quiet-action,
+    .comment-card-quote > button,
     .revision-actions > button:not(.revision-menu-trigger),
     .comments-filter-tab,
     .explanation-tab-btn,

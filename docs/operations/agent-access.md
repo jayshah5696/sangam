@@ -104,15 +104,15 @@ apply. **Ask before publishing** and **Never ask** try to apply them under the
 requester's current grants. **Ask before publishing** still waits when an edit
 would change a file that a publication serves. The owner opens **Review** to
 apply, edit, request changes to, or dismiss suggested edits.
-Proposals survive server restarts.
+Suggested edits survive server restarts.
 
 The review inbox displays cited supporting passages, retrieved sources, and
 recorded turn context (source document, revision, selected passage, PDF page, or
-annotation) in separate sections. Older proposals without recorded context and
+annotation) in separate sections. Older suggested edits without recorded context and
 sources that are no longer readable are labeled explicitly. Choosing
 **Request changes -> Continue in chat** fills the source thread's composer with
-your feedback and proposal metadata without sending automatically, leaving the
-original proposal available. See [chat-capabilities.md](../chat-capabilities.md)
+your feedback and the details of the suggested edit without sending
+automatically. The original suggested edit stays available. See [chat-capabilities.md](../chat-capabilities.md)
 for the full contract.
 
 ## Incident response

@@ -14,6 +14,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
   const [container, setContainer] = useState<Element | null>(null)
   const [position, setPosition] = useState({ top: 0, left: 0 })
   const pinned = useRef(false)
+  const openedByFocus = useRef(false)
 
   const open = () => {
     if (triggerRef.current) setContainer(overlayContainer(triggerRef.current))
@@ -61,6 +62,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
     document.addEventListener('pointerdown', onOutside, true)
     return () => {
       pinned.current = false
+      openedByFocus.current = false
       window.removeEventListener('keydown', onEscape, true)
       document.removeEventListener('pointerdown', onOutside, true)
     }
@@ -71,8 +73,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
       className="info-tip"
       onPointerEnter={(event) => event.pointerType === 'mouse' && open()}
       onPointerLeave={(event) => {
-        if (event.pointerType !== 'mouse' || pinned.current) return
-        if (document.activeElement !== triggerRef.current) close()
+        if (event.pointerType === 'mouse' && !pinned.current && !openedByFocus.current) close()
       }}
     >
       <button
@@ -81,7 +82,10 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
         className="info-tip-button"
         aria-label={label}
         aria-describedby={container ? tooltipId : undefined}
-        onFocus={open}
+        onFocus={() => {
+          open()
+          openedByFocus.current = true
+        }}
         onBlur={close}
         onClick={() => {
           if (pinned.current) close()

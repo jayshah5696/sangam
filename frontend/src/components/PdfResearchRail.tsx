@@ -409,13 +409,6 @@ function AnnotationDetail({
         <button type="button" className="secondary-action" onClick={onKeep}>
           {kept ? 'Kept as evidence' : 'Keep as evidence'}
         </button>
-        <CopyButton
-          className="secondary-action"
-          label="Copy Markdown link"
-          value={`[PDF p. ${annotation.page_number}](${link})`}
-        >
-          Copy Markdown link
-        </CopyButton>
         <button
           type="button"
           className="danger-button"
@@ -424,6 +417,13 @@ function AnnotationDetail({
         >
           Delete
         </button>
+        <CopyButton
+          className="secondary-action"
+          label="Copy Markdown link"
+          value={`[PDF p. ${annotation.page_number}](${link})`}
+        >
+          Copy Markdown link
+        </CopyButton>
       </div>
       {(update.isError || remove.isError) && (
         <StateMessage

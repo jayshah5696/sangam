@@ -62,6 +62,17 @@ describe('InfoTip', () => {
     expect(screen.getByRole('tooltip')).toBeTruthy()
   })
 
+  it('still closes on mouse leave after a second click left the button focused', () => {
+    const button = renderTip()
+    act(() => button.focus())
+    fireEvent.click(button)
+    fireEvent.click(button)
+    mouse('pointerOver', button)
+    expect(screen.getByRole('tooltip')).toBeTruthy()
+    mouse('pointerOut', button)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
   it('closes on Escape without passing the key to the page behind it', () => {
     const pageEscape = vi.fn()
     window.addEventListener('keydown', pageEscape)
