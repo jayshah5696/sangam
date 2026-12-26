@@ -183,7 +183,7 @@
 .file-tree-rename {
   flex: 1;
   min-width: 0;
-  height: 20px;
+  height: var(--row-height);
   min-height: 0;
   padding: 0 var(--space-1);
   border-color: color-mix(in srgb, var(--sidebar-text) 20%, transparent);
@@ -224,7 +224,6 @@
 }
 @media (pointer: coarse) {
   .file-tree-rename {
-    height: var(--control-touch);
     font-size: var(--text-input-mobile);
   }
   .file-tree-options {

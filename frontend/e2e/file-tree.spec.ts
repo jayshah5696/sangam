@@ -99,15 +99,24 @@ test('a scrolled tree keeps a Tab stop, and arrow keys, collapse and Escape work
 })
 
 test('the tree has no WCAG violations in light and dark themes', async ({ page, request }) => {
-  const { ids } = await seed(request)
-  await openTree(page, ids[0]!)
-  for (const theme of ['midnight', 'cobalt-light']) {
-    await page.evaluate((name) => (document.documentElement.dataset.theme = name), theme)
+  const { names, ids } = await seed(request)
+  const tree = await openTree(page, ids[0]!)
+  const check = async () => {
     const results = await new AxeBuilder({ page })
       .include('.sangam-file-tree')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze()
     expect(results.violations).toEqual([])
+  }
+  for (const theme of ['midnight', 'cobalt-light']) {
+    await page.evaluate((name) => (document.documentElement.dataset.theme = name), theme)
+    await check()
+    await item(tree, names[0]!).focus()
+    await page.keyboard.press('F2')
+    await expect(tree.getByRole('textbox')).toBeFocused()
+    await check()
+    await page.keyboard.press('Escape')
+    await expect(tree.getByRole('textbox')).toHaveCount(0)
   }
 })
 
@@ -142,6 +151,73 @@ test('a mouse drag moves the whole selection, and Escape cancels a drag', async 
   await expect.poll(() => pathOf(ids[0]!)).toBe(`${target}/${names[0]}`)
   await expect.poll(() => pathOf(ids[1]!)).toBe(`${target}/${names[1]}`)
   await expect(page.getByLabel('Selected item actions')).toContainText('2 selected')
+})
+
+test('a drag opens other folders only, rejects a subfolder, and reaches the root of a full tree', async ({
+  page,
+  request,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium-desktop', 'fine-pointer drag')
+  const { source, target, names, ids, pathOf } = await seed(request, 60)
+  const inner = `inner-${source}`
+  const created = await request.post('/api/v1/folders', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { path: `${source}/${inner}` },
+  })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const tree = await openTree(page, ids[0]!)
+  const press = async (name: string) => {
+    const box = (await item(tree, name).boundingBox())!
+    await page.mouse.move(box.x + 80, box.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 95, box.y + 12, { steps: 3 })
+    await expect(page.locator('.file-tree-ghost')).toBeVisible()
+  }
+  const over = async (name: string) => {
+    const box = (await item(tree, name).boundingBox())!
+    await page.mouse.move(box.x + 95, box.y + 12, { steps: 6 })
+  }
+  const release = async () => {
+    await page.mouse.up()
+    await expect(page.locator('.file-tree-ghost')).toHaveCount(0)
+  }
+
+  await scrollToRow(tree, source)
+  await item(tree, inner).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(item(tree, inner)).toHaveAttribute('aria-expanded', 'false')
+  await press(source)
+  await over(target)
+  await expect(item(tree, target)).toHaveAttribute('data-drop', 'true')
+  await over(inner)
+  await page.waitForTimeout(1000)
+  await expect(item(tree, inner)).toHaveAttribute('aria-expanded', 'false')
+  await expect(tree.locator('[data-drop]')).toHaveCount(0)
+  await expect(tree).not.toHaveAttribute('data-drop-root')
+  await release()
+  expect(await pathOf(ids[0]!)).toBe(`${source}/${names[0]}`)
+
+  await item(tree, source).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(item(tree, source)).toHaveAttribute('aria-expanded', 'false')
+  await press(source)
+  await page.waitForTimeout(1000)
+  await expect(item(tree, source)).toHaveAttribute('aria-expanded', 'false')
+  await release()
+  await item(tree, source).focus()
+  await page.keyboard.press('ArrowRight')
+
+  await item(tree, target).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(item(tree, target)).toHaveAttribute('aria-expanded', 'false')
+  await press(names[0]!)
+  await over(target)
+  await expect(item(tree, target)).toHaveAttribute('aria-expanded', 'true')
+  const view = (await tree.boundingBox())!
+  await page.mouse.move(view.x + 95, view.y + view.height - 6, { steps: 6 })
+  await expect(tree).toHaveAttribute('data-drop-root', 'true', { timeout: 15_000 })
+  await release()
+  await expect.poll(() => pathOf(ids[0]!)).toBe(names[0])
 })
 
 test('range selection starts at the open document, then at the row the keyboard reached', async ({

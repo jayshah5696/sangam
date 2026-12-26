@@ -244,6 +244,21 @@ describe('FileExplorerPanel', () => {
     await screen.findByRole('treeitem', { name: 'note.md' })
   })
 
+  it.each([
+    ['note.md', 'paper.md'],
+    ['projects', 'plans'],
+  ])('restores %s while the lists still reload after a failed rename', async (name, rejected) => {
+    state.moveDocument.mockRejectedValue(new Error('conflict'))
+    state.renameFolder.mockRejectedValue(new Error('conflict'))
+    await renderExplorer()
+    let finishFolders: (folders: Folder[]) => void = () => undefined
+    state.listFolders.mockReturnValueOnce(new Promise<Folder[]>((resolve) => (finishFolders = resolve)))
+    renameWith(name, rejected)
+    await screen.findByRole('alert')
+    await screen.findByRole('treeitem', { name })
+    await act(async () => finishFolders([folder]))
+  })
+
   it('cancels with Escape, rejects a slash in a file name, and allows one in a draft title', async () => {
     state.renameDraft.mockResolvedValue({ ...draft, title: 'Ideas/2026' })
     await renderExplorer()
