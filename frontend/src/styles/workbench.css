@@ -186,9 +186,15 @@
   height: 20px;
   min-height: 0;
   padding: 0 var(--space-1);
+  border-color: color-mix(in srgb, var(--sidebar-text) 20%, transparent);
+  background: var(--sidebar-raised);
+  color: var(--sidebar-text);
   font: inherit;
   -webkit-user-select: text;
   user-select: text;
+}
+.sangam-file-tree .file-tree-rename:focus-visible {
+  outline-offset: -2px;
 }
 .file-tree-options {
   flex: none;
@@ -217,6 +223,10 @@
   pointer-events: none;
 }
 @media (pointer: coarse) {
+  .file-tree-rename {
+    height: var(--control-touch);
+    font-size: var(--text-input-mobile);
+  }
   .file-tree-options {
     display: grid;
     width: var(--control-touch);

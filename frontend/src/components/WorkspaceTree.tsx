@@ -209,8 +209,8 @@ export function WorkspaceTree({
   }
   const onlySelected = selected.size === 1 ? [...selected][0]! : null
   useEffect(() => {
-    if (onlySelected) anchorId.current = onlySelected
-  }, [onlySelected])
+    if (onlySelected || selected.size === 0) anchorId.current = onlySelected
+  }, [onlySelected, selected.size])
   const selectOnly = (id: string) => {
     anchorId.current = id
     onSelectedChange(new Set([id]))

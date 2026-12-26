@@ -170,6 +170,11 @@ test('range selection starts at the open document, then at the row the keyboard 
   await page.keyboard.type(names[1]!.slice(0, 6))
   await page.keyboard.press('Shift+ArrowDown')
   expect(await selected()).toEqual(names.slice(1))
+
+  await page.getByRole('link', { name: 'Chat', exact: true }).click()
+  await expect.poll(selected).toEqual([])
+  await item(tree, names[2]!).click({ modifiers: ['Shift'] })
+  expect(await selected()).toEqual(names.slice(2))
 })
 
 test('a drag released over a frame ends, and never swallows the next click', async ({
@@ -292,8 +297,14 @@ test('touch scrolls with a swipe, opens the menu with a long press, and drags af
   await touch('touchEnd')
   const menu = page.getByRole('menu', { name: `Actions for ${names[1]}` })
   await expect(menu).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(menu).toBeHidden()
+  await menu.getByRole('menuitem', { name: 'Rename' }).tap()
+  const rename = tree.getByRole('textbox')
+  await expect(rename).toBeFocused()
+  expect((await rename.boundingBox())!.height).toBe(44)
+  await expect(rename).toHaveCSS('font-size', '16px')
+  await expect(rename).toHaveCSS('outline-offset', '-2px')
+  await rename.press('Escape')
+  await expect(rename).toHaveCount(0)
 
   await scrollToRow(tree, source)
   from = (await row.boundingBox())!
