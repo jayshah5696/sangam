@@ -275,7 +275,7 @@ export function WorkspaceTree({
     canDrop,
     onDrop,
     onHoverFolder: (id) => {
-      if (nodeAt(id)?.editable && collapsed.has(id)) setOpen(id, true)
+      if (collapsed.has(id)) setOpen(id, true)
     },
     onHold: openMenu,
   })

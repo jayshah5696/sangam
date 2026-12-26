@@ -244,14 +244,18 @@ describe('FileExplorerPanel', () => {
     await screen.findByRole('treeitem', { name: 'note.md' })
   })
 
-  it('restores the old name while the lists still reload after a failed rename', async () => {
+  it.each([
+    ['note.md', 'paper.md'],
+    ['projects', 'plans'],
+  ])('restores %s while the lists still reload after a failed rename', async (name, rejected) => {
     state.moveDocument.mockRejectedValue(new Error('conflict'))
+    state.renameFolder.mockRejectedValue(new Error('conflict'))
     await renderExplorer()
     let finishFolders: (folders: Folder[]) => void = () => undefined
     state.listFolders.mockReturnValueOnce(new Promise<Folder[]>((resolve) => (finishFolders = resolve)))
-    renameWith('note.md', 'paper.md')
+    renameWith(name, rejected)
     await screen.findByRole('alert')
-    await screen.findByRole('treeitem', { name: 'note.md' })
+    await screen.findByRole('treeitem', { name })
     await act(async () => finishFolders([folder]))
   })
 

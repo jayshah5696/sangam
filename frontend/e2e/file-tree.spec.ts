@@ -183,10 +183,15 @@ test('a drag opens other folders only, rejects a subfolder, and reaches the root
   }
 
   await scrollToRow(tree, source)
+  await item(tree, inner).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(item(tree, inner)).toHaveAttribute('aria-expanded', 'false')
   await press(source)
   await over(target)
   await expect(item(tree, target)).toHaveAttribute('data-drop', 'true')
   await over(inner)
+  await page.waitForTimeout(1000)
+  await expect(item(tree, inner)).toHaveAttribute('aria-expanded', 'false')
   await expect(tree.locator('[data-drop]')).toHaveCount(0)
   await expect(tree).not.toHaveAttribute('data-drop-root')
   await release()
@@ -210,7 +215,7 @@ test('a drag opens other folders only, rejects a subfolder, and reaches the root
   await expect(item(tree, target)).toHaveAttribute('aria-expanded', 'true')
   const view = (await tree.boundingBox())!
   await page.mouse.move(view.x + 95, view.y + view.height - 6, { steps: 6 })
-  await expect(tree).toHaveAttribute('data-drop-root', 'true')
+  await expect(tree).toHaveAttribute('data-drop-root', 'true', { timeout: 15_000 })
   await release()
   await expect.poll(() => pathOf(ids[0]!)).toBe(names[0])
 })

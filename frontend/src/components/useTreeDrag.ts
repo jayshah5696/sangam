@@ -95,8 +95,7 @@ export function useTreeDrag(options: Options) {
       placeGhost()
       const candidate = targetUnder(current)
       const target = candidate && latest.current.canDrop(current.ids, candidate.folderId) ? candidate : null
-      const over = candidate?.folderId ?? null
-      const hoverId = over !== null && current.ids.includes(over) ? null : over
+      const hoverId = target?.folderId ?? null
       if (hoverId !== current.hoverId) {
         window.clearTimeout(current.hoverTimer)
         current.hoverId = hoverId
