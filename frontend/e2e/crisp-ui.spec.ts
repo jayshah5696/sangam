@@ -241,13 +241,12 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
   await expect(page.locator('.document-header h1')).toHaveText(`Linux guide ${suffix}`)
 
   await agentic.press('F2')
-  const rename = tree.locator('input[data-item-rename-input]')
+  const rename = tree.getByRole('textbox')
   await expect(rename).toBeFocused()
   const renamedFolder = `${secondFolder}-reviewed`
   await rename.fill(renamedFolder)
   await rename.press('Enter')
   await expect(tree.getByRole('treeitem', { name: renamedFolder, exact: true })).toBeVisible()
-  await expect(tree.locator('[data-sangam-label]')).toHaveCount(0)
 
   await agents.focus()
   if ((await agents.getAttribute('aria-expanded')) !== 'true') await agents.press('ArrowRight')
@@ -256,19 +255,6 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
     'aria-selected',
     'true',
   )
-  const guideOverride = await tree.evaluate((element) =>
-    getComputedStyle(element).getPropertyValue('--trees-indent-guide-bg-override').trim(),
-  )
-  expect(guideOverride).toBe('transparent')
-
-  await tree.hover()
-  const spacingItemBorderColor = await tree.evaluate((element) => {
-    const shadow = element.shadowRoot
-    const spacingItem = shadow?.querySelector('[data-item-section="spacing-item"]')
-    return spacingItem ? getComputedStyle(spacingItem).borderLeftColor : 'transparent'
-  })
-  expect(['transparent', 'rgba(0, 0, 0, 0)']).toContain(spacingItemBorderColor)
-
   const evidenceDir = process.env.SANGAM_EVIDENCE_DIR
   if (evidenceDir) {
     await page.locator('.primary-sidebar').screenshot({

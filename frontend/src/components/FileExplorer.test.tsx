@@ -1,76 +1,24 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DocumentSummary, Folder } from '../api'
+import type { DocumentSummary, Folder, OrganizationOperation } from '../api'
+import { queryKeys } from '../queryKeys'
 import { FileExplorerPanel } from './FileExplorer'
 
-type MockFileTreeOptions = {
-  unsafeCSS?: string
-  dragAndDrop?: {
-    canDrag: (paths: readonly string[]) => boolean
-  }
-  renaming?: {
-    canRename: (item: { isFolder: boolean; path: string }) => boolean
-    onRename?: (event: { sourcePath: string; destinationPath: string }) => void
-  }
-}
-
-const state = vi.hoisted(() => {
-  const item = {
-    deselect: vi.fn(),
-    focus: vi.fn(),
-    isSelected: vi.fn(() => false),
-    select: vi.fn(),
-  }
-  const documents: DocumentSummary[] = []
-  const folders: Folder[] = []
-  const mutationOptions: Array<{ onSuccess?: (value: DocumentSummary) => Promise<void> }> = []
-  const useFileTreeOptions: MockFileTreeOptions[] = []
-  return {
-    pathname: '/documents/draft-1',
-    documents,
-    folders,
-    mutationOptions,
-    useFileTreeOptions,
-    item,
-    model: {
-      getFileTreeContainer: vi.fn(() => undefined),
-      getFocusedPath: vi.fn((): string | null => null),
-      getItem: vi.fn(() => item),
-      getSelectedPaths: vi.fn((): string[] => []),
-      resetPaths: vi.fn(),
-      scrollToPath: vi.fn(),
-      startRenaming: vi.fn(),
-      subscribe: vi.fn(() => () => undefined),
-    },
-  }
-})
-
-vi.mock('@tanstack/react-query', () => ({
-  useMutation: (options: { onSuccess?: (value: DocumentSummary) => Promise<void> }) => {
-    state.mutationOptions.push(options)
-    return { isPending: false, mutate: vi.fn() }
-  },
-  useQuery: ({ queryKey }: { queryKey: string[] }) => ({
-    data: queryKey[0] === 'documents' ? state.documents : state.folders,
-    isError: false,
-    isLoading: false,
-  }),
-  useInfiniteQuery: ({ queryKey }: { queryKey: string[] }) => ({
-    data: queryKey[0] === 'documents' ? { pages: [{ items: state.documents, hasMore: false }] } : undefined,
-    isError: false,
-    isLoading: false,
-    isFetchingNextPage: false,
-    hasNextPage: false,
-    fetchNextPage: vi.fn(),
-  }),
-  useQueryClient: () => ({
-    cancelQueries: vi.fn(),
-    getQueryData: vi.fn(),
-    invalidateQueries: vi.fn(async () => undefined),
-    setQueryData: vi.fn(),
-  }),
+const state = vi.hoisted(() => ({
+  activeId: 'doc-1',
+  pathname: '/documents/doc-1',
+  documents: Array.of<DocumentSummary>(),
+  folders: Array.of<Folder>(),
+  ensureDocumentOpen: vi.fn(),
+  listFolders: vi.fn<() => Promise<Folder[]>>(),
+  moveDocument: vi.fn(),
+  renameFolder: vi.fn(),
+  renameDraft: vi.fn(),
+  applyOrganizationPlan:
+    vi.fn<(operations: OrganizationOperation[]) => Promise<{ status: string; items: [] }>>(),
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -79,56 +27,41 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(async () => undefined),
 }))
 
-vi.mock('@pierre/trees/react', () => ({
-  FileTree: (props: { onKeyDown?: (e: React.KeyboardEvent) => void }) => (
-    <div data-testid="pierre-tree" onKeyDown={props.onKeyDown} />
-  ),
-  useFileTree: (options: MockFileTreeOptions) => {
-    state.useFileTreeOptions.push(options)
-    return { model: state.model }
-  },
-}))
-
 vi.mock('../workbench', () => ({
-  findGroup: () => ({ activeTabId: 'draft-1' }),
+  findGroup: () => ({ activeTabId: state.activeId }),
   useWorkbench: () => ({
     activeGroupId: 'group-1',
-    ensureDocumentOpen: vi.fn(),
+    ensureDocumentOpen: state.ensureDocumentOpen,
     root: {},
     splitGroup: vi.fn(),
   }),
-  useWorkbenchActions: () => ({
-    updateDocumentTitle: vi.fn(),
-  }),
+  useWorkbenchActions: () => ({ updateDocumentTitle: vi.fn() }),
 }))
 
 vi.mock('../splitPolicy', () => ({ preferredSplitDirection: () => 'horizontal' }))
 
 vi.mock('../documentSessions', () => ({
-  useDocumentSessions: () => ({ openForWriting: vi.fn() }),
+  useDocumentSessions: () => ({ openForWriting: vi.fn(), rename: state.renameDraft }),
 }))
 
 vi.mock('../api', () => ({
   DOCUMENT_PAGE_SIZE: 200,
+  writeFailureMessage: (_cause: Error, fallback: string) => fallback,
   api: {
-    createDocument: vi.fn(),
-    createFolder: vi.fn(),
-    deleteDocument: vi.fn(),
-    duplicateDocument: vi.fn(),
-    getDocument: vi.fn(),
-    listDocuments: vi.fn(),
-    listDocumentsPage: vi.fn(),
-    listFolders: vi.fn(),
-    moveDocument: vi.fn(),
-    updateDocument: vi.fn(),
+    listDocumentsPage: async () => ({ items: state.documents, hasMore: false }),
+    listFolders: state.listFolders,
+    listTags: async () => [],
+    moveDocument: state.moveDocument,
+    renameFolder: state.renameFolder,
+    applyOrganizationPlan: state.applyOrganizationPlan,
   },
 }))
 
 const document: DocumentSummary = {
-  document_id: 'draft-1',
-  title: 'Old title',
+  document_id: 'doc-1',
+  title: 'Note',
   content_type: 'text/markdown',
-  path: null,
+  path: 'projects/note.md',
   current_revision_id: 'rev-1',
   content_hash: 'hash-1',
   size_bytes: 4,
@@ -164,92 +97,202 @@ const folder: Folder = {
   metadata_version: 1,
 }
 
+const draft: DocumentSummary = { ...document, document_id: 'draft-1', path: null, title: 'Idea' }
+const paper: DocumentSummary = {
+  ...document,
+  document_id: 'pdf-1',
+  path: 'projects/paper.pdf',
+  content_type: 'application/pdf',
+}
+
+async function renderExplorer() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <FileExplorerPanel />
+    </QueryClientProvider>,
+  )
+  await screen.findByRole('tree', { name: 'Files' })
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  return { ...view, client }
+}
+
+const row = (name: string) => screen.getByRole('treeitem', { name })
+
+function renameWith(name: string, value: string, key = 'Enter') {
+  act(() => row(name).focus())
+  fireEvent.keyDown(row(name), { key: 'F2' })
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value } })
+  fireEvent.keyDown(input, { key })
+}
+
 beforeEach(() => {
-  state.documents = []
-  state.folders = []
-  state.mutationOptions = []
-  state.useFileTreeOptions = []
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal('CSS', { escape: (value: string) => value })
+  const stored = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  })
+  state.activeId = 'doc-1'
+  state.pathname = '/documents/doc-1'
+  state.documents = [document, paper, draft]
+  state.folders = [folder]
   vi.clearAllMocks()
+  state.listFolders.mockImplementation(async () => state.folders)
+  state.applyOrganizationPlan.mockResolvedValue({ status: 'completed', items: [] })
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 describe('FileExplorerPanel', () => {
-  it('restores selection and keyboard focus by document ID after a draft rename', async () => {
-    state.documents = [document]
-    const view = render(<FileExplorerPanel />)
-    const rename = state.mutationOptions[1]
-
-    await act(async () => {
-      await rename?.onSuccess?.({ ...document, title: 'New title' })
-    })
-    state.documents = [{ ...document, title: 'New title' }]
-    vi.clearAllMocks()
-
-    view.rerender(<FileExplorerPanel />)
-
-    expect(state.model.getItem).toHaveBeenCalledWith('Drafts/New title')
-    expect(state.item.select).toHaveBeenCalled()
-    expect(state.item.focus).toHaveBeenCalled()
-    expect(state.model.scrollToPath).toHaveBeenCalledWith('Drafts/New title', {
-      focus: false,
-      offset: 'nearest',
-    })
+  it('names rows and selects the active document', async () => {
+    await renderExplorer()
+    expect(row('projects').getAttribute('aria-expanded')).toBe('true')
+    expect(row('Drafts')).toBeTruthy()
+    expect(row('note.md').getAttribute('aria-selected')).toBe('true')
+    expect(row('note.md').tabIndex).toBe(0)
   })
 
-  it('triggers startRenaming when F2 is pressed on a focused tree item', () => {
-    state.model.getFocusedPath = vi.fn(() => 'projects/note.md')
-    const { container } = render(<FileExplorerPanel />)
-    const tree = container.querySelector('[data-testid="pierre-tree"]') ?? container.firstElementChild!
-
-    const event = new KeyboardEvent('keydown', { key: 'F2', bubbles: true })
-    tree.dispatchEvent(event)
-
-    expect(state.model.startRenaming).toHaveBeenCalledWith('projects/note.md')
+  it('selects nothing while no document page is open', async () => {
+    state.pathname = '/settings'
+    await renderExplorer()
+    expect(row('note.md').getAttribute('aria-selected')).toBe('false')
   })
 
-  it('handles rename validation and mutation for documents and folders', () => {
-    state.documents = [
-      { ...document, document_id: 'doc-draft', path: null },
-      { ...document, path: 'projects/note.md' },
-      { ...document, document_id: 'doc-pdf', path: 'projects/paper.pdf', content_type: 'application/pdf' },
-    ]
-    state.folders = [folder]
-
-    render(<FileExplorerPanel />)
-
-    const options = state.useFileTreeOptions[0]
-    expect(options?.renaming?.canRename({ isFolder: true, path: 'projects' })).toBe(true)
-    expect(options?.renaming?.canRename({ isFolder: true, path: 'Drafts' })).toBe(false)
-    expect(options?.renaming?.canRename({ isFolder: false, path: 'projects/note.md' })).toBe(true)
-    expect(options?.renaming?.canRename({ isFolder: false, path: 'projects/paper.pdf' })).toBe(true)
-    expect(options?.dragAndDrop?.canDrag(['projects/paper.pdf'])).toBe(true)
+  it('keeps a folder collapsed after a refetch and after a reload', async () => {
+    const { client, unmount } = await renderExplorer()
+    fireEvent.click(row('projects'))
+    expect(screen.queryByRole('treeitem', { name: 'note.md' })).toBeNull()
+    state.documents = [...state.documents, { ...draft, document_id: 'draft-2', title: 'Another' }]
+    await act(() => client.invalidateQueries())
+    await screen.findByRole('treeitem', { name: 'Another' })
+    expect(row('projects').getAttribute('aria-expanded')).toBe('false')
+    unmount()
+    await renderExplorer()
+    expect(row('projects').getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('selects the open document only while a document page is showing', () => {
-    state.documents = [document]
-    const view = render(<FileExplorerPanel />)
-    expect(state.item.select).toHaveBeenCalled()
-
-    state.model.getSelectedPaths.mockReturnValue(['Drafts/Old title'])
-    state.item.select.mockClear()
-    state.item.deselect.mockClear()
-    state.pathname = '/trash'
-    try {
-      view.rerender(<FileExplorerPanel />)
-      expect(state.item.deselect).toHaveBeenCalledOnce()
-      expect(state.item.select).not.toHaveBeenCalled()
-    } finally {
-      state.pathname = '/documents/draft-1'
-      state.model.getSelectedPaths.mockReturnValue([])
-    }
+  it('shows a new document name at once and keeps focus on the same document', async () => {
+    let save: (document: DocumentSummary) => void = () => undefined
+    state.moveDocument.mockReturnValue(new Promise<DocumentSummary>((resolve) => (save = resolve)))
+    await renderExplorer()
+    renameWith('note.md', 'plan')
+    await screen.findByRole('treeitem', { name: 'plan.md' })
+    expect(state.moveDocument).toHaveBeenCalledExactlyOnceWith(document, 'projects/plan.md')
+    const renamed = { ...document, path: 'projects/plan.md' }
+    state.documents = [renamed, paper, draft]
+    await act(async () => save(renamed))
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(row('plan.md')))
+    expect(row('plan.md').dataset.id).toBe('doc-1')
   })
 
-  it('applies sort via prepareFileTreeInput on resetPaths, not on useFileTree options', () => {
-    state.documents = [document]
-    render(<FileExplorerPanel />)
+  it('never shows a renamed folder twice while documents and folders reload separately', async () => {
+    const { client } = await renderExplorer()
+    const renamed = { ...folder, path: 'plans', name: 'plans' }
+    let finishFolders: (folders: Folder[]) => void = () => undefined
+    state.listFolders.mockReturnValueOnce(new Promise<Folder[]>((resolve) => (finishFolders = resolve)))
+    state.documents = [{ ...document, path: 'plans/note.md' }]
+    act(() => void client.invalidateQueries())
+    await waitFor(() => expect(client.isFetching()).toBe(1))
+    expect(screen.getAllByRole('treeitem', { name: /^(plans|projects)/ })).toHaveLength(1)
+    await act(async () => finishFolders([renamed]))
+    await screen.findByRole('treeitem', { name: 'plans' })
+    expect(screen.getAllByRole('treeitem', { name: /^(plans|projects)/ })).toHaveLength(1)
+  })
 
-    const options = state.useFileTreeOptions[0]
-    expect(options && 'sort' in options).toBe(false)
+  it('waits for documents when the folders are already cached', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(queryKeys.folders.root, [folder])
+    render(
+      <QueryClientProvider client={client}>
+        <FileExplorerPanel />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('status').textContent).toContain('Loading documents')
+    expect(screen.queryByRole('treeitem')).toBeNull()
+    await screen.findByRole('treeitem', { name: 'note.md' })
+  })
+
+  it('reports folders that could not be loaded', async () => {
+    state.listFolders.mockRejectedValue(new Error('offline'))
+    await renderExplorer()
+    expect(screen.getByRole('alert').textContent).toContain('Folders could not be loaded')
+    expect(row('note.md')).toBeTruthy()
+  })
+
+  it('restores the old name and reports the failure when a rename fails', async () => {
+    state.moveDocument.mockRejectedValue(new Error('conflict'))
+    await renderExplorer()
+    renameWith('note.md', 'paper.md')
+    expect((await screen.findByRole('alert')).textContent).toContain('could not be renamed')
+    await screen.findByRole('treeitem', { name: 'note.md' })
+  })
+
+  it('cancels with Escape, rejects a slash in a file name, and allows one in a draft title', async () => {
+    state.renameDraft.mockResolvedValue({ ...draft, title: 'Ideas/2026' })
+    await renderExplorer()
+    renameWith('note.md', 'discarded.md', 'Escape')
+    renameWith('note.md', 'other/note.md')
+    expect(screen.getByRole('alert').textContent).toContain('cannot contain')
+    expect(state.moveDocument).not.toHaveBeenCalled()
+    renameWith('Idea', 'Ideas/2026')
+    await waitFor(() => expect(state.renameDraft).toHaveBeenCalledWith('draft-1', 'Ideas/2026'))
+  })
+
+  it('offers no rename or menu on the virtual Drafts folder', async () => {
+    await renderExplorer()
+    fireEvent.keyDown(row('Drafts'), { key: 'F2' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Options for Drafts' })).toBeNull()
+    fireEvent.contextMenu(row('Drafts'))
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('opens the ancestors of a hidden document before it is renamed from the command palette', async () => {
+    await renderExplorer()
+    fireEvent.keyDown(row('projects'), { key: 'ArrowLeft' })
+    expect(screen.queryByRole('treeitem', { name: 'note.md' })).toBeNull()
+    act(() => void globalThis.dispatchEvent(new Event('sangam:explorer-rename-selection')))
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('note.md')
+  })
+
+  it('moves focus to a neighbour when the focused row disappears', async () => {
+    const { client } = await renderExplorer()
+    act(() => row('paper.pdf').focus())
+    state.documents = [document, draft]
+    await act(() => client.invalidateQueries())
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: 'paper.pdf' })).toBeNull())
+    expect(globalThis.document.activeElement?.getAttribute('role')).toBe('treeitem')
+  })
+
+  it('moves a folder once when its contents are selected too', async () => {
+    state.folders = [folder, { ...folder, folder_id: 'folder-2', path: 'archive', name: 'archive' }]
+    await renderExplorer()
+    fireEvent.click(row('projects'))
+    fireEvent.click(row('projects'))
+    fireEvent.click(row('note.md'), { ctrlKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Move selected items' }))
+    fireEvent.click(screen.getByRole('option', { name: 'archive', hidden: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move here', hidden: true }))
+    await waitFor(() => expect(state.applyOrganizationPlan).toHaveBeenCalledOnce())
+    expect(state.applyOrganizationPlan.mock.calls[0]?.[0]).toMatchObject([
+      { kind: 'move_folder', folder_id: 'folder-1', destination_path: 'archive/projects' },
+    ])
   })
 })
