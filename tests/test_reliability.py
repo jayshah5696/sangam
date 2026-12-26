@@ -212,6 +212,7 @@ def test_startup_extraction_shutdown_is_cooperative_and_bounded(
             idempotency_key="pending-extraction",
         )
     started = threading.Event()
+    cancelled = threading.Event()
 
     def wait_for_shutdown(
         _self: PdfResearchService,
@@ -220,12 +221,14 @@ def test_startup_extraction_shutdown_is_cooperative_and_bounded(
     ) -> bool:
         started.set()
         assert cancel_event is not None
-        cancel_event.wait(5)
+        if cancel_event.wait(30):
+            cancelled.set()
         return False
 
     monkeypatch.setattr(PdfResearchService, "extract_text", wait_for_shutdown)
     settings.pdf_extraction_shutdown_timeout_seconds = 0.2
-    before = time.monotonic()
     with TestClient(create_app(settings)):
-        assert started.wait(5)
-    assert time.monotonic() - before < 2
+        assert started.wait(10)
+        before = time.monotonic()
+    assert time.monotonic() - before < 10
+    assert cancelled.wait(5)

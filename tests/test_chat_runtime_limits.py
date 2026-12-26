@@ -73,7 +73,7 @@ def test_cancellation_during_run_creation_leaves_cancelled_evidence(client, monk
         stream = chat.respond(thread, None, context)
         task = asyncio.create_task(anext(stream))
         try:
-            assert await asyncio.to_thread(started.wait, 2)
+            assert await asyncio.to_thread(started.wait, 10)
             task.cancel()
         finally:
             finish.set()

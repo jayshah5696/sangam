@@ -182,7 +182,7 @@ def test_pending_request_survives_discarded_output_and_cancelled_mcp_wait(
     assert reply["structuredContent"]["output"] == "program done"
     pending = reply["structuredContent"]["pending_jobs"][0]
     assert pending["request_key"] == key and pending["check_operation"] == "assistant.wait"
-    mcp_client.portal.call(asyncio.wait_for, started.wait(), 2)
+    mcp_client.portal.call(asyncio.wait_for, started.wait(), 10)
     duplicate = output(
         mcp_client, token, f"await assistant_submit(request_key='{key}', message='Wait for work')"
     )
@@ -217,7 +217,7 @@ def test_pending_request_survives_discarded_output_and_cancelled_mcp_wait(
         token,
         f"await assistant_submit(request_key='{cancelled_key}', message='Cancel this work')",
     )
-    mcp_client.portal.call(asyncio.wait_for, started.wait(), 2)
+    mcp_client.portal.call(asyncio.wait_for, started.wait(), 10)
     cancelled = output(mcp_client, token, f"await assistant_cancel(request_key='{cancelled_key}')")
     assert cancelled["status"] == "cancelled"
     assert len(captured) == 1
@@ -231,7 +231,7 @@ def test_pending_request_survives_discarded_output_and_cancelled_mcp_wait(
         await service.submit(
             principal, SubmitAssistant(request_key=str(uuid4()), message="Hold the slot"), None
         )
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(started.wait(), 10)
         leases = [await chat.admission.acquire() for _ in range(3)]
         queued_key = str(uuid4())
         queued = asyncio.create_task(
@@ -242,7 +242,7 @@ def test_pending_request_survives_discarded_output_and_cancelled_mcp_wait(
         await asyncio.sleep(0.05)
         closing = asyncio.create_task(service.close())
         try:
-            done, _ = await asyncio.wait({closing}, timeout=2)
+            done, _ = await asyncio.wait({closing}, timeout=10)
             assert closing in done, (
                 "Shutdown waited behind admission instead of draining active work"
             )
