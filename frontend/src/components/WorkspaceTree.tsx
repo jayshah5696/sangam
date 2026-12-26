@@ -275,7 +275,7 @@ export function WorkspaceTree({
     canDrop,
     onDrop,
     onHoverFolder: (id) => {
-      if (collapsed.has(id)) setOpen(id, true)
+      if (nodeAt(id)?.editable && collapsed.has(id)) setOpen(id, true)
     },
     onHold: openMenu,
   })
@@ -386,7 +386,7 @@ export function WorkspaceTree({
         hasFocus.current = event.currentTarget.contains(event.relatedTarget)
       }}
     >
-      <div role="presentation" className="file-tree-rows" style={{ height: rows.length * rowHeight }}>
+      <div role="presentation" className="file-tree-rows" style={{ height: (rows.length + 1) * rowHeight }}>
         {[...drawn]
           .sort((left, right) => left - right)
           .map((index) => {

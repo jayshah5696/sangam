@@ -196,9 +196,9 @@ export function FileExplorerPanel() {
       await refresh()
       setReveal({ id: document.document_id })
     },
-    onError: async (cause) => {
+    onError: (cause) => {
       setError(writeFailureMessage(cause, 'The document could not be renamed.'))
-      await refresh()
+      void refresh()
     },
   })
 
@@ -210,9 +210,9 @@ export function FileExplorerPanel() {
       await refresh()
       setReveal({ id: folder.folder_id })
     },
-    onError: async (cause) => {
+    onError: (cause) => {
       setError(writeFailureMessage(cause, 'The folder could not be renamed.'))
-      await refresh()
+      void refresh()
     },
   })
 
