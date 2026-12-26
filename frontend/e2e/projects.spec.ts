@@ -3,7 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
 import { projectDetailSchema, documentSchema } from '../src/api'
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
+
+async function selectHomeProject(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Switch project' }).click()
+  await page.getByRole('menuitemradio', { name, exact: true }).click()
+}
 
 test('Home keeps the selected project across reload, including an empty project', async ({
   page,
@@ -14,13 +20,13 @@ test('Home keeps the selected project across reload, including an empty project'
   const project = projectDetailSchema.parse(await response.json())
   try {
     await page.goto('/')
-    await page.getByLabel('Switch project').selectOption(project.project_id)
+    await selectHomeProject(page, project.name)
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
     expect((await page.getByRole('heading', { level: 1, name }).boundingBox())?.y).toBeLessThan(80)
     const sidebarTrigger = page.getByRole('button', { name: 'Show workspace sidebar' })
     if (await sidebarTrigger.isVisible()) {
       const triggerBox = await sidebarTrigger.boundingBox()
-      const headingBox = await page.locator('.welcome-heading-row h1').boundingBox()
+      const headingBox = await page.getByRole('heading', { level: 1, name }).boundingBox()
       expect(
         triggerBox &&
           headingBox &&
@@ -28,10 +34,10 @@ test('Home keeps the selected project across reload, including an empty project'
             headingBox.y >= triggerBox.y + triggerBox.height),
       ).toBeTruthy()
     }
-    await expect(page.getByRole('link', { name: 'Add sources or a draft' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Add documents' })).toBeVisible()
     await page.reload()
-    await expect(page.getByLabel('Switch project')).toHaveValue(project.project_id)
-    await page.getByRole('link', { name: 'Add sources or a draft' }).click()
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    await page.getByRole('link', { name: 'Add documents' }).click()
     await expect(page).toHaveURL(new RegExp(`project=${project.project_id}`))
     await page.reload()
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
@@ -99,10 +105,10 @@ test('Resume restores the selected draft and both split groups, never the purpos
       ).ok(),
     ).toBeTruthy()
     await page.goto('/')
-    await page.getByLabel('Switch project').selectOption(project.project_id)
+    await selectHomeProject(page, project.name)
     await expect(
       page
-        .getByRole('region', { name: 'Resume next action' })
+        .getByRole('region', { name: 'Resume' })
         .getByText('The smaller model is enough for our task.', { exact: true }),
     ).toBeVisible()
     await page.getByRole('button', { name: 'Resume draft' }).click()
@@ -131,7 +137,7 @@ test('Create from Home attaches the new draft to the selected project', async ({
   )
   try {
     await page.goto('/')
-    await page.getByLabel('Switch project').selectOption(project.project_id)
+    await selectHomeProject(page, project.name)
     await page.getByRole('button', { name: 'New document', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Markdown', exact: true }).click()
     await expect(page).toHaveURL(/\/documents\//)
@@ -142,6 +148,44 @@ test('Create from Home attaches the new draft to the selected project', async ({
     expect(detail.active_document_id).toBe(detail.documents[0]?.document_id)
     await page.goto('/')
     await expect(page.getByRole('button', { name: 'Resume draft' })).toBeVisible()
+  } finally {
+    await request.delete(`/api/v1/projects/${project.project_id}`)
+  }
+})
+
+test('The current draft of a project can be cleared and chosen again', async ({ page, request }) => {
+  const title = `Clearable ${randomUUID()}`
+  const document = documentSchema.parse(
+    await (
+      await request.post('/api/v1/documents', {
+        headers: { 'Idempotency-Key': randomUUID() },
+        data: { title, content: '# Draft' },
+      })
+    ).json(),
+  )
+  const project = projectDetailSchema.parse(
+    await (await request.post('/api/v1/projects', { data: { name: `Clear ${randomUUID()}` } })).json(),
+  )
+  const activeDocument = async () =>
+    projectDetailSchema.parse(await (await request.get(`/api/v1/projects/${project.project_id}`)).json())
+      .active_document_id
+  try {
+    await request.post(`/api/v1/projects/${project.project_id}/documents`, {
+      data: { document_id: document.document_id, role: 'draft' },
+    })
+    await page.goto(`/projects?project=${project.project_id}`)
+    const row = page.getByRole('listitem').filter({ hasText: title })
+    const choose = async (name: string) => {
+      await row.getByRole('button', { name: `Actions for ${title}` }).click()
+      await page.getByRole('menuitem', { name, exact: true }).click()
+    }
+    await expect(row).toContainText('Current draft')
+    await choose('Clear current draft')
+    await expect(row).not.toContainText('Current draft')
+    expect(await activeDocument()).toBeNull()
+    await choose('Make current draft')
+    await expect(row).toContainText('Current draft')
+    expect(await activeDocument()).toBe(document.document_id)
   } finally {
     await request.delete(`/api/v1/projects/${project.project_id}`)
   }
@@ -171,7 +215,7 @@ test('Project creation dialog contains focus and restores it on Escape at dense 
         (await dialog.getByRole('button', { name: 'Cancel', exact: true }).boundingBox())?.height,
       ).toBeGreaterThanOrEqual(44)
     }
-    await expect(page.getByLabel('Project name *')).toBeFocused()
+    await expect(page.getByLabel('Name')).toBeFocused()
     await page.keyboard.press('Shift+Tab')
     expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBeTruthy()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
@@ -225,8 +269,11 @@ test('Project PDF context overrides a warm reader and survives reload; passages 
     await page.goto(`/documents/${pdf.document_id}`)
     await expect(page.getByLabel('PDF page number', { exact: true })).toHaveValue('1')
     await page.goto(`/projects?project=${project.project_id}`)
-    await page.getByLabel('Attach passage').selectOption(annotation.annotation_id)
-    await page.getByRole('button', { name: 'Attach passage', exact: true }).click()
+    await page.getByRole('button', { name: 'Add passage', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add passage' })
+    await dialog.getByLabel('Passage').selectOption(annotation.annotation_id)
+    await dialog.getByRole('button', { name: 'Add passage', exact: true }).click()
+    await expect(dialog).toBeHidden()
     const passage = page.getByRole('button', { name: /Compare the benchmark assumptions.*Page 2/ })
     await expect(passage).toBeVisible()
     await passage.click()
@@ -275,11 +322,11 @@ test('A newer source is project attention and can be acknowledged after inspecti
       ).ok(),
     ).toBeTruthy()
     await page.goto('/')
-    await page.getByLabel('Switch project').selectOption(project.project_id)
+    await selectHomeProject(page, project.name)
     await expect(page.getByRole('region', { name: 'Since your last visit' })).toContainText('Source updated')
     await page.goto(`/projects?project=${project.project_id}`)
     await page.getByRole('button', { name: 'Mark source reviewed' }).click()
-    await expect(page.getByText('Source has a newer revision', { exact: true })).not.toBeVisible()
+    await expect(page.getByText(/^Source updated/)).not.toBeVisible()
     await page.goto('/')
     await expect(page.getByRole('region', { name: 'Since your last visit' })).not.toBeVisible()
   } finally {

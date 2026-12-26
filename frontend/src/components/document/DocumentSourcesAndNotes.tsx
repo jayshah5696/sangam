@@ -1,14 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
-import { BookOpen, FileText, Link2, StickyNote } from 'lucide-react'
 import { api, type Document, type DocumentSummary, type ProjectDetail } from '../../api'
 import { queryKeys } from '../../queryKeys'
+import { InfoTip } from '../ui/InfoTip'
 
 interface DocumentSourcesAndNotesProps {
   document: Document
   enabled?: boolean
 }
 
+type Row = { id: string; title: string; text?: string | null; detail?: string | null }
+
+/** Project sources, project notes, and the documents that link here. Shows only the lists that have rows. */
 export function DocumentSourcesAndNotes({ document, enabled = true }: DocumentSourcesAndNotesProps) {
   // SAFETY: In non-strict router context, search params may contain an optional project query parameter.
   const search = useSearch({ strict: false }) as { project?: string }
@@ -25,123 +28,71 @@ export function DocumentSourcesAndNotes({ document, enabled = true }: DocumentSo
     enabled: enabled && Boolean(search?.project),
   })
 
-  const backlinks = backlinksQuery.data ?? []
-  const project = projectQuery.data
-  const projectDocs = project?.documents ?? []
-  const projectSources = projectDocs.filter(
-    (d) => d.role === 'source' && d.document_id !== document.document_id,
-  )
-  const projectNotes = projectDocs.filter((d) => d.role === 'note' && d.document_id !== document.document_id)
+  const projectRows = (role: 'source' | 'note') =>
+    (projectQuery.data?.documents ?? [])
+      .filter((item) => item.role === role && item.document_id !== document.document_id)
+      .map<Row>((item) => ({
+        id: item.document_id,
+        title: item.document_title || `Untitled ${role}`,
+        text: item.notes,
+        detail: role === 'source' ? item.excerpt : undefined,
+      }))
+  const sources = projectRows('source')
+  const notes = projectRows('note')
+  const backlinks = (backlinksQuery.data ?? []).map<Row>((link) => ({
+    id: link.document_id,
+    title: link.title || 'Untitled document',
+    text: link.search_snippet,
+  }))
+  if (sources.length + notes.length + backlinks.length === 0) return null
 
   return (
     <section className="document-sources-notes" aria-label="Sources and related notes">
-      {projectSources.length > 0 && (
-        <div className="sources-notes-group">
-          <div className="sources-notes-header">
-            <h4 className="sources-notes-title">
-              <BookOpen size="var(--icon-inline)" aria-hidden="true" />
-              <span>Project sources</span>
-            </h4>
-            <span className="sources-notes-count" aria-label={`${projectSources.length} project sources`}>
-              {projectSources.length}
-            </span>
-          </div>
-          <ul className="sources-notes-list" aria-label="Project sources list">
-            {projectSources.map((item) => (
-              <li key={item.document_id} className="sources-notes-item">
-                <Link
-                  to="/documents/$documentId"
-                  params={{ documentId: item.document_id }}
-                  search={search?.project ? { project: search.project } : {}}
-                  className="sources-notes-link"
-                >
-                  <FileText size="var(--icon-inline)" aria-hidden="true" />
-                  <span className="sources-notes-doc-title">{item.document_title || 'Untitled source'}</span>
-                </Link>
-                {item.notes && <p className="sources-notes-excerpt">{item.notes}</p>}
-                {item.excerpt && <p className="sources-notes-excerpt small-muted">{item.excerpt}</p>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {projectNotes.length > 0 && (
-        <div className="sources-notes-group">
-          <div className="sources-notes-header">
-            <h4 className="sources-notes-title">
-              <StickyNote size="var(--icon-inline)" aria-hidden="true" />
-              <span>Project notes</span>
-            </h4>
-            <span className="sources-notes-count" aria-label={`${projectNotes.length} project notes`}>
-              {projectNotes.length}
-            </span>
-          </div>
-          <ul className="sources-notes-list" aria-label="Project notes list">
-            {projectNotes.map((item) => (
-              <li key={item.document_id} className="sources-notes-item">
-                <Link
-                  to="/documents/$documentId"
-                  params={{ documentId: item.document_id }}
-                  search={search?.project ? { project: search.project } : {}}
-                  className="sources-notes-link"
-                >
-                  <FileText size="var(--icon-inline)" aria-hidden="true" />
-                  <span className="sources-notes-doc-title">{item.document_title || 'Untitled note'}</span>
-                </Link>
-                {item.notes && <p className="sources-notes-excerpt">{item.notes}</p>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <div className="sources-notes-group">
-        <div className="sources-notes-header">
-          <h4 className="sources-notes-title">
-            <Link2 size="var(--icon-inline)" aria-hidden="true" />
-            <span>Related notes</span>
-          </h4>
-          <span className="sources-notes-count" aria-label={`${backlinks.length} related notes`}>
-            {backlinks.length}
-          </span>
-        </div>
-        <p className="sources-notes-description">
-          Other documents in this workspace linking to this document.
-        </p>
-
-        {backlinksQuery.isLoading ? (
-          <p className="small-muted">Loading related notes…</p>
-        ) : backlinks.length === 0 ? (
-          <div className="sources-notes-empty">
-            <p className="small-muted">No other documents link here yet.</p>
-            <p className="small-muted">
-              Type <kbd className="backlink-kbd">[[</kbd> in any document to link here.
-            </p>
-          </div>
-        ) : (
-          <ul className="sources-notes-list" aria-label="List of linking documents">
-            {backlinks.map((link) => (
-              <li key={link.document_id} className="sources-notes-item">
-                <Link
-                  to="/documents/$documentId"
-                  params={{ documentId: link.document_id }}
-                  className="sources-notes-link"
-                >
-                  <FileText size="var(--icon-inline)" aria-hidden="true" />
-                  <span className="sources-notes-doc-title">{link.title || 'Untitled document'}</span>
-                  {link.path && <span className="sources-notes-path">{link.path}</span>}
-                </Link>
-                {link.search_snippet && (
-                  <div className="sources-notes-snippet" title={link.search_snippet}>
-                    {link.search_snippet}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <LinkedDocuments title="Project sources" rows={sources} project={search?.project} />
+      <LinkedDocuments title="Project notes" rows={notes} project={search?.project} />
+      <LinkedDocuments
+        title="Linked from"
+        info="Documents that link to this one. Type [[ in a document to add a link."
+        rows={backlinks}
+      />
     </section>
+  )
+}
+
+function LinkedDocuments({
+  title,
+  info,
+  rows,
+  project,
+}: {
+  title: string
+  info?: string
+  rows: Row[]
+  project?: string
+}) {
+  if (rows.length === 0) return null
+  return (
+    <div>
+      <div className="inspector-section-title">
+        <h3>{title}</h3>
+        {info && <InfoTip label={`About ${title.toLowerCase()}`}>{info}</InfoTip>}
+      </div>
+      <ul className="sources-notes-list" aria-label={title}>
+        {rows.map((row) => (
+          <li key={row.id}>
+            <Link
+              to="/documents/$documentId"
+              params={{ documentId: row.id }}
+              search={project ? { project } : {}}
+              className="sources-notes-link"
+            >
+              <span className="sources-notes-doc-title">{row.title}</span>
+              {row.text && <span className="sources-notes-excerpt">{row.text}</span>}
+              {row.detail && <span className="sources-notes-excerpt">{row.detail}</span>}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

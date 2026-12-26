@@ -16,7 +16,7 @@ export function CsvPreview({ content }: { content: string }) {
         <StateMessage
           kind="empty"
           title="This table is empty"
-          description="Switch to Edit and type the column names on the first line, separated by commas."
+          description="In Edit, type the column names on the first line, with a comma between them."
         />
       </div>
     )
@@ -49,14 +49,11 @@ export function CsvPreview({ content }: { content: string }) {
           </tbody>
         </table>
       </section>
-      <p className="csv-summary">
-        {body.length} {body.length === 1 ? 'row' : 'rows'}
-        {body.length > shown && (
-          <button type="button" className="secondary-action" onClick={() => setShown(shown + PAGE)}>
-            Show more
-          </button>
-        )}
-      </p>
+      {body.length > shown && (
+        <button type="button" className="secondary-action csv-more" onClick={() => setShown(shown + PAGE)}>
+          Show more rows
+        </button>
+      )}
     </div>
   )
 }

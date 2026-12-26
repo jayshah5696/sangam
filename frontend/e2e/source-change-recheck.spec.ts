@@ -144,7 +144,7 @@ Safety margins were maintained across all cycles.
     await page.goto(`/documents/${draftDoc.document_id}`)
     const initialNoticeAlert = page.getByRole('alert', { name: 'Source changed alert' })
     await expect(initialNoticeAlert).toBeVisible()
-    await expect(initialNoticeAlert).toContainText('The source behind this paragraph has changed.')
+    await expect(initialNoticeAlert).toContainText('A source this document cites has changed.')
     await expect(initialNoticeAlert).toContainText('Cold Storage Protocol')
 
     if (testInfo.project.name === 'chromium-desktop') {
@@ -156,7 +156,7 @@ Safety margins were maintained across all cycles.
     }
 
     const compareBtn = initialNoticeAlert.getByRole('button', {
-      name: 'Compare the old passage with the new one',
+      name: 'Compare versions',
     })
     await compareBtn.click()
 
@@ -164,13 +164,8 @@ Safety margins were maintained across all cycles.
     await expect(modal).toBeVisible()
     await expect(modal).toContainText('Compare source versions: Cold Storage Protocol')
     await expect(modal).toContainText('Storage baseline maintained above 80%')
-    await expect(modal).toContainText(
-      'Detecting a newer source revision is deterministic. Deciding whether the change invalidates a claim requires judgment and remains a suggestion.',
-    )
     await expect(modal).toContainText('Cold storage efficiency reached 84%')
-    await expect(modal).toContainText(
-      'The original passage was removed or significantly rewritten in the current head revision.',
-    )
+    await expect(modal).toContainText('The passage was removed or rewritten in the current version.')
 
     if (testInfo.project.name === 'chromium-desktop') {
       for (const theme of ['river', 'midnight', 'parchment', 'cobalt'] as const) {
@@ -180,36 +175,35 @@ Safety margins were maintained across all cycles.
       await setTheme(page, 'river')
     }
 
-    const keepBtn = modal.getByRole('button', { name: 'Keep original pinned reference' })
+    const keepBtn = modal.getByRole('button', { name: 'Keep the cited version' })
     await keepBtn.click()
     await expect(modal).toHaveCount(0)
 
     await compareBtn.click()
     await expect(modal).toBeVisible()
-    const reviseBtn = modal.getByRole('button', { name: 'Revise conclusion' })
+    const reviseBtn = modal.getByRole('button', { name: 'Edit the claim' })
     await reviseBtn.click()
     await expect(modal).toHaveCount(0)
 
     await page.goto(`/projects?project=${project.project_id}`)
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Thermal Stability Investigation')
 
-    const sourceCard = page.locator('.project-doc-row', {
+    const sourceCard = page.locator('.project-document', {
       hasText: 'Cold Storage Protocol',
     })
     await expect(sourceCard).toBeVisible()
     await expect(sourceCard).toContainText('Source updated')
-    await expect(sourceCard).toContainText('Which conclusions in this project depend on this paper? (1)')
+    await expect(sourceCard).toContainText('1 claim uses this source')
 
     const toggleDependencies = sourceCard.getByRole('button', {
-      name: /Which conclusions in this project depend on this paper\?/,
+      name: '1 claim uses this source',
     })
-    const conclusionCard = sourceCard.locator('.dependent-conclusion-card')
+    const conclusionCard = sourceCard.locator('.project-claim')
     if (!(await conclusionCard.isVisible())) {
       await toggleDependencies.click()
     }
     await expect(conclusionCard).toBeVisible()
     await expect(conclusionCard).toContainText('Storage baseline maintained above 80%')
-    await expect(conclusionCard).toContainText('Needs rechecking · Source updated')
 
     if (testInfo.project.name === 'chromium-desktop') {
       for (const theme of ['river', 'midnight', 'parchment', 'cobalt'] as const) {
@@ -220,7 +214,7 @@ Safety margins were maintained across all cycles.
     }
 
     const projectCompareBtn = conclusionCard.getByRole('button', {
-      name: 'Compare old and new evidence',
+      name: 'Compare versions',
     })
     await projectCompareBtn.click()
 
@@ -228,24 +222,24 @@ Safety margins were maintained across all cycles.
     await expect(projectModal).toBeVisible()
     await expect(projectModal).toContainText('Storage baseline maintained above 80%')
 
-    await projectModal.getByRole('button', { name: 'Keep original pinned reference' }).click()
+    await projectModal.getByRole('button', { name: 'Keep the cited version' }).click()
     await expect(projectModal).toHaveCount(0)
 
     const markReviewedBtn = sourceCard.getByRole('button', { name: 'Mark source reviewed' })
     await markReviewedBtn.click()
-    await expect(sourceCard.locator('.source-recheck-callout')).toHaveCount(0)
+    await expect(sourceCard.locator('.project-source-updated')).toHaveCount(0)
 
     await page.goto(`/documents/${draftDoc.document_id}`)
     const returnNoticeAlert = page.getByRole('alert', { name: 'Source changed alert' })
     await expect(returnNoticeAlert).toBeVisible()
     const draftCompareBtn = page.getByRole('button', {
-      name: 'Compare the old passage with the new one',
+      name: 'Compare versions',
     })
     await draftCompareBtn.click()
 
     const draftModal = page.getByRole('dialog', { name: 'Compare source versions' })
     await expect(draftModal).toBeVisible()
-    const updateBtn = draftModal.getByRole('button', { name: 'Update to current head revision' })
+    const updateBtn = draftModal.getByRole('button', { name: 'Cite the current version' })
     await expect(updateBtn).toBeEnabled()
     await updateBtn.click()
     await expect(draftModal).toHaveCount(0)

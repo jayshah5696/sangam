@@ -31,7 +31,7 @@ describe('snippetParts', () => {
 describe('match labels', () => {
   it('names the heading and line for document text', () => {
     const match = { ...base, heading: 'Hardware requirements', line: 7 }
-    expect(matchLocationLabel(match)).toBe('Hardware requirements · line 7')
+    expect(matchLocationLabel(match)).toBe('Hardware requirements, line 7')
     expect(matchSourceLabel(match)).toBe('Matched in document text')
   })
 

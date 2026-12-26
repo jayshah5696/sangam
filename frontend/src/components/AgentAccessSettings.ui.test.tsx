@@ -34,6 +34,7 @@ const emptySummary = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a href="/activity">{children}</a>,
+  useNavigate: () => vi.fn(),
 }))
 
 vi.mock('../api', () => ({
@@ -63,21 +64,31 @@ function renderSettings() {
   )
 }
 
+function openCreateDialog() {
+  fireEvent.click(screen.getByRole('button', { name: 'Create access token' }))
+}
+
 describe('AgentAccessSettings', () => {
   it('starts with an expiring, path-scoped read-only token', () => {
     renderSettings()
+    openCreateDialog()
 
-    expect(screen.getByRole('button', { name: /Read only/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Read only' }).getAttribute('aria-pressed')).toBe('true')
     // SAFETY: role checkbox renders as an HTMLInputElement in jsdom
-    expect((screen.getByRole('checkbox', { name: 'read' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Read', hidden: true }) as HTMLInputElement).checked).toBe(
+      true,
+    )
     // SAFETY: role checkbox renders as an HTMLInputElement in jsdom
-    expect((screen.getByRole('checkbox', { name: 'search' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Search', hidden: true }) as HTMLInputElement).checked).toBe(
+      true,
+    )
     // SAFETY: role checkbox renders as an HTMLInputElement in jsdom
-    expect((screen.getByRole('checkbox', { name: 'create' }) as HTMLInputElement).checked).toBe(false)
-    expect(screen.getByText('read: /agents/**')).not.toBeNull()
-    expect(screen.getByText('search: /agents/**')).not.toBeNull()
+    expect((screen.getByRole('checkbox', { name: 'Create', hidden: true }) as HTMLInputElement).checked).toBe(
+      false,
+    )
+    expect(screen.getByText('Read and search in agents')).not.toBeNull()
     // SAFETY: expiration input renders as an HTMLInputElement in jsdom
-    expect((screen.getByLabelText(/Expiration/) as HTMLInputElement).value).not.toBe('')
+    expect((screen.getByLabelText('Expires') as HTMLInputElement).value).not.toBe('')
   })
 
   it('edits active token authority without exposing or rotating the secret', async () => {
@@ -102,7 +113,7 @@ describe('AgentAccessSettings', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     const dialog = document.querySelector<HTMLDialogElement>('[aria-label="Edit Research workspace"]')
     expect(dialog).not.toBeNull()
-    expect(screen.getByText('Edit token details')).not.toBeNull()
+    expect(screen.getByText('Edit access token')).not.toBeNull()
     fireEvent.change(dialog!.querySelector<HTMLInputElement>('input[required]')!, {
       target: { value: 'Incident reviewer' },
     })
@@ -124,19 +135,21 @@ describe('AgentAccessSettings', () => {
 
   it('explains and focuses high-impact confirmation before issuing', async () => {
     renderSettings()
+    openCreateDialog()
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'publish' }))
-    expect(screen.getByRole('alert').textContent).toContain('Publish can expose document content')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Publish', hidden: true }))
+    expect(screen.getByRole('alert').textContent).toContain('Publish can make documents public')
 
     // SAFETY: button element is an HTMLButtonElement
-    const issue = screen.getByRole('button', { name: 'Issue token' }) as HTMLButtonElement
+    const issue = screen.getByRole('dialog').querySelector('.primary-button') as HTMLButtonElement
     expect(issue.disabled).toBe(false)
     fireEvent.click(issue)
+    expect(api.issueAgentToken).not.toHaveBeenCalled()
 
     const confirmation = screen.getByRole('checkbox', {
-      name: 'I understand and intend to grant these high-impact capabilities.',
+      name: 'Allow this',
     })
-    expect(screen.getByText('Confirm the high-impact capabilities before issuing this token.')).not.toBeNull()
+    expect(screen.getByText('Confirm this access before you continue.')).not.toBeNull()
     await waitFor(() => expect(document.activeElement).toBe(confirmation))
 
     fireEvent.click(confirmation)
@@ -166,20 +179,20 @@ describe('AgentAccessSettings', () => {
     })
     renderSettings()
 
-    const renewBtn = await screen.findByRole('button', { name: /Renew token/ })
+    const renewBtn = await screen.findByRole('button', { name: 'Renew' })
     expect(renewBtn).not.toBeNull()
     fireEvent.click(renewBtn)
 
     const dialog = document.querySelector<HTMLDialogElement>('[aria-label="Renew Research runner"]')
     expect(dialog).not.toBeNull()
-    expect(screen.getByText('Renew agent token')).not.toBeNull()
-    expect(screen.getByText(/No runner updates required/)).not.toBeNull()
+    expect(screen.getByText('Renew access token')).not.toBeNull()
+    expect(screen.getByText(/keeps using the same token/)).not.toBeNull()
 
-    const saveBtn = dialog!.querySelector<HTMLButtonElement>('.agent-token-edit-actions button')
+    const saveBtn = dialog!.querySelector<HTMLButtonElement>('.primary-button')
     expect(saveBtn?.textContent).toBe('Renew token')
 
-    const thirtyDaysBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('.preset-pill')).find(
-      (btn) => btn.textContent?.includes('+30 Days'),
+    const thirtyDaysBtn = Array.from(dialog!.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('In 30 days'),
     )
     expect(thirtyDaysBtn).not.toBeUndefined()
     fireEvent.click(thirtyDaysBtn!)
@@ -236,26 +249,23 @@ describe('AgentAccessSettings', () => {
 
     renderSettings()
 
-    expect(await screen.findByText(/Research runner/)).not.toBeNull()
+    expect((await screen.findAllByText(/Research runner/)).length).toBe(2)
 
-    const toggleBtn = screen.getByRole('button', { name: /Inactive & rotated tokens \(1\)/ })
-    expect(toggleBtn).not.toBeNull()
+    fireEvent.click(screen.getByText('Revoked tokens'))
+    expect(document.getElementById('agt_old')?.textContent).toContain('Revoked')
 
-    fireEvent.click(toggleBtn)
-    expect(screen.getByText(/Rotated predecessor/)).not.toBeNull()
-
-    const rotateBtn = screen.getByRole('button', { name: /Rotate key…/ })
-    fireEvent.click(rotateBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Research runner' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rotate token' }))
 
     const rotateDialog = document.querySelector<HTMLDialogElement>(
-      '[aria-label="Rotate secret for Research runner"]',
+      '[aria-label="Rotate token for Research runner"]',
     )
     expect(rotateDialog).not.toBeNull()
-    expect(screen.getByText('Rotate secret key')).not.toBeNull()
-    expect(screen.getByText(/Immediate runner disruption warning/)).not.toBeNull()
+    expect(screen.getByText('Rotate access token')).not.toBeNull()
+    expect(screen.getByText(/The current token stops working at once/)).not.toBeNull()
 
-    const confirmBtn = rotateDialog!.querySelector<HTMLButtonElement>('.agent-token-rotate-actions .danger')
-    expect(confirmBtn?.textContent).toContain('Revoke old key & generate new')
+    const confirmBtn = rotateDialog!.querySelector<HTMLButtonElement>('.danger-action')
+    expect(confirmBtn?.textContent).toContain('Rotate token')
     fireEvent.click(confirmBtn!)
 
     await waitFor(() => expect(api.rotateAgentToken).toHaveBeenCalledWith('agt_active'))

@@ -45,8 +45,8 @@ export function RevisionComparison({
   )
 
   return (
-    <div className="revision-merge-view" aria-label="Revision comparison">
-      <Suspense fallback={<p className="revision-diff-loading">Preparing revision comparison…</p>}>
+    <div className="revision-merge-view" aria-label="Version comparison">
+      <Suspense fallback={<p className="revision-diff-loading">Preparing comparison…</p>}>
         <PierreRevisionDiff oldFile={oldFile} newFile={newFile} options={options} />
       </Suspense>
     </div>

@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import { Globe2 } from 'lucide-react'
 import { api, type Document } from '../../api'
 import { useDocumentSessions } from '../../documentSessions'
 import { publicationStatus } from '../../publicationStatus'
@@ -8,7 +7,7 @@ import { queryKeys } from '../../queryKeys'
 
 /**
  * Shows near the title whether readers see this draft. When the saved draft has
- * moved past the published revision, the badge opens that exact comparison.
+ * moved past the published version, the button opens that exact comparison.
  */
 export function PublicationStatusBadge({ document }: { document: Document }) {
   const sessions = useDocumentSessions()
@@ -27,10 +26,9 @@ export function PublicationStatusBadge({ document }: { document: Document }) {
       <button
         type="button"
         className="publication-status current"
-        title="Readers see this saved revision"
         onClick={() => openInspector('properties')}
       >
-        <Globe2 size="var(--icon-detail)" aria-hidden="true" /> Published
+        Published
       </button>
     )
   }
@@ -38,7 +36,6 @@ export function PublicationStatusBadge({ document }: { document: Document }) {
     <button
       type="button"
       className="publication-status behind"
-      title="Compare the published revision with the saved draft"
       onClick={() => {
         sessions.updateSession(document.document_id, {
           compareFrom: status.publishedRevisionId,
@@ -47,7 +44,7 @@ export function PublicationStatusBadge({ document }: { document: Document }) {
         openInspector('history')
       }}
     >
-      <Globe2 size="var(--icon-detail)" aria-hidden="true" /> Published version differs
+      Unpublished changes
     </button>
   )
 }

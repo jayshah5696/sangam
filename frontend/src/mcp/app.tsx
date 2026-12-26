@@ -144,7 +144,7 @@ function DocumentApp() {
         setSharedConflict(true)
       }
       throw new AppActionError(
-        parsed.success ? parsed.data.error.message : 'The operation failed. Your local edits are preserved.',
+        parsed.success ? parsed.data.error.message : 'The operation failed. Your edits are kept.',
         parsed.success ? parsed.data.error.code : 'unknown',
       )
     }
@@ -205,7 +205,7 @@ function DocumentApp() {
     if (!state || !state.can_update || content.current === (state.draft ?? state.document.content)) return
     if (checkpointBlocked.current)
       throw new Error(
-        'This workspace changed in another view. Your local edits are preserved. Resolve the shared draft before backing up or saving.',
+        'This draft changed in another view. Your edits here are kept. Resolve the shared draft before saving.',
       )
     await action({
       type: 'checkpoint',
@@ -255,7 +255,7 @@ function DocumentApp() {
         })
       } catch (failure) {
         const message =
-          failure instanceof Error ? failure.message : 'The operation failed. Your local edits are preserved.'
+          failure instanceof Error ? failure.message : 'The operation failed. Your edits are kept.'
         setFailures((previous) => ({
           ...(source === 'save' ? withoutFailure(previous, 'action') : previous),
           [source]: { message, retry: operation },
@@ -285,9 +285,9 @@ function DocumentApp() {
     if (unsavedCreation.current)
       throw new Error('Finish or discard the new document before reopening the App.')
     if (unsavedMessage.current)
-      throw new Error('Send, retry, or discard your assistant message before reopening the App.')
+      throw new Error('Send, retry, or discard your message before reopening the App.')
     if (unsavedReview.current)
-      throw new Error('Finish or discard your proposal review edits before reopening the App.')
+      throw new Error('Finish or discard your changes to the suggested edit before reopening the App.')
     if (unsavedPdfNote.current) throw new Error('Save or discard the page note before reopening the App.')
     flushSync(() => setNavigating(true))
     try {
@@ -319,7 +319,9 @@ function DocumentApp() {
       }
       if (observedWorkspace === next.workspace_id) return
       if (state && content.current !== (state.draft ?? state.document.content))
-        throw new Error('Local edits are waiting for backup. Finish or discard them before navigating.')
+        throw new Error(
+          'Your latest edits are not in the draft yet. Finish or discard them before changing documents.',
+        )
       apply(next, true)
     }, 'host')
   })
@@ -395,13 +397,13 @@ function DocumentApp() {
     if (unsavedCreation.current)
       throw new Error('Finish or discard the new document before changing documents.')
     if (unsavedMessage.current)
-      throw new Error('Send, retry, or discard your assistant message before changing documents.')
+      throw new Error('Send, retry, or discard your message before changing documents.')
     if (unsavedReview.current)
-      throw new Error('Finish or discard your proposal review edits before changing documents.')
+      throw new Error('Finish or discard your changes to the suggested edit before changing documents.')
     if (unsavedPdfNote.current) throw new Error('Save or discard the page note before changing documents.')
     if (saveAttempt.current)
       throw new Error(
-        'Resolve the pending Save before switching or closing documents. Retry the Save or explicitly discard the draft.',
+        'The last save is not confirmed. Retry it or discard the draft before changing documents.',
       )
     flushSync(() => setNavigating(true))
     try {
@@ -413,7 +415,7 @@ function DocumentApp() {
       for (let attempt = 0; !isBackedUp(); attempt += 1) {
         if (attempt === maxDrainCheckpoints)
           throw new Error(
-            'Your latest edits could not be backed up, so this document stays open. Copy them or discard the draft, then try again.',
+            'Your latest edits could not be added to the draft, so this document stays open. Copy them or discard the draft, then try again.',
           )
         await checkpoint()
       }
@@ -470,9 +472,9 @@ function DocumentApp() {
   }
 
   function requireResolvedPanel() {
-    if (unsavedReview.current) throw new Error('Finish or discard the proposal review edits first.')
+    if (unsavedReview.current) throw new Error('Finish or discard your changes to the suggested edit first.')
     if (unsavedCreation.current) throw new Error('Finish or discard the new document first.')
-    if (unsavedMessage.current) throw new Error('Send, retry, or discard your assistant message first.')
+    if (unsavedMessage.current) throw new Error('Send, retry, or discard your message first.')
     if (unsavedPdfNote.current) throw new Error('Save or discard the page note first.')
   }
 
@@ -532,16 +534,22 @@ function DocumentApp() {
   if (!workspace)
     return (
       <main className="mcp-app">
-        <StateMessage
-          kind={failure ? 'error' : 'loading'}
-          title={failure?.message ?? 'Opening document workspace'}
-        />
+        <StateMessage kind={failure ? 'error' : 'loading'} title={failure?.message ?? 'Opening document'} />
       </main>
     )
   const backedUp = text === (workspace.draft ?? workspace.document.content)
   const dirty = workspace.draft !== null || !backedUp
   const controlsDisabled = busy || navigating
   const draftControlsVisible = panel.kind === 'editor' || panel.kind === 'review'
+  const publicationVisible = workspace.document.content_type === 'text/html' && htmlView === 'publication'
+  const saveIsPrimary = panel.kind === 'editor' && !publicationVisible
+  let documentStatus = ''
+  if (navigating) documentStatus = 'Opening document'
+  else if (workspace.document.content_type !== 'application/pdf') {
+    if (!workspace.can_update) documentStatus = 'Read only'
+    else if (!backedUp) documentStatus = 'Saving draft'
+    else if (dirty) documentStatus = 'Draft saved'
+  }
 
   return (
     <main className="mcp-app">
@@ -568,7 +576,7 @@ function DocumentApp() {
             />
           </label>
           <button
-            className="primary-button"
+            className="secondary-action"
             disabled={controlsDisabled || !query.trim()}
             type="button"
             onClick={() => {
@@ -581,7 +589,6 @@ function DocumentApp() {
         {searchError && <StateMessage compact kind="error" title="Search failed" description={searchError} />}
         {searchResults && (
           <section aria-label="Workspace search results">
-            <p className="mcp-search-description">Results for {searchedQuery}</p>
             {searchResults.items.length === 0 ? (
               <StateMessage compact kind="empty" title="No documents found" />
             ) : (
@@ -714,7 +721,7 @@ function DocumentApp() {
           compact
           kind="error"
           title="Some open documents are unavailable"
-          description="This connection cannot currently read every document. Their drafts remain stored."
+          description="This connection cannot read them. Their drafts are kept."
         />
       )}
       <div
@@ -728,9 +735,16 @@ function DocumentApp() {
         >
           <div className="mcp-document-identity">
             <h1 title={workspace.document.title}>{workspace.document.title}</h1>
-            <p className="mcp-path" title={workspace.document.path ?? 'Saved draft'}>
-              {workspace.document.path ?? 'Saved draft'}
-            </p>
+            <div className="mcp-document-details">
+              {workspace.document.path && (
+                <p className="mcp-path" title={workspace.document.path}>
+                  {workspace.document.path}
+                </p>
+              )}
+              <span className="mcp-status" role="status" hidden={!draftControlsVisible}>
+                {documentStatus}
+              </span>
+            </div>
           </div>
           <div className="mcp-controls">
             <button
@@ -797,7 +811,7 @@ function DocumentApp() {
                   })
                 }}
               >
-                Review proposals
+                Suggested edits
               </button>
             )}
             <button
@@ -816,7 +830,7 @@ function DocumentApp() {
             </button>
             {workspace.document.content_type !== 'application/pdf' && (
               <button
-                className="primary-button"
+                className={saveIsPrimary ? 'primary-button' : 'secondary-action'}
                 disabled={controlsDisabled || !draftControlsVisible || !dirty || !workspace.can_update}
                 onClick={() => {
                   void enqueue(save, 'save')
@@ -827,27 +841,12 @@ function DocumentApp() {
             )}
           </div>
         </header>
-        <div className="mcp-status" role="status" hidden={!draftControlsVisible}>
-          {navigating
-            ? 'Changing view'
-            : workspace.document.content_type === 'application/pdf'
-              ? 'PDF source is immutable'
-              : !workspace.can_update
-                ? 'Read-only connection'
-                : !backedUp
-                  ? 'Backup pending'
-                  : dirty
-                    ? 'Draft backed up'
-                    : 'All changes saved'}
-        </div>
         {failure && (
           <StateMessage
             compact
             kind="error"
             title={
-              failureSource === 'action' || failureSource === 'save'
-                ? 'Action needs attention'
-                : 'Background sync needs attention'
+              failureSource === 'action' || failureSource === 'save' ? 'Action failed' : 'Could not refresh'
             }
             description={failure.message}
             action={
@@ -866,9 +865,9 @@ function DocumentApp() {
         {workspace.conflict && (
           <section className="mcp-conflict">
             <strong>Saved document changed</strong>
-            <p>Your draft is preserved. Compare it with the current saved revision before continuing.</p>
+            <p>Your draft is kept. Compare it with the saved version before you save.</p>
             <details>
-              <summary>Compare with saved document</summary>
+              <summary>Show saved version</summary>
               <pre>{workspace.document.content}</pre>
             </details>
           </section>
@@ -878,10 +877,10 @@ function DocumentApp() {
             compact
             kind="error"
             title="Shared draft changed"
-            description="Your local edits are preserved. Copy them if needed, then resolve the shared draft to load the other view's checkpoint."
+            description="Your edits here are kept. Copy what you need, then resolve the shared draft to load the changes from the other view."
           />
         )}
-        <div className={`mcp-document-body${workspace.comparison ? ' mcp-with-comparison' : ''}`}>
+        <div className="mcp-document-body">
           {panel.kind === 'creation' && (
             <NewDocument
               key={`${workspace.workspace_id}-${panel.creationKey}`}
@@ -963,7 +962,7 @@ function DocumentApp() {
                       aria-pressed={htmlView === 'publication'}
                       onClick={() => setHtmlView('publication')}
                     >
-                      Publication
+                      Publish
                     </button>
                   )}
                 </div>
@@ -1042,7 +1041,7 @@ function DocumentApp() {
                 <p className="mcp-path" title={workspace.comparison.document.path ?? ''}>
                   {workspace.comparison.document.path}
                 </p>
-                <p>{workspace.comparison.draft === null ? 'Saved revision' : 'Draft checkpoint'}</p>
+                {workspace.comparison.draft !== null && <p>Unsaved draft</p>}
                 {workspace.comparison.document.content_type === 'application/pdf' &&
                 workspace.comparison.location.kind === 'pdf' ? (
                   <PdfPane
@@ -1098,7 +1097,7 @@ function DocumentApp() {
               <div className="mcp-controls">
                 <span>
                   {sharedConflict
-                    ? 'Replace local edits with the shared checkpoint?'
+                    ? 'Replace your edits with the shared draft?'
                     : 'Discard these unsaved edits?'}
                 </span>
                 <button

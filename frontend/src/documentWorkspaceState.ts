@@ -7,12 +7,12 @@ export function initialDocumentMode(document: Document, preferredMode: EditorMod
 
 export function saveLabel(state: SaveState, materialized: boolean): string {
   if (state === 'saved') return materialized ? 'Saved' : 'Saved draft'
-  if (state === 'offline') return materialized ? 'Offline · unsaved' : 'Offline · draft saved locally'
   return {
     dirty: 'Unsaved changes',
     saving: 'Saving…',
-    conflict: 'Conflict needs review',
-    failed: 'Save failed',
+    offline: 'Offline',
+    conflict: 'Not saved',
+    failed: 'Not saved',
   }[state]
 }
 

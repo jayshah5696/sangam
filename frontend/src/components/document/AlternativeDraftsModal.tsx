@@ -1,10 +1,8 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeftRight, Check, ChevronDown, ChevronUp, ExternalLink, GitFork, Trash2 } from 'lucide-react'
 import { api, type Document } from '../../api'
 import { useAlternativeCandidates, type AlternativeCandidate } from '../../alternativeDrafts'
-import { shortRevision } from '../../evidenceCitation'
 import { RevisionMergeView } from '../RevisionMergeView'
 import { ModalDialog } from '../ui/ModalDialog'
 import { StateMessage } from '../ui/StateMessage'
@@ -40,9 +38,7 @@ export function AlternativeDraftsModal({
     setCreateError(null)
     try {
       const note = newConclusionNote.trim()
-      const candidateTitle = note
-        ? `${document.title} (${note})`
-        : `${document.title} (Alternative Conclusion)`
+      const candidateTitle = note ? `${document.title} (${note})` : `${document.title} (Alternative)`
 
       const created = await api.createDocument(
         candidateTitle,
@@ -86,89 +82,66 @@ export function AlternativeDraftsModal({
   if (!open) return null
 
   return (
-    <ModalDialog
-      onClose={onClose}
-      title="Explore alternative conclusions"
-      className="alternative-drafts-modal"
-    >
+    <ModalDialog onClose={onClose} title="Alternative drafts" className="alternative-drafts-modal">
       <div className="alternative-drafts-content">
-        <p className="alternative-drafts-lead">
-          Branch into a separate candidate draft using the same sources. Compare assumptions and arguments
-          side by side, then bring selected changes back to the original draft.
-        </p>
-
         {createError && (
-          <StateMessage compact kind="error" title="Candidate operation failed" description={createError} />
-        )}
-
-        {appliedSuccess && (
           <StateMessage
             compact
-            kind="success"
-            title="Changes applied to original draft"
-            description="The original document has been updated with the candidate conclusion as a new revision."
+            kind="error"
+            title="The alternative draft was not saved"
+            description={createError}
           />
         )}
 
+        {appliedSuccess && <StateMessage compact kind="success" title="Original document updated" />}
+
         <form className="alternative-drafts-create-form" onSubmit={handleCreateCandidate}>
+          <label htmlFor="alternative-draft-name">Draft name</label>
           <div className="candidate-input-wrap">
             <input
               type="text"
-              placeholder="Hypothesis or focus (e.g. 'Smaller model is sufficient with quant')..."
               value={newConclusionNote}
               onChange={(e) => setNewConclusionNote(e.target.value)}
-              aria-label="Alternative conclusion hypothesis"
+              id="alternative-draft-name"
               disabled={creating}
             />
-            <button
-              type="submit"
-              className="candidate-create-btn"
-              disabled={creating}
-              aria-label="Create candidate draft"
-            >
-              <GitFork size="var(--icon-detail)" />
-              <span>{creating ? 'Branching…' : 'Explore another conclusion'}</span>
+            <button type="submit" className="primary-button" disabled={creating}>
+              {creating ? 'Creating…' : 'Create draft'}
             </button>
           </div>
         </form>
 
-        <div className="alternative-candidates-section">
-          <header className="candidates-list-header">
-            <strong>Candidate drafts ({candidates.length})</strong>
-          </header>
-
-          {candidates.length === 0 ? (
-            <div className="candidates-empty-state">
-              <p>No alternative candidates created yet.</p>
-              <small>Click &ldquo;Explore another conclusion&rdquo; above to branch this draft.</small>
-            </div>
-          ) : (
-            <div className="candidates-list" role="feed" aria-label="Alternative candidate drafts">
-              {candidates.map((candidate) => (
-                <CandidateCard
-                  key={candidate.id}
-                  candidate={candidate}
-                  parentDocument={document}
-                  isComparing={comparingCandidateId === candidate.candidateDocumentId}
-                  isApplying={applyingCandidateId === candidate.candidateDocumentId}
-                  onToggleCompare={() =>
-                    setComparingCandidateId((prev) =>
-                      prev === candidate.candidateDocumentId ? null : candidate.candidateDocumentId,
-                    )
-                  }
-                  onApply={(content) => void handleApplyChanges(candidate, content)}
-                  onOpen={() => {
-                    onClose()
-                    void navigate({
-                      to: '/documents/$documentId',
-                      params: { documentId: candidate.candidateDocumentId },
-                    })
-                  }}
-                  onRemove={() => void removeCandidate(candidate.candidateDocumentId)}
-                />
-              ))}
-            </div>
-          )}
+        {candidates.length > 0 && (
+          <div role="feed" aria-label="Alternative drafts">
+            {candidates.map((candidate) => (
+              <CandidateCard
+                key={candidate.id}
+                candidate={candidate}
+                parentDocument={document}
+                isComparing={comparingCandidateId === candidate.candidateDocumentId}
+                isApplying={applyingCandidateId === candidate.candidateDocumentId}
+                onToggleCompare={() =>
+                  setComparingCandidateId((prev) =>
+                    prev === candidate.candidateDocumentId ? null : candidate.candidateDocumentId,
+                  )
+                }
+                onApply={(content) => void handleApplyChanges(candidate, content)}
+                onOpen={() => {
+                  onClose()
+                  void navigate({
+                    to: '/documents/$documentId',
+                    params: { documentId: candidate.candidateDocumentId },
+                  })
+                }}
+                onRemove={() => void removeCandidate(candidate.candidateDocumentId)}
+              />
+            ))}
+          </div>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="secondary-action" onClick={onClose}>
+            Close
+          </button>
         </div>
       </div>
     </ModalDialog>
@@ -203,55 +176,28 @@ function CandidateCard({
   const candidateDoc = candidateDocQuery.data
 
   return (
-    <article className="candidate-draft-card" aria-label={`Candidate ${candidate.title}`}>
+    <article className="candidate-draft-card" aria-label={candidate.title}>
       <header className="candidate-card-header">
-        <div className="candidate-meta">
-          <strong className="candidate-title">{candidate.title}</strong>
-          <div className="candidate-chips">
-            <span className="candidate-base-chip" title={`Branched from rev ${candidate.baseRevisionId}`}>
-              Base rev: {shortRevision(candidate.baseRevisionId)}
-            </span>
-            {candidate.conclusionNote && (
-              <span className="candidate-note-chip">{candidate.conclusionNote}</span>
-            )}
-          </div>
-        </div>
-
+        <strong className="candidate-title">{candidate.title}</strong>
         <div className="candidate-actions">
           <button
             type="button"
-            className="secondary-action button-sm"
+            className="secondary-action"
             onClick={onToggleCompare}
-            aria-label="Compare assumptions and arguments"
+            aria-expanded={isComparing}
           >
-            <ArrowLeftRight size="var(--icon-detail)" />
-            <span>{isComparing ? 'Hide diff' : 'Compare diff'}</span>
-            {isComparing ? (
-              <ChevronUp size="var(--icon-detail)" />
-            ) : (
-              <ChevronDown size="var(--icon-detail)" />
-            )}
+            {isComparing ? 'Hide comparison' : 'Compare'}
           </button>
-
+          <button type="button" className="secondary-action" onClick={onOpen}>
+            Open
+          </button>
           <button
             type="button"
-            className="secondary-action button-sm"
-            onClick={onOpen}
-            title="Open candidate in editor"
-            aria-label="Open candidate"
-          >
-            <ExternalLink size="var(--icon-detail)" />
-            <span>Open</span>
-          </button>
-
-          <button
-            type="button"
-            className="icon-button-sm"
+            className="quiet-action"
             onClick={onRemove}
-            title="Remove candidate from list"
-            aria-label="Discard candidate"
+            title="Remove from this list. The document stays in the workspace."
           >
-            <Trash2 size="var(--icon-detail)" />
+            Remove
           </button>
         </div>
       </header>
@@ -259,31 +205,27 @@ function CandidateCard({
       {isComparing && (
         <div className="candidate-compare-pane">
           {candidateDocQuery.isLoading ? (
-            <p className="candidate-loading-diff">Loading candidate document…</p>
+            <p className="candidate-loading-diff">Loading draft…</p>
+          ) : candidateDoc?.content === parentDocument.content ? (
+            <p className="candidate-loading-diff">This draft is the same as the original.</p>
           ) : candidateDoc ? (
             <>
-              <div className="candidate-diff-header">
-                <span className="diff-legend">
-                  Left: <strong>Original ({shortRevision(parentDocument.current_revision_id)})</strong>{' '}
-                  &middot; Right: <strong>Candidate conclusion</strong>
-                </span>
+              <div>
                 <button
                   type="button"
-                  className="candidate-apply-btn"
+                  className="secondary-action"
                   disabled={isApplying}
                   onClick={() => onApply(candidateDoc.content)}
-                  aria-label="Bring selected changes back to original"
                 >
-                  <Check size="var(--icon-detail)" />
-                  <span>{isApplying ? 'Applying…' : 'Bring changes to original'}</span>
+                  {isApplying ? 'Replacing…' : 'Replace original with this draft'}
                 </button>
               </div>
-              <div className="candidate-diff-wrap">
+              <div>
                 <RevisionMergeView original={parentDocument.content} modified={candidateDoc.content} />
               </div>
             </>
           ) : (
-            <p className="candidate-error-diff">Could not load candidate document.</p>
+            <p className="candidate-error-diff">The draft could not be loaded.</p>
           )}
         </div>
       )}

@@ -35,8 +35,7 @@ describe('CreatedFromChat', () => {
     )
 
     expect(screen.getByText('Document created')).toBeTruthy()
-    expect(screen.getByText(/“Created note”/)).toBeTruthy()
-    expect(screen.getByText(/doc-crea…5678/)).toBeTruthy()
+    expect(screen.getByText('Created note')).toBeTruthy()
     expect(state.navigate).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Open document' }))
     expect(state.navigate).toHaveBeenCalledWith({ href: '/documents/doc-created-12345678' })

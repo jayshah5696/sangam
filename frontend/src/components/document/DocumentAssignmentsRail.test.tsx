@@ -70,7 +70,7 @@ describe('DocumentAssignmentsRail', () => {
     updated_at: '2026-10-06T10:00:45Z',
   }
 
-  it('renders workspace agent rail header and empty message when no assignments', async () => {
+  it('offers the check when there are no assignments', async () => {
     vi.mocked(api.listDocumentAssignments).mockResolvedValue([])
 
     render(
@@ -79,7 +79,7 @@ describe('DocumentAssignmentsRail', () => {
       </QueryClientProvider>,
     )
 
-    expect(screen.getByText('Workspace agent')).toBeDefined()
+    expect(screen.getByText('Agent review')).toBeDefined()
     expect(screen.getByText('Check claims')).toBeDefined()
   })
 
@@ -124,7 +124,8 @@ describe('DocumentAssignmentsRail', () => {
     expect(screen.getByText('comparison.md')).toBeDefined()
     expect(screen.getByText('benchmark-results.csv')).toBeDefined()
     expect(screen.getByText('Pause')).toBeDefined()
-    expect(screen.getByText('Steer')).toBeDefined()
-    expect(screen.getByText('Stop')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Review actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Add guidance' })).toBeDefined()
+    expect(screen.getByRole('menuitem', { name: 'Stop' })).toBeDefined()
   })
 })

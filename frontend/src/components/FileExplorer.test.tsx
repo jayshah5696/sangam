@@ -7,10 +7,6 @@ import { FileExplorerPanel } from './FileExplorer'
 
 type MockFileTreeOptions = {
   unsafeCSS?: string
-  renderRowDecoration?: (context: {
-    item: { kind: 'directory'; name: string; path: string }
-    row: Record<string, never>
-  }) => { text: string; title?: string } | null
   dragAndDrop?: {
     canDrag: (paths: readonly string[]) => boolean
   }
@@ -30,13 +26,12 @@ const state = vi.hoisted(() => {
   const documents: DocumentSummary[] = []
   const folders: Folder[] = []
   const mutationOptions: Array<{ onSuccess?: (value: DocumentSummary) => Promise<void> }> = []
-  const decorations: Array<{ text: string; title?: string } | null> = []
   const useFileTreeOptions: MockFileTreeOptions[] = []
   return {
+    pathname: '/documents/draft-1',
     documents,
     folders,
     mutationOptions,
-    decorations,
     useFileTreeOptions,
     item,
     model: {
@@ -78,7 +73,11 @@ vi.mock('@tanstack/react-query', () => ({
   }),
 }))
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(async () => undefined) }))
+vi.mock('@tanstack/react-router', () => ({
+  useLocation: ({ select }: { select: (location: { pathname: string }) => boolean }) =>
+    select({ pathname: state.pathname }),
+  useNavigate: () => vi.fn(async () => undefined),
+}))
 
 vi.mock('@pierre/trees/react', () => ({
   FileTree: (props: { onKeyDown?: (e: React.KeyboardEvent) => void }) => (
@@ -86,14 +85,6 @@ vi.mock('@pierre/trees/react', () => ({
   ),
   useFileTree: (options: MockFileTreeOptions) => {
     state.useFileTreeOptions.push(options)
-    if (options.renderRowDecoration) {
-      state.decorations.push(
-        options.renderRowDecoration({
-          item: { kind: 'directory', name: 'projects', path: 'projects' },
-          row: {},
-        }),
-      )
-    }
     return { model: state.model }
   },
 }))
@@ -177,7 +168,6 @@ beforeEach(() => {
   state.documents = []
   state.folders = []
   state.mutationOptions = []
-  state.decorations = []
   state.useFileTreeOptions = []
   vi.clearAllMocks()
 })
@@ -185,17 +175,6 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('FileExplorerPanel', () => {
-  it('provides row decorations during the first Pierre render', () => {
-    state.folders = [folder]
-
-    render(<FileExplorerPanel />)
-
-    expect(state.decorations[0]).toEqual({
-      text: ' 3',
-      title: '3 documents',
-    })
-  })
-
   it('restores selection and keyboard focus by document ID after a draft rename', async () => {
     state.documents = [document]
     const view = render(<FileExplorerPanel />)
@@ -245,6 +224,25 @@ describe('FileExplorerPanel', () => {
     expect(options?.renaming?.canRename({ isFolder: false, path: 'projects/note.md' })).toBe(true)
     expect(options?.renaming?.canRename({ isFolder: false, path: 'projects/paper.pdf' })).toBe(true)
     expect(options?.dragAndDrop?.canDrag(['projects/paper.pdf'])).toBe(true)
+  })
+
+  it('selects the open document only while a document page is showing', () => {
+    state.documents = [document]
+    const view = render(<FileExplorerPanel />)
+    expect(state.item.select).toHaveBeenCalled()
+
+    state.model.getSelectedPaths.mockReturnValue(['Drafts/Old title'])
+    state.item.select.mockClear()
+    state.item.deselect.mockClear()
+    state.pathname = '/trash'
+    try {
+      view.rerender(<FileExplorerPanel />)
+      expect(state.item.deselect).toHaveBeenCalledOnce()
+      expect(state.item.select).not.toHaveBeenCalled()
+    } finally {
+      state.pathname = '/documents/draft-1'
+      state.model.getSelectedPaths.mockReturnValue([])
+    }
   })
 
   it('applies sort via prepareFileTreeInput on resetPaths, not on useFileTree options', () => {

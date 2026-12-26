@@ -3,6 +3,13 @@ import { floatingPosition, markdownSelectionCitation } from './pdfAnnotationUi'
 import { pageAtOffset } from './pdfGeometry'
 
 describe('floatingPosition', () => {
+  it('goes below the selection when above would cover the reader toolbar', () => {
+    const anchor = { left: 100, right: 200, top: 120, bottom: 140, width: 100 }
+    const size = { width: 80, height: 40 }
+    expect(floatingPosition(anchor, size, { width: 400, height: 800 }).top).toBe(72)
+    expect(floatingPosition(anchor, size, { width: 400, height: 800, top: 100 }).top).toBe(148)
+  })
+
   it('centers above the selection and clamps to the viewport', () => {
     expect(
       floatingPosition(

@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api'
 import { AssignmentStatus } from '../projects/ProjectAssignments'
 import { StateMessage } from '../ui/StateMessage'
-import { Bot, Play } from 'lucide-react'
 import { queryKeys } from '../../queryKeys'
 
 export function DocumentAssignmentsRail({ documentId }: { documentId: string }) {
@@ -42,18 +41,11 @@ export function DocumentAssignmentsRail({ documentId }: { documentId: string }) 
   const assignments = assignmentsQuery.data ?? []
 
   return (
-    <section className="document-assignments-rail" aria-label="Workspace agent reviews">
-      <header className="document-assignments-header">
-        <div className="document-assignments-title-group">
-          <Bot className="document-assignments-icon" aria-hidden="true" />
-          <h3 className="document-assignments-title">Workspace agent</h3>
-        </div>
+    <section className="document-assignments-rail" aria-label="Agent review">
+      <header className="inspector-section-title">
+        <h3>Agent review</h3>
         {!starting && (
-          <button
-            className="secondary-action document-assignments-start-btn"
-            onClick={() => setStarting(true)}
-          >
-            <Play className="document-assignments-btn-icon" aria-hidden="true" />
+          <button type="button" className="quiet-action" onClick={() => setStarting(true)}>
             Check claims
           </button>
         )}
@@ -68,7 +60,7 @@ export function DocumentAssignmentsRail({ documentId }: { documentId: string }) 
           }}
         >
           <input
-            aria-label="Agent assignment instructions"
+            aria-label="Instructions for the agent"
             className="project-modal-input"
             value={instructions}
             maxLength={4000}
@@ -93,15 +85,9 @@ export function DocumentAssignmentsRail({ documentId }: { documentId: string }) 
         <StateMessage
           compact
           kind="error"
-          title="Could not load assignments"
+          title="The agent reviews could not be loaded"
           description={assignmentsQuery.error.message}
         />
-      )}
-
-      {assignments.length === 0 && !starting && (
-        <p className="document-assignments-empty small-muted">
-          No agent reviews run for this document yet. Start an assignment to check claims against sources.
-        </p>
       )}
 
       {assignments.map((assignment) => (

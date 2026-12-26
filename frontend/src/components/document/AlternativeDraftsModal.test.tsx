@@ -101,12 +101,12 @@ describe('AlternativeDraftsModal', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders lead copy and empty candidates message', () => {
+  it('offers a new draft and no list when there are none', () => {
     render(<AlternativeDraftsModal document={mockParentDoc} open={true} onClose={vi.fn()} />)
 
-    expect(screen.getByText('Explore alternative conclusions')).toBeTruthy()
-    expect(screen.getByText(/Branch into a separate candidate draft/i)).toBeTruthy()
-    expect(screen.getByText('No alternative candidates created yet.')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Alternative drafts' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Create draft' })).toBeTruthy()
+    expect(screen.queryByRole('feed')).toBeNull()
   })
 
   it('creates an alternative candidate and registers it', async () => {
@@ -118,10 +118,10 @@ describe('AlternativeDraftsModal', () => {
 
     render(<AlternativeDraftsModal document={mockParentDoc} open={true} onClose={vi.fn()} />)
 
-    const input = screen.getByPlaceholderText(/Hypothesis or focus/i)
+    const input = screen.getByLabelText('Draft name')
     fireEvent.change(input, { target: { value: 'Exploring quant models' } })
 
-    const createBtn = screen.getByRole('button', { name: 'Create candidate draft' })
+    const createBtn = screen.getByRole('button', { name: 'Create draft' })
     fireEvent.click(createBtn)
 
     await waitFor(() => {
@@ -134,7 +134,6 @@ describe('AlternativeDraftsModal', () => {
     })
 
     expect(screen.getByText('Original Argument (Exploring quant models)')).toBeTruthy()
-    expect(screen.getByText('Exploring quant models')).toBeTruthy()
   })
 
   it('toggles diff comparison and applies candidate changes back to original draft', async () => {
@@ -165,14 +164,14 @@ describe('AlternativeDraftsModal', () => {
 
     expect(screen.getByText('Original Argument (Alternative)')).toBeTruthy()
 
-    const compareBtn = screen.getByRole('button', { name: 'Compare assumptions and arguments' })
+    const compareBtn = screen.getByRole('button', { name: 'Compare' })
     fireEvent.click(compareBtn)
 
     await waitFor(() => {
       expect(screen.getByTestId('mock-revision-merge-view')).toBeTruthy()
     })
 
-    const applyBtn = screen.getByRole('button', { name: 'Bring selected changes back to original' })
+    const applyBtn = screen.getByRole('button', { name: 'Replace original with this draft' })
     fireEvent.click(applyBtn)
 
     await waitFor(() => {

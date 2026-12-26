@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { z } from 'zod'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import type { TypographyOption } from '@openai/chatkit'
+import type { SurfaceColors, TypographyOption } from '@openai/chatkit'
+import { createPortal } from 'react-dom'
 import { ChatKit, useChatKit } from '@openai/chatkit-react'
-import { FileText, History, Plus, Square, X } from 'lucide-react'
+import { History, Plus, Square, X } from 'lucide-react'
 import {
   api,
   documentSchema,
@@ -24,12 +25,20 @@ import {
   type CitationDataPayload,
   type CitationTarget,
 } from '../citationNavigation'
-import { themeMode, uiFonts, useTheme } from '../theme'
+import {
+  activeCustomTheme,
+  baseThemeColors,
+  resolveCustomThemeColors,
+  themeMode,
+  themes,
+  uiFonts,
+  useTheme,
+} from '../theme'
 import { StateMessage } from './ui/StateMessage'
 import { useChatKitScript } from './useChatKitScript'
 import { ChatEffectTray, DurableEffectStatus } from './ChatEffectTray'
 import { ChatInstructions } from './ChatInstructions'
-import { shortId } from '../chatEffectCopy'
+import type { ResourceNames } from '../chatEffectCopy'
 import { appliedChatEffectQueryKeys, chatProposalQueryKeys } from '../chatInvalidation'
 import { queryKeys } from '../queryKeys'
 import { planScreenChange, type ScreenRequest, type ScreenState } from '../screenControl'
@@ -51,7 +60,6 @@ export {
   DurableEffectStatus,
   parsePublishConfirmation,
   PublishConfirmationCard,
-  shortId,
   type PublishConfirmationInput,
   type PublishConfirmationRequest,
 }
@@ -74,6 +82,7 @@ export function ChatPanel({
   initialThreadId,
   initialSourceMessageId,
   projectId,
+  toolbarContainer,
 }: {
   document?: Document | null
   selectedText?: string
@@ -86,6 +95,8 @@ export function ChatPanel({
   initialThreadId?: string
   initialSourceMessageId?: string
   projectId?: string
+  /** Where the page puts the chat controls. Null while the page is mounting it; omit to show them here. */
+  toolbarContainer?: HTMLElement | null
 }) {
   const activeDocument = document ?? null
   const activeSelectedText = selectedText ?? ''
@@ -188,7 +199,7 @@ export function ChatPanel({
     } catch {
       if (!isCurrent()) return
       setLoadingHistory(false)
-      setTrayError({ title: 'Effect history could not be loaded', retry: () => void loadHistory(reset) })
+      setTrayError({ title: 'Past changes could not be loaded', retry: () => void loadHistory(reset) })
     }
   }
 
@@ -210,7 +221,7 @@ export function ChatPanel({
     } catch {
       if (threadIdRef.current === threadId)
         setTrayError({
-          title: 'The failed effect could not be dismissed',
+          title: 'The failed change could not be dismissed',
           retry: () => void dismissEffect(effect),
         })
     } finally {
@@ -232,7 +243,7 @@ export function ChatPanel({
     } catch {
       if (isCurrent())
         setTrayError({
-          title: 'The failed effects could not be cleared',
+          title: 'The failed changes could not be dismissed',
           retry: () => void clearResolvedFailures(),
         })
     } finally {
@@ -309,6 +320,7 @@ export function ChatPanel({
     },
     [queryClient, reviews],
   )
+  const resourceNames = useResourceNames(reviewState.phase !== 'idle')
   const pendingPageRef = useRef<{ path: string; answering: boolean } | null>(null)
   /** Appearance changes at once. A page opens after the answer, because it may close this chat. */
   const controlScreen = useCallback(
@@ -426,7 +438,7 @@ export function ChatPanel({
       (configQuery.data?.available_models ?? []).map((model) => ({
         id: model.id,
         label: model.name,
-        description: `${model.connection_name} · ${model.protocol === 'openai_responses' ? 'Responses' : 'Chat Completions'} · ${model.compatibility}`,
+        description: model.connection_name,
         default: model.id === configQuery.data?.default_model,
       })),
     [configQuery.data],
@@ -438,6 +450,15 @@ export function ChatPanel({
     }),
     [preferences.uiFont],
   )
+  const chatSurface = useMemo(() => {
+    const custom = activeCustomTheme(preferences)
+    const base = themes.find((candidate) => candidate.id === preferences.theme)?.id ?? 'river'
+    const colors = custom ? resolveCustomThemeColors(custom) : baseThemeColors[base]
+    return {
+      background: compact ? colors.surface : colors.appBg,
+      foreground: compact ? colors.surfaceSoft : colors.surface,
+    }
+  }, [preferences, compact])
   const chatDensity = useMemo<'compact' | 'normal' | 'spacious'>(
     () =>
       preferences.uiDensity === 'compact'
@@ -467,108 +488,69 @@ export function ChatPanel({
   }
 
   const lastDocumentIdRef = useRef(activeDocument?.document_id ?? null)
-  const [contextSwitchEvent, setContextSwitchEvent] = useState<{
-    documentTitle: string
-    revisionId: string
-  } | null>(null)
+  const [switchedTo, setSwitchedTo] = useState<string | null>(null)
 
   useEffect(() => {
     const nextDocumentId = activeDocument?.document_id ?? null
     if (lastDocumentIdRef.current !== nextDocumentId) {
       lastDocumentIdRef.current = nextDocumentId
-      setContextSwitchEvent(
-        activeDocument
-          ? { documentTitle: activeDocument.title, revisionId: activeDocument.current_revision_id }
-          : null,
-      )
+      setSwitchedTo(activeDocument?.title ?? null)
     }
   }, [activeDocument])
 
+  const toolbar = (
+    <div className="chat-context-toolbar">
+      {!compact && activeDocument && <ChatContextBanner document={activeDocument} onClear={onClearContext} />}
+      <ChatInstructions
+        sourceMessageId={threadId === initialThreadId ? initialSourceMessageId : undefined}
+        projectId={projectId}
+        threadId={threadId}
+        override={instructionsOverride}
+        onOverrideChange={setInstructionsOverride}
+      />
+    </div>
+  )
+
   return (
     <div className={`chat-panel ${compact ? 'chat-panel-compact' : ''}`}>
-      <div className="chat-context-toolbar">
-        {!compact && (
-          <ChatContextBanner
-            document={activeDocument}
-            selectedText={activeSelectedText}
-            onClear={onClearContext}
-          />
-        )}
-        <ChatInstructions
-          sourceMessageId={threadId === initialThreadId ? initialSourceMessageId : undefined}
-          projectId={projectId}
-          threadId={threadId}
-          override={instructionsOverride}
-          onOverrideChange={setInstructionsOverride}
-        />
-      </div>
-      {initialPrompt && (
-        <StateMessage
-          compact
-          kind="empty"
-          title="Message draft"
-          description="Review the prepared message in the composer, then choose Send."
-        />
-      )}
-      {contextSwitchEvent && (
-        <div className="chat-context-switch-event" role="status" aria-live="polite">
-          <FileText size="var(--icon-inline)" />
-          <span>
-            Context switched to <strong>{contextSwitchEvent.documentTitle}</strong> (
-            <code>rev {shortId(contextSwitchEvent.revisionId)}</code>)
-          </span>
-        </div>
+      {toolbarContainer === undefined ? toolbar : toolbarContainer && createPortal(toolbar, toolbarContainer)}
+      {switchedTo && (
+        <p className="chat-note" role="status">
+          Now asking about {switchedTo}
+        </p>
       )}
       {configQuery.isLoading ? (
-        <StateMessage kind="loading" title="Preparing workspace chat" />
+        <StateMessage kind="loading" title="Loading chat" />
       ) : configQuery.isError || !configQuery.data ? (
         <StateMessage
           kind="error"
-          title="Chat configuration could not be loaded"
-          description="Check the Sangam server, then retry."
-          action={
-            <button className="secondary-action" onClick={() => void configQuery.refetch()}>
-              Retry
-            </button>
-          }
+          title="Chat could not be loaded"
+          action={<button onClick={() => void configQuery.refetch()}>Retry</button>}
         />
       ) : configQuery.data.transport_status !== 'ready' ? (
         <StateMessage
           kind="error"
-          title="ChatKit browser transport needs setup"
+          title="Chat needs setup on the server"
           description={configQuery.data.transport_message}
-          action={
-            <button className="secondary-action" onClick={() => void configQuery.refetch()}>
-              Check again
-            </button>
-          }
+          action={<button onClick={() => void configQuery.refetch()}>Check again</button>}
         />
       ) : (
         <>
-          {compact && (
-            <ChatCompactContext
-              document={activeDocument}
-              selectedText={activeSelectedText}
-              autonomyMode={configQuery.data.autonomy_mode}
+          {!configQuery.data.inference_enabled && (
+            <ChatUnavailable
+              config={configQuery.data}
+              onOpenSettings={() => void navigate({ href: '/settings?category=models' })}
             />
           )}
-          {!configQuery.data.inference_enabled && (
-            <div className={`chat-runtime-status status-${configQuery.data.status}`} role="status">
-              <strong>{configQuery.data.status.replace('_', ' ')}</strong>
-              <span>{configQuery.data.message}</span>
-            </div>
-          )}
           {configQuery.data.autonomy_mode === 'workspace' && (
-            <div className="chat-autonomy-banner" role="status">
-              <strong>YOLO · no approval prompts</strong>
-              <span>Every authorized effect runs immediately, including publication.</span>
-            </div>
+            <p className="chat-note chat-note-warning" role="status">
+              The AI can change and publish documents without asking.
+            </p>
           )}
           {configQuery.data.autonomy_mode === 'private' && (
-            <div className="chat-autonomy-banner private" role="status">
-              <strong>Private · asks before publishing</strong>
-              <span>Private changes run immediately. Anything readers would see waits for you.</span>
-            </div>
+            <p className="chat-note" role="status">
+              The AI can change private documents without asking. It asks before publishing.
+            </p>
           )}
           {!compact && <SelectionChip selectedText={activeSelectedText} />}
           {openedCitation && (
@@ -581,6 +563,7 @@ export function ChatPanel({
           {reviewState.phase !== 'idle' && reviewState.phase !== 'autoApproving' && (
             <PendingReviewCard
               review={reviewState.review}
+              names={resourceNames}
               deciding={reviewState.phase !== 'reviewing'}
               error={reviewState.phase === 'reviewing' && reviewState.failed}
               onApprove={() => void reviews.decide('approve')}
@@ -605,7 +588,7 @@ export function ChatPanel({
               kind="error"
               title={trayError.title}
               action={
-                <button type="button" className="secondary-action" onClick={trayError.retry}>
+                <button type="button" onClick={trayError.retry}>
                   Retry
                 </button>
               }
@@ -638,17 +621,12 @@ export function ChatPanel({
               }
             }}
           />
-          {script.status === 'loading' && <StateMessage kind="loading" title="Loading chat interface" />}
+          {script.status === 'loading' && <StateMessage kind="loading" title="Loading chat" />}
           {script.status === 'error' && (
             <StateMessage
               kind="error"
-              title="The ChatKit interface could not be loaded"
-              description="The browser could not load ChatKit's script. Check the connection, then retry."
-              action={
-                <button className="secondary-action" onClick={script.retry}>
-                  Retry ChatKit
-                </button>
-              }
+              title="Chat could not be loaded. Check your connection."
+              action={<button onClick={script.retry}>Retry</button>}
             />
           )}
           {script.status === 'ready' && configQuery.data && (
@@ -656,10 +634,10 @@ export function ChatPanel({
               key={chatEpoch}
               liveRef={liveRef}
               theme={themeMode(preferences)}
+              surface={chatSurface}
               typography={chatTypography}
               density={chatDensity}
               domainKey={configQuery.data.domain_key}
-              inferenceEnabled={configQuery.data.inference_enabled}
               editsNeedReview={configQuery.data.autonomy_mode === 'review'}
               models={models}
               initialThreadId={threadId}
@@ -676,14 +654,14 @@ export function ChatPanel({
             />
           )}
           {proposalsQuery.isLoading ? (
-            activeDocument && <StateMessage compact kind="loading" title="Loading edit proposals" />
+            activeDocument && <StateMessage compact kind="loading" title="Loading suggested edits" />
           ) : proposalsQuery.isError ? (
-            <div className="chat-proposals-error" role="alert">
-              <span>Proposals could not be loaded.</span>
-              <button className="secondary-action" onClick={() => void proposalsQuery.refetch()}>
-                Retry
-              </button>
-            </div>
+            <StateMessage
+              compact
+              kind="error"
+              title="Suggested edits could not be loaded"
+              action={<button onClick={() => void proposalsQuery.refetch()}>Retry</button>}
+            />
           ) : (
             activeDocument &&
             onDocumentUpdated && (
@@ -701,9 +679,63 @@ export function ChatPanel({
   )
 }
 
+/** Titles to show in place of IDs while a change waits for a decision. An ID with no title stays an ID. */
+function useResourceNames(enabled: boolean): ResourceNames {
+  const documents = useQuery({
+    queryKey: queryKeys.documents.all,
+    queryFn: () => api.listDocuments(),
+    enabled,
+  })
+  const projects = useQuery({
+    queryKey: queryKeys.projects.root,
+    queryFn: () => api.listProjects(),
+    enabled,
+  })
+  const tags = useQuery({ queryKey: queryKeys.tags.root, queryFn: () => api.listTags(), enabled })
+  return useMemo(
+    () =>
+      new Map([
+        ...(documents.data ?? []).map(({ document_id: id, title, path }): [string, string] => [
+          id,
+          path ? `"${title}" (${path})` : `"${title}"`,
+        ]),
+        ...(projects.data ?? []).map(({ project_id: id, name }): [string, string] => [id, `"${name}"`]),
+        ...(tags.data ?? []).map(({ tag_id: id, name }): [string, string] => [id, name]),
+      ]),
+    [documents.data, projects.data, tags.data],
+  )
+}
+
+/** What to fix before chat can answer. Past chats stay readable below it. */
+function ChatUnavailable({
+  config,
+  onOpenSettings,
+}: {
+  config: ChatRuntimeConfig
+  onOpenSettings: () => void
+}) {
+  const needsKey = config.status === 'missing_credential'
+  const title = {
+    missing_credential: 'AI chat needs an API key',
+    disabled: 'AI chat is turned off',
+    unreachable: 'The AI model could not be reached',
+    incompatible: 'This AI model does not work with chat',
+    ready: 'AI chat is turned off',
+  }[config.status]
+  return (
+    <StateMessage
+      compact
+      kind={config.status === 'unreachable' || config.status === 'incompatible' ? 'error' : 'empty'}
+      title={title}
+      description={needsKey ? config.message : undefined}
+      action={!needsKey && <button onClick={onOpenSettings}>Open AI settings</button>}
+    />
+  )
+}
+
 /**
  * Whether the permission mode lets the browser approve an effect without asking. A cached
- * YOLO mode is confirmed with the server before the browser approves a publication.
+ * mode that never asks is confirmed with the server before the browser approves a publication.
  */
 async function browserMayApprove(queryClient: QueryClient, effect: ChatEffect) {
   const queryKey = queryKeys.chat.config
@@ -726,11 +758,7 @@ export function CreatedFromChat({
   return (
     <CompletionRow
       label="Document created"
-      detail={
-        <>
-          “{document.title}” · <code>{shortId(document.document_id)}</code>
-        </>
-      }
+      detail={document.title}
       openLabel="Open document"
       onOpen={() => void navigate({ href: `/documents/${document.document_id}` })}
       onDismiss={onDismiss}
@@ -747,27 +775,15 @@ export function CitationNavigationStatus({
   currentDocument: (Pick<Document, 'document_id'> & Partial<Pick<Document, 'current_revision_id'>>) | null
   onClose: () => void
 }) {
-  const atDocument = currentDocument?.document_id === target.documentId
-  const stale = Boolean(
-    atDocument && target.revisionId && target.revisionId !== currentDocument?.current_revision_id,
-  )
+  const stale =
+    currentDocument?.document_id === target.documentId &&
+    target.revisionId &&
+    target.revisionId !== currentDocument.current_revision_id
+  if (!stale) return null
   return (
-    <aside className={`chat-citation-status ${stale ? 'stale' : ''}`} aria-label="Opened chat citation">
-      <div>
-        <strong>
-          {stale
-            ? 'Source changed since the answer'
-            : atDocument
-              ? 'Opened cited evidence'
-              : 'Opening cited evidence…'}
-        </strong>
-        <small>
-          {target.revisionId ? `Revision ${shortId(target.revisionId)}` : 'Current revision'}
-          {target.pageNumber ? ` · PDF page ${target.pageNumber}` : ''}
-          {target.annotationId ? ` · annotation ${shortId(target.annotationId)}` : ''}
-        </small>
-      </div>
-      <button type="button" className="secondary-action" onClick={onClose}>
+    <aside className="chat-citation-status" aria-label="Opened chat citation">
+      <span>This source changed after the answer.</span>
+      <button type="button" onClick={onClose}>
         Dismiss
       </button>
     </aside>
@@ -776,66 +792,26 @@ export function CitationNavigationStatus({
 
 export function ChatContextBanner({
   document,
-  selectedText,
   onClear,
 }: {
-  document: Document | null
-  selectedText: string
+  document: Pick<Document, 'title'>
   onClear?: () => void
 }) {
   return (
     <div className="chat-context-banner" aria-label="Active chat context">
-      <div className="chat-context-main">
-        <span className="chat-context-title">{document?.title ?? 'Whole workspace'}</span>
-        <span className="chat-context-meta">
-          {document ? <code>rev {shortId(document.current_revision_id)}</code> : 'No document pinned'}
-          {selectedText.length > 0 && <span> · {selectedText.length.toLocaleString()} chars selected</span>}
-        </span>
-      </div>
-      {document && onClear && (
-        <button type="button" className="icon-button" aria-label="Remove document context" onClick={onClear}>
+      <span>About {document.title}</span>
+      {onClear && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Remove document context"
+          title="Ask about the whole workspace"
+          onClick={onClear}
+        >
           <X size="var(--icon-control)" />
         </button>
       )}
     </div>
-  )
-}
-
-export function ChatCompactContext({
-  document,
-  selectedText,
-  autonomyMode,
-}: {
-  document: Document | null
-  selectedText: string
-  autonomyMode: ChatRuntimeConfig['autonomy_mode']
-}) {
-  const contextMeta = document ? `rev ${shortId(document.current_revision_id)}` : 'Whole workspace'
-  const selectionMeta = selectedText ? `${selectedText.length.toLocaleString()} selected` : null
-  const permission = {
-    review: { label: 'Edits require approval', title: 'Review mode: agent edits require approval' },
-    private: {
-      label: 'Publishing asks first',
-      title: 'Private mode: private changes run immediately, publishing asks first',
-    },
-    workspace: { label: 'Authorized effects run immediately', title: 'YOLO mode: effects run immediately' },
-  }[autonomyMode]
-  return (
-    <section className="chat-compact-context" aria-label="Document chat context">
-      <div>
-        <strong>{document?.title ?? 'Whole workspace'}</strong>
-        <span>
-          <code>{contextMeta}</code>
-          {selectionMeta && ` · ${selectionMeta}`}
-        </span>
-      </div>
-      <span
-        className={`scope-badge ${autonomyMode === 'workspace' ? 'workspace' : ''}`}
-        title={permission.title}
-      >
-        {permission.label}
-      </span>
-    </section>
   )
 }
 
@@ -847,19 +823,11 @@ export function SelectionChip({ selectedText }: { selectedText: string }) {
   return (
     <details className="chat-selection-chip">
       <summary>
-        <span className="chat-selection-chip-label">
-          {truncated
-            ? `Using selection: ${sentCount.toLocaleString()} of ${selectedText.length.toLocaleString()} chars (truncated)`
-            : `Using selection: ${sentCount.toLocaleString()} chars`}
-        </span>
+        {truncated
+          ? `Using the first ${sentCount.toLocaleString()} of ${selectedText.length.toLocaleString()} selected characters`
+          : `Using ${sentCount.toLocaleString()} selected characters`}
       </summary>
       <pre className="chat-selection-chip-preview">{preview}</pre>
-      {truncated && (
-        <p className="chat-selection-chip-note">
-          Only the first {SELECTION_LIMIT.toLocaleString()} characters are sent to the assistant. Narrow your
-          selection to send a specific passage.
-        </p>
-      )}
     </details>
   )
 }
@@ -978,10 +946,10 @@ export function hasMountedChatInterface(host: HTMLElement) {
 function WorkspaceChatSurface({
   liveRef,
   theme,
+  surface,
   typography,
   density,
   domainKey,
-  inferenceEnabled,
   editsNeedReview,
   models,
   initialThreadId,
@@ -998,10 +966,10 @@ function WorkspaceChatSurface({
 }: {
   liveRef: React.MutableRefObject<LiveChatContext>
   theme: 'dark' | 'light'
+  surface: SurfaceColors
   typography: TypographyOption
   density: 'compact' | 'normal' | 'spacious'
   domainKey: string
-  inferenceEnabled: boolean
   editsNeedReview: boolean
   models: Array<{ id: string; label: string; description: string; default?: boolean }>
   initialThreadId: string | null
@@ -1085,8 +1053,8 @@ function WorkspaceChatSurface({
     onThreadChange(thread)
   }
   const chatkitTheme = useMemo(
-    () => ({ colorScheme: theme, typography, density }),
-    [theme, typography, density],
+    () => ({ colorScheme: theme, color: { surface }, typography, density }),
+    [theme, surface, typography, density],
   )
   const chatkit = useChatKit({
     api: {
@@ -1094,13 +1062,13 @@ function WorkspaceChatSurface({
       domainKey,
       fetch: customFetch,
     },
-    frameTitle: 'Workspace chat',
+    frameTitle: 'Chat',
     initialThread: initialThreadId ?? undefined,
     theme: chatkitTheme,
     header: compact ? { enabled: false } : { enabled: true },
     history: { enabled: true, showDelete: !compact, showRename: !compact },
     startScreen: {
-      greeting: compact ? 'Ask about this document' : 'Ask about this workspace',
+      greeting: hasDocument ? 'Ask about this document' : 'Ask about this workspace',
       prompts: [
         {
           label: hasDocument ? 'Summarize this document' : 'Find related work',
@@ -1123,18 +1091,11 @@ function WorkspaceChatSurface({
       ],
     },
     composer: {
-      placeholder: inferenceEnabled
-        ? compact
-          ? 'Ask about this document…'
-          : 'Ask about this workspace…'
-        : 'Inference unavailable · history remains readable',
+      placeholder: hasDocument ? 'Ask about this document…' : 'Ask about this workspace…',
       models,
       attachments: { enabled: false },
     },
-    disclaimer:
-      compact || !editsNeedReview
-        ? undefined
-        : { text: 'Edits stay as proposals until you review and apply the diff.' },
+    disclaimer: compact || !editsNeedReview ? undefined : { text: 'Edits wait for your approval.' },
     threadItemActions: { retry: true, feedback: false },
     thread: { autoScroll: true },
     onReady: () => {},
@@ -1209,17 +1170,15 @@ function WorkspaceChatSurface({
         <StateMessage
           compact
           kind="error"
-          title="The revision draft could not be placed in the composer"
-          description="Your feedback is still available. Retry when chat is connected."
+          title="Your request could not be added to the message box"
           action={
             <button
-              className="secondary-action"
               onClick={() => {
                 setPromptError(false)
                 setPromptAttempt((attempt) => attempt + 1)
               }}
             >
-              Retry draft handoff
+              Retry
             </button>
           }
         />
@@ -1235,10 +1194,10 @@ function WorkspaceChatSurface({
       )}
       {turn !== 'idle' && (
         <div className="chat-run-control" role="status">
-          <span>Agent is working</span>
+          <span>The AI is working</span>
           <button
             type="button"
-            className="secondary-action"
+
             onClick={() => {
               responseAbortRef.current?.abort()
               responseAbortRef.current = null
@@ -1260,20 +1219,15 @@ function WorkspaceChatSurface({
         />
         {phase === 'connecting' && (
           <div className="chatkit-state-overlay">
-            <StateMessage kind="loading" title="Connecting to workspace chat" />
+            <StateMessage kind="loading" title="Loading chat" />
           </div>
         )}
         {phase === 'error' && (
           <div className="chatkit-state-overlay">
             <StateMessage
               kind="error"
-              title="Workspace chat connection failed"
-              description="ChatKit could not establish or maintain its connection. Retry to reconnect."
-              action={
-                <button className="secondary-action" onClick={onReset}>
-                  Retry workspace chat
-                </button>
-              }
+              title="The chat connection was lost"
+              action={<button onClick={onReset}>Reconnect</button>}
             />
           </div>
         )}

@@ -8,8 +8,8 @@ test('chat profile saves once, reports scope, rejects stale edits and clears', a
   await personal.fill('Keep updates concise')
   await page.getByRole('button', { name: 'Save personal instructions' }).click()
   await expect(page.getByText('Personal instructions saved', { exact: true })).toBeVisible()
-  await page.getByLabel('Next turn only').fill('Give a detailed explanation')
-  await expect(page.getByText('No project selected', { exact: true })).toBeVisible()
+  await page.getByLabel('Next message only', { exact: true }).fill('Give a detailed explanation')
+  await expect(page.getByLabel('Project instructions')).toHaveCount(0)
   const current = await request.get('/api/v1/chat/profile')
   const value = chatProfileContextSchema.parse(await current.json())
   await request.put('/api/v1/chat/profile', {
@@ -44,7 +44,6 @@ test('explicit project instructions stay separate from personal and document cha
   try {
     await page.goto(`/chat?project=${project.project_id}`)
     await page.getByRole('button', { name: 'Chat context', exact: true }).click()
-    await expect(page.getByText(`Selected project: ${project.project_id}`, { exact: true })).toBeVisible()
     await page.getByLabel('Project instructions').fill('Use the project vocabulary')
     await page.getByRole('button', { name: 'Save project instructions' }).click()
     await expect(page.getByText('Project instructions saved', { exact: true })).toBeVisible()
@@ -55,7 +54,7 @@ test('explicit project instructions stay separate from personal and document cha
     await page.screenshot({ path: test.info().outputPath('project-instructions.png') })
     await page.goto(`/chat?document=${seededWorkspace.documentId}`)
     await page.getByRole('button', { name: 'Chat context', exact: true }).click()
-    await expect(page.getByText('No project selected', { exact: true })).toBeVisible()
+    await expect(page.getByLabel('Personal instructions')).toBeVisible()
     await expect(page.getByLabel('Project instructions')).toHaveCount(0)
     for (const width of [320, 844]) {
       await page.setViewportSize({ width, height: width === 320 ? 568 : 390 })

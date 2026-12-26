@@ -1,7 +1,7 @@
 import { useState, type ClipboardEvent, type DragEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { FileUp, Inbox, X } from 'lucide-react'
+import { FileUp, X } from 'lucide-react'
 import { api, type Document, type ProjectSummary } from '../../api'
 import {
   captureKindForFile,
@@ -120,7 +120,7 @@ export function CaptureDialog({
   return (
     <ProjectDialog title="Capture to Inbox" onClose={onClose}>
       <form
-        className="project-modal-form capture-form"
+        className="project-modal-form"
         onSubmit={(event) => {
           event.preventDefault()
           capture()
@@ -128,39 +128,29 @@ export function CaptureDialog({
         onDragOver={(event) => event.preventDefault()}
         onDrop={onDrop}
       >
-        <p className="small-muted">
-          Paste text, Markdown, or a link, or add files. Everything is saved to the <strong>Inbox</strong>{' '}
-          folder so you can organize it later from each document’s location.
-        </p>
         <label className="project-modal-field">
-          <span>Text, Markdown, or link</span>
+          <span>Text or link</span>
           <textarea
-            className="project-modal-textarea capture-text"
+            className="project-modal-textarea"
             rows={5}
             value={text}
-            placeholder="Paste anything here…"
             onChange={(event) => setText(event.target.value)}
             onPaste={onPaste}
           />
         </label>
         {parsedText?.kind === 'link' && (
-          <div className="capture-link-options">
-            <p className="small-muted">
-              Sangam saves the link and when you captured it; it does not download the page.
-            </p>
-            <label className="capture-download-toggle">
-              <input
-                type="checkbox"
-                checked={fetchContent}
-                onChange={(event) => setFetchContent(event.target.checked)}
-              />
-              <span>Download page content securely (admin only)</span>
-            </label>
-          </div>
+          <label className="capture-download-toggle">
+            <input
+              type="checkbox"
+              checked={fetchContent}
+              onChange={(event) => setFetchContent(event.target.checked)}
+            />
+            <span>Also save the text of the page</span>
+          </label>
         )}
         <label className="capture-drop">
           <FileUp size="var(--icon-control)" aria-hidden="true" />
-          <span>Add PDFs, images, Markdown, HTML, CSV, or Excel files — or drop them here</span>
+          <span>Choose files or drop them here</span>
           <input
             type="file"
             multiple
@@ -177,7 +167,7 @@ export function CaptureDialog({
             {files.map((file, index) => (
               <li key={`${file.name}:${index}`}>
                 <span>{file.name}</span>
-                <small>{captureKindForFile(file) ?? 'Not supported'}</small>
+                {!captureKindForFile(file) && <small>Not supported</small>}
                 <button
                   type="button"
                   className="icon-button"
@@ -199,21 +189,18 @@ export function CaptureDialog({
           />
         )}
         {health.data?.karakeep_configured && (
-          <p className="small-muted">
-            Bookmarks already in Karakeep?{' '}
-            <Link to="/karakeep" onClick={onClose}>
-              Import from Karakeep
-            </Link>
-          </p>
+          <Link className="capture-import" to="/karakeep" onClick={onClose}>
+            Import from Karakeep
+          </Link>
         )}
         <label className="project-modal-field">
-          <span>Also add to project</span>
+          <span>Add to project</span>
           <select
             className="project-modal-select"
             value={projectId}
             onChange={(event) => setProjectId(event.target.value)}
           >
-            <option value="">No project — Inbox only</option>
+            <option value="">None</option>
             {projects.map((candidate) => (
               <option key={candidate.project_id} value={candidate.project_id}>
                 {candidate.name}
@@ -233,7 +220,7 @@ export function CaptureDialog({
             ))}
           </ul>
         )}
-        <footer className="project-detail-actions capture-actions">
+        <footer className="dialog-actions">
           <button type="button" className="secondary-action" onClick={onClose}>
             Close
           </button>
@@ -242,7 +229,7 @@ export function CaptureDialog({
             className="primary-button"
             disabled={run.isPending || (!parsedText && files.every((file) => !captureKindForFile(file)))}
           >
-            <Inbox size="var(--icon-control)" /> {run.isPending ? 'Capturing…' : 'Capture'}
+            {run.isPending ? 'Capturing…' : 'Capture'}
           </button>
         </footer>
       </form>
@@ -278,15 +265,15 @@ function CaptureResultRow({
         : outcome.state === 'attention'
           ? 'Needs attention'
           : extraction === 'pending' || extraction === 'processing'
-            ? 'Saved · extracting text'
+            ? 'Saved, reading text'
             : extraction === 'failed'
-              ? 'Saved · text extraction failed'
+              ? 'Saved, but the text is not readable'
               : 'Saved'
   return (
     <li className={`capture-result ${outcome.state}`}>
       <div>
         <strong>{outcome.document?.title ?? outcome.item.label}</strong>
-        <span className="scope-badge">{label}</span>
+        <span>{label}</span>
       </div>
       {outcome.message && <small>{outcome.message}</small>}
       <div className="capture-result-actions">

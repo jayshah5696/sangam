@@ -6,7 +6,7 @@ export type FloatingAnchor = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom' |
 export function floatingPosition(
   anchor: FloatingAnchor,
   floating: { width: number; height: number },
-  viewport: { width: number; height: number },
+  viewport: { width: number; height: number; top?: number },
   gap = 8,
 ) {
   const inset = 8
@@ -15,7 +15,7 @@ export function floatingPosition(
   const maxTop = Math.max(inset, viewport.height - floating.height - inset)
   const above = anchor.top - floating.height - gap
   const below = Math.min(Math.max(inset, anchor.bottom + gap), maxTop)
-  const top = above >= inset && above <= maxTop ? above : below
+  const top = above >= (viewport.top ?? 0) + inset && above <= maxTop ? above : below
   return { left, top }
 }
 

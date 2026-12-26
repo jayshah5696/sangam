@@ -115,7 +115,7 @@ def main() -> None:
     print(f"Walkthrough document: {document.document_id}")
     print(f"Companion document: {companion.document_id}")
     print(f"PDF document: {pdf.document_id}")
-    print("Paste the file's contents into Sangam API key, connect, then search for walkthrough.")
+    print("Paste the file's contents into Access token, connect, then search for walkthrough.")
     if options.inference == "true":
         print("Sending an App assistant message invokes Sangam's configured model with this key.")
     print("The disposable instance stays running until you press Ctrl+C.")

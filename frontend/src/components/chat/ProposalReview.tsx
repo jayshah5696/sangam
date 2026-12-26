@@ -19,8 +19,7 @@ export function ProposalReviewList({
   )
   if (reviewable.length === 0) return null
   return (
-    <section className="chat-proposals" aria-label="Chat edit proposals">
-      <p className="section-label">Review proposed edits</p>
+    <section className="chat-proposals" aria-label="Suggested edits">
       {reviewable.map((proposal) => (
         <ProposalReview
           key={proposal.proposal_id}
@@ -71,20 +70,14 @@ function ProposalReview({
   const busy = apply.isPending || dismiss.isPending || reload.isPending
   return (
     <article className="chat-proposal">
-      <header>
-        <strong>{proposal.summary ?? 'Proposed document edit'}</strong>
-        <span className={`scope-badge ${current && !isStale ? 'workspace' : ''}`}>
-          {isStale ? 'Document changed' : current ? 'Ready to review' : 'Document changed'}
-        </span>
-      </header>
+      <h3>{proposal.summary ?? 'Suggested edit'}</h3>
       <RevisionMergeView original={document.content} modified={proposal.content} />
       {isStale && (
         <div className="chat-proposal-stale">
           <p className="error-text" role="alert">
-            The document changed while you were reviewing, so this edit can no longer apply. Reload to see the
-            current text, then ask again if you still want the change.
+            The document changed, so this edit cannot be applied. Reload it, then ask again.
           </p>
-          <button className="secondary-action" disabled={busy} onClick={() => reload.mutate()}>
+          <button disabled={busy} onClick={() => reload.mutate()}>
             {reload.isPending ? 'Reloading…' : 'Reload document'}
           </button>
         </div>
@@ -92,21 +85,19 @@ function ProposalReview({
       {dismissing ? (
         <div className="chat-proposal-dismiss">
           <label>
-            Reason for dismissing (optional)
+            Reason (optional)
             <input
               value={reason}
               maxLength={500}
-              placeholder="e.g. Wrong section, or I edited it myself"
               onChange={(event) => setReason(event.target.value)}
               autoFocus
             />
           </label>
           <div className="chat-proposal-actions">
-            <button className="primary-button" disabled={busy} onClick={() => dismiss.mutate()}>
-              {dismiss.isPending ? 'Dismissing…' : 'Confirm dismiss'}
+            <button disabled={busy} onClick={() => dismiss.mutate()}>
+              {dismiss.isPending ? 'Dismissing…' : 'Dismiss suggestion'}
             </button>
             <button
-              className="secondary-action"
               disabled={busy}
               onClick={() => {
                 setDismissing(false)
@@ -121,17 +112,17 @@ function ProposalReview({
         <div className="chat-proposal-actions">
           {!isStale && (
             <button className="primary-button" disabled={!current || busy} onClick={() => apply.mutate()}>
-              {apply.isPending ? 'Applying…' : 'Apply reviewed edit'}
+              {apply.isPending ? 'Applying…' : 'Apply change'}
             </button>
           )}
-          <button className="secondary-action" disabled={busy} onClick={() => setDismissing(true)}>
+          <button disabled={busy} onClick={() => setDismissing(true)}>
             Dismiss
           </button>
         </div>
       )}
       {dismiss.isError && (
         <p className="error-text" role="alert">
-          The proposal could not be dismissed.
+          The suggestion could not be dismissed. Try again.
         </p>
       )}
     </article>

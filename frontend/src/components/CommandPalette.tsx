@@ -33,7 +33,10 @@ import { queryKeys } from '../queryKeys'
 type Command = {
   id: string
   label: string
-  detail: string
+  /** A second line. Only documents have one, so that equal titles stay distinct. */
+  detail?: string
+  /** Other words that find this action. */
+  keywords?: string
   icon: typeof Files
   run: () => void
   enabled?: boolean
@@ -86,7 +89,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'file.new',
         label: 'New document',
-        detail: 'Create a new draft',
+        keywords: 'create draft',
         icon: FilePlus2,
         group: 'Actions',
         run: createNewDocument,
@@ -94,7 +97,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'view.files',
         label: 'Show files',
-        detail: 'Open the workspace explorer',
+        keywords: 'explorer folders',
         icon: Files,
         group: 'Actions',
         run: onFiles,
@@ -102,23 +105,23 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'view.search',
         label: 'Search workspace',
-        detail: 'Search content and metadata',
+        keywords: 'find content',
         icon: Search,
         group: 'Actions',
         run: onSearch,
       },
       {
         id: 'organize.moveSelected',
-        label: 'Move selected item(s)…',
-        detail: 'Choose a workspace destination in Files',
+        label: 'Move selected documents…',
+        keywords: 'folder',
         icon: FolderInput,
         group: 'Actions',
         run: () => dispatchExplorerCommand(onFiles, 'sangam:explorer-move-selection'),
       },
       {
         id: 'organize.renameSelected',
-        label: 'Rename selected item',
-        detail: 'Rename one selected file or folder',
+        label: 'Rename selected document or folder',
+        keywords: 'file folder',
         icon: Pencil,
         group: 'Actions',
         run: () => dispatchExplorerCommand(onFiles, 'sangam:explorer-rename-selection'),
@@ -126,23 +129,23 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'organize.duplicateSelected',
         label: 'Duplicate selected document',
-        detail: 'Create a copy of one selected document',
+        keywords: 'copy',
         icon: Copy,
         group: 'Actions',
         run: () => dispatchExplorerCommand(onFiles, 'sangam:explorer-duplicate-selection'),
       },
       {
         id: 'organize.editMetadata',
-        label: 'Edit tags for selected item(s)…',
-        detail: 'Apply exact existing tags and an optional category',
+        label: 'Edit tags for selected documents…',
+        keywords: 'category',
         icon: Tag,
         group: 'Actions',
         run: () => dispatchExplorerCommand(onFiles, 'sangam:explorer-edit-metadata'),
       },
       {
         id: 'organize.trashSelected',
-        label: 'Move selected document(s) to Trash',
-        detail: 'Use one guarded bulk organization operation',
+        label: 'Move selected documents to trash',
+        keywords: 'delete',
         icon: Trash2,
         group: 'Actions',
         run: () => dispatchExplorerCommand(onFiles, 'sangam:explorer-trash-selection'),
@@ -150,7 +153,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'group.splitRight',
         label: 'Split editor right',
-        detail: 'Create a group beside the active one',
+        keywords: 'pane group',
         icon: Columns2,
         group: 'Actions',
         enabled: Boolean(activeDocumentId) && canSplitActiveGroup('horizontal'),
@@ -159,7 +162,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'group.splitDown',
         label: 'Split editor down',
-        detail: 'Create a group below the active one',
+        keywords: 'pane group',
         icon: Rows2,
         group: 'Actions',
         enabled: Boolean(activeDocumentId) && canSplitActiveGroup('vertical'),
@@ -168,7 +171,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'layout.reset',
         label: 'Reset editor layout',
-        detail: 'Return to one editor group',
+        keywords: 'pane group split',
         icon: RotateCcw,
         group: 'Actions',
         run: workbench.resetLayout,
@@ -176,15 +179,15 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'capture.inbox',
         label: 'Capture to Inbox',
-        detail: 'Save text, links, PDFs, images, and files to organize later',
+        keywords: 'save text links PDFs images files',
         icon: Inbox,
         group: 'Actions',
         run: () => void navigate({ to: '/', search: { capture: true } }),
       },
       {
         id: 'view.chat',
-        label: 'Open workspace chat',
-        detail: 'Ask across documents without opening one',
+        label: 'Open AI chat',
+        keywords: 'ask assistant workspace',
         icon: MessageSquareText,
         group: 'Actions',
         run: () => void navigate({ to: '/chat' }),
@@ -192,15 +195,15 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'view.publications',
         label: 'Open publications',
-        detail: 'Review live and unpublished links',
+        keywords: 'published links share',
         icon: Globe2,
         group: 'Actions',
         run: () => void navigate({ to: '/publications' }),
       },
       {
         id: 'view.activity',
-        label: 'Open agent activity',
-        detail: 'Review accepted, denied, and conflicted operations',
+        label: 'Open activity',
+        keywords: 'agents history',
         icon: Activity,
         group: 'Actions',
         run: () => void navigate({ to: '/activity' }),
@@ -208,15 +211,15 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'view.karakeep',
         label: 'Open Karakeep imports',
-        detail: 'Review archived bookmarks and import provenance',
+        keywords: 'bookmarks',
         icon: Bookmark,
         group: 'Actions',
         run: () => void navigate({ to: '/karakeep' }),
       },
       {
         id: 'view.reconciliation',
-        label: 'Open reconciliation',
-        detail: 'Review workspace integrity',
+        label: 'Open external file changes',
+        keywords: 'reconciliation integrity disk',
         icon: ShieldCheck,
         group: 'Actions',
         run: () => void navigate({ to: '/reconciliation' }),
@@ -224,7 +227,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'view.backups',
         label: 'Open backups',
-        detail: 'Create and verify recovery sets',
+        keywords: 'restore recovery',
         icon: ArchiveRestore,
         group: 'Actions',
         run: () => void navigate({ to: '/backups' }),
@@ -232,7 +235,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'view.trash',
         label: 'Open trash',
-        detail: 'Restore deleted documents',
+        keywords: 'deleted restore',
         icon: Trash2,
         group: 'Actions',
         run: () => void navigate({ to: '/trash' }),
@@ -240,7 +243,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       {
         id: 'view.settings',
         label: 'Open settings',
-        detail: 'Configure Sangam',
+        keywords: 'preferences configure',
         icon: Settings,
         group: 'Actions',
         run: () => void navigate({ to: '/settings' }),
@@ -256,7 +259,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
     .map<Command>((document) => ({
       id: `document.${document.document_id}`,
       label: document.title,
-      detail: document.path ?? 'Unmaterialized draft',
+      detail: document.path ?? 'Draft',
       icon: FileText,
       group: 'Documents',
       run: () => {
@@ -270,7 +273,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
   const actionCommands = commands.filter(
     (command) =>
       command.enabled !== false &&
-      `${command.label} ${command.detail} ${command.id}`.toLowerCase().includes(normalizedQuery),
+      `${command.label} ${command.keywords} ${command.id}`.toLowerCase().includes(normalizedQuery),
   )
   const results = actionsOnly ? actionCommands : [...documentCommands, ...actionCommands]
   const effectiveSelectedIndex = Math.min(selectedIndex, Math.max(0, results.length - 1))
@@ -392,16 +395,13 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
                 <command.icon size="var(--icon-inline)" />
                 <span>
                   <strong>{command.label}</strong>
-                  <small>{command.detail}</small>
+                  {command.detail && <small>{command.detail}</small>}
                 </span>
               </button>
             </div>
           ))}
-          {results.length === 0 && <p>No matching commands.</p>}
+          {results.length === 0 && <p>No matches.</p>}
         </div>
-        <footer>
-          <kbd>↑↓</kbd> select <kbd>↵</kbd> open <kbd>&gt;</kbd> actions <kbd>esc</kbd> close
-        </footer>
       </section>
     </dialog>
   )

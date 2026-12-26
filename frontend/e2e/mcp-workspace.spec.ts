@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import type { APIRequestContext, Locator, Page } from '@playwright/test'
+import type { APIRequestContext, FrameLocator, Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { z } from 'zod'
 
@@ -25,6 +25,11 @@ async function replaceHtmlSource(
     .toBe(original)
   await page.keyboard.insertText(revised)
   await expect(editor).toHaveText(revised)
+}
+/** A saved document shows no status, and Save has nothing left to do. */
+async function expectSaved(app: FrameLocator) {
+  await expect(app.locator('.mcp-status')).toBeEmpty()
+  await expect(app.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
 }
 test.use({ video: 'on' })
 test.afterEach(async ({ request }) => {
@@ -62,7 +67,7 @@ test('App creates one document after a lost response and preserves the outgoing 
   })
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -189,7 +194,7 @@ test('App creates an HTML document and saves edits as source', async ({
   expect(issued.ok()).toBeTruthy()
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -208,7 +213,7 @@ test('App creates an HTML document and saves edits as source', async ({
   const editor = app.getByRole('textbox', { name: 'Document content' })
   await expect(editor).toHaveText('<h1>HTML body</h1>')
   await expect(app.getByRole('button', { name: 'Preview', exact: true })).toBeVisible()
-  await expect(app.getByRole('button', { name: 'Publication', exact: true })).toHaveCount(0)
+  await expect(app.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0)
   await expect(app.getByRole('heading', { name: 'HTML body', exact: true })).toHaveCount(0)
   await replaceHtmlSource(page, editor, browserName, '<h1>HTML body</h1>', '<h1>Revised HTML body</h1>')
   await app.getByRole('button', { name: 'Save', exact: true }).click()
@@ -262,7 +267,7 @@ test('App keeps Save clickable while the automatic backup is in flight', async (
     await route.continue()
   })
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -276,7 +281,7 @@ test('App keeps Save clickable while the automatic backup is in flight', async (
   await expect(save).toBeEnabled()
   await save.click()
   releaseBackup()
-  await expect(app.getByRole('status')).toHaveText('All changes saved')
+  await expectSaved(app)
   const saved = await request.get(`/api/v1/documents/${source.document_id}`)
   expect(documentSchema.parse(await saved.json()).content).toBe('# Saved during the backup')
 })
@@ -305,7 +310,7 @@ test('HTML preview preserves drafts and publication pins the saved revision acro
     },
   })
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(tokenSchema.parse(await issued.json()).token)
+  await page.getByLabel('Access token').fill(tokenSchema.parse(await issued.json()).token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(slug)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -315,11 +320,11 @@ test('HTML preview preserves drafts and publication pins the saved revision acro
   const published = () => request.get(`/api/v1/publications/${slug}/content`)
   const liveRevision = async () =>
     z.object({ revision_id: z.string() }).parse(await (await published()).json()).revision_id
-  await button('Publication').click()
-  await app.getByLabel('Publication slug').fill(slug)
-  await expect(app.getByLabel('Audience')).toHaveValue('private')
-  await app.getByLabel('Audience').selectOption('public')
-  await button('Publish revision').click()
+  await button('Publish').click()
+  await app.getByLabel('Link name').fill(slug)
+  await expect(app.getByLabel('Who can open it')).toHaveValue('private')
+  await app.getByLabel('Who can open it').selectOption('public')
+  await button('Publish document').click()
   await expect(app.getByText('Published', { exact: true })).toBeVisible()
   expect(await liveRevision()).toBe(document.current_revision_id)
 
@@ -338,11 +343,11 @@ test('HTML preview preserves drafts and publication pins the saved revision acro
   await expect(preview.locator('script')).toHaveCount(0)
   await expect(app.locator('iframe[title="Safe HTML preview"]')).toHaveAttribute('sandbox', '')
   await page.screenshot({ path: testInfo.outputPath('html-preview.png'), scale: 'css' })
-  await button('Publication').click()
-  await expect(button('Update publication')).toBeDisabled()
+  await button('Publish').click()
+  await expect(button('Update published document')).toBeDisabled()
   expect(await liveRevision()).toBe(document.current_revision_id)
   await button('Save').click()
-  await expect(button('Update publication')).toBeEnabled()
+  await expect(button('Update published document')).toBeEnabled()
   const saved = documentSchema.parse(
     await (await request.get(`/api/v1/documents/${document.document_id}`)).json(),
   )
@@ -378,9 +383,9 @@ test('HTML preview preserves drafts and publication pins the saved revision acro
     }
     await route.continue()
   })
-  await button('Update publication').click()
-  await button('Retry publication change').click()
-  await expect(button('Update publication')).toBeEnabled()
+  await button('Update published document').click()
+  await button('Retry change').click()
+  await expect(button('Update published document')).toBeEnabled()
   expect(keys).toHaveLength(2)
   expect(keys[1]).toBe(keys[0])
   expect(await liveRevision()).toBe(saved.current_revision_id)
@@ -436,7 +441,7 @@ test('App assistant retains an accepted request, continues its conversation, and
   })
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -447,12 +452,10 @@ test('App assistant retains an accepted request, continues its conversation, and
   await editor.press(browserName === 'webkit' ? 'Meta+A' : 'Control+A')
   await expect(app.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await app.getByRole('button', { name: 'Ask Sangam', exact: true }).click()
-  await expect(app.getByRole('option', { name: 'Selected saved passage', exact: true })).toBeEnabled()
-  await app.getByLabel('Assistant context', { exact: true }).selectOption('selection')
-  await expect(app.getByRole('region', { name: 'Included context' })).toContainText('Selected source')
-  await app
-    .getByLabel('Message to Sangam', { exact: true })
-    .fill('Prepare a proposal using the selected passage.')
+  await expect(app.getByRole('option', { name: 'Selected text', exact: true })).toBeEnabled()
+  await app.getByLabel('Include', { exact: true }).selectOption('selection')
+  await expect(app.getByRole('region', { name: 'Included text' })).toContainText('Selected source')
+  await app.getByLabel('Message', { exact: true }).fill('Prepare a proposal using the selected passage.')
   if (testInfo.project.name === 'chromium-desktop') {
     const frame = page.locator('iframe[title="Sangam document workspace"]')
     for (const width of [320, 599, 601]) {
@@ -498,39 +501,37 @@ test('App assistant retains an accepted request, continues its conversation, and
     await route.abort('failed')
   })
   await app.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(app.getByRole('button', { name: 'Retry submission', exact: true })).toBeEnabled()
-  await app.getByRole('button', { name: 'Retry submission', exact: true }).click()
-  await expect(app.getByText('Assistant is working', { exact: true })).toBeVisible()
+  await expect(app.getByRole('button', { name: 'Retry message', exact: true })).toBeEnabled()
+  await app.getByRole('button', { name: 'Retry message', exact: true }).click()
+  await expect(app.getByText('Working on your request', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Reopen app', exact: true }).click()
   await app.getByRole('button', { name: 'Ask Sangam', exact: true }).click()
-  await expect(app.getByText('Assistant is working', { exact: true })).toBeVisible()
+  await expect(app.getByText('Working on your request', { exact: true })).toBeVisible()
   const release = await request.post('/__e2e/mcp-assistant/release')
   expect(release.ok()).toBeTruthy()
-  await expect(app.getByText('Review required', { exact: true })).toBeVisible()
+  await expect(app.getByText('Suggested edit ready', { exact: true })).toBeVisible()
   await expect(app.getByText('The assistant prepared a proposal for review.', { exact: true })).toBeVisible()
   expect(
     documentSchema.parse(await (await request.get(`/api/v1/documents/${source.document_id}`)).json())
       .current_revision_id,
   ).toBe(source.current_revision_id)
-  await app.getByText('Review required', { exact: true }).scrollIntoViewIfNeeded()
-  await expect(app.getByText('Review required', { exact: true })).toBeInViewport()
+  await app.getByText('Suggested edit ready', { exact: true }).scrollIntoViewIfNeeded()
+  await expect(app.getByText('Suggested edit ready', { exact: true })).toBeInViewport()
   await page
     .locator('iframe[title="Sangam document workspace"]')
     .screenshot({ path: testInfo.outputPath('mcp-assistant-review-required.png') })
   await app.getByRole('button', { name: `Review Assistant proposal ${suffix}`, exact: true }).click()
   await expect(app.getByRole('heading', { name: `Assistant proposal ${suffix}`, exact: true })).toBeVisible()
   await app.getByLabel('Reviewed wording', { exact: true }).fill('# Human reviewed assistant wording')
-  await app.getByRole('button', { name: 'Apply proposal', exact: true }).click()
-  await expect(app.getByText('Proposal applied', { exact: true })).toBeVisible()
+  await app.getByRole('button', { name: 'Apply suggested edit', exact: true }).click()
+  await expect(app.getByText('Suggested edit applied', { exact: true })).toBeVisible()
   await app.getByRole('button', { name: 'Close review', exact: true }).click()
   await expect(editor).toHaveText('# Human reviewed assistant wording')
   await app.getByRole('button', { name: 'Ask Sangam', exact: true }).click()
-  await app
-    .getByLabel('Message to Sangam', { exact: true })
-    .fill('Explain the result in the same conversation.')
+  await app.getByLabel('Message', { exact: true }).fill('Explain the result in the same conversation.')
   await app.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(app.getByText('Assistant turn completed', { exact: true })).toBeVisible()
-  await expect(app.getByLabel('Message to Sangam', { exact: true })).toHaveValue('')
+  await expect(app.getByText('Answer ready', { exact: true })).toBeVisible()
+  await expect(app.getByLabel('Message', { exact: true })).toHaveValue('')
   const evidence = await request.post('/__e2e/mcp-assistant/evidence')
   const checked = z
     .object({ request_count: z.number(), conversation_count: z.number(), selected_text: z.string() })
@@ -542,7 +543,7 @@ test('App assistant retains an accepted request, continues its conversation, and
     await (await request.get(`/api/v1/documents/${source.document_id}`)).json(),
   )
   expect(saved.content).toBe('# Human reviewed assistant wording')
-  await app.getByRole('button', { name: 'Close assistant', exact: true }).click()
+  await app.getByRole('button', { name: 'Close AI chat', exact: true }).click()
   await expect(app.getByRole('button', { name: 'Ask Sangam', exact: true })).toBeFocused()
   await page.screenshot({ path: testInfo.outputPath('mcp-assistant-applied.png'), fullPage: true })
   expect((await request.post('/__e2e/mcp-assistant/reset')).ok()).toBeTruthy()
@@ -577,32 +578,32 @@ test('MCP App prepares, reviews, recovers apply, and dismisses owned proposals',
   })
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto(`/mcp-host.html?document=${document.document_id}`)
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
   await page.getByRole('button', { name: `Open Proposal review ${suffix}`, exact: true }).click()
   const app = page.frameLocator('iframe[title="Sangam document workspace"]')
-  await app.getByRole('button', { name: 'Review proposals', exact: true }).click()
-  await app.getByRole('button', { name: 'New proposal', exact: true }).click()
-  await app.getByLabel('Proposal summary', { exact: true }).fill('Clarify the source')
-  await app.getByLabel('Proposed content', { exact: true }).fill('# Suggested wording')
-  await app.getByRole('button', { name: 'Create proposal', exact: true }).click()
+  await app.getByRole('button', { name: 'Suggested edits', exact: true }).click()
+  await app.getByRole('button', { name: 'New suggested edit', exact: true }).click()
+  await app.getByLabel('Summary', { exact: true }).fill('Clarify the source')
+  await app.getByLabel('Suggested content', { exact: true }).fill('# Suggested wording')
+  await app.getByRole('button', { name: 'Create suggested edit', exact: true }).click()
   await expect(app.getByRole('heading', { name: 'Clarify the source', exact: true })).toBeVisible()
   expect(
     documentSchema.parse(await (await request.get(`/api/v1/documents/${document.document_id}`)).json())
       .current_revision_id,
   ).toBe(document.current_revision_id)
   await app.getByLabel('Reviewed wording', { exact: true }).fill('# Human reviewed wording')
-  await expect(app.getByLabel('Revision comparison')).toBeVisible()
+  await expect(app.getByLabel('Version comparison')).toBeVisible()
   await expect(
-    app.getByLabel('Revision comparison').getByText('Original review source', { exact: false }),
+    app.getByLabel('Version comparison').getByText('Original review source', { exact: false }),
   ).toBeVisible()
   await expect(
-    app.getByLabel('Revision comparison').getByText('Human reviewed wording', { exact: false }),
+    app.getByLabel('Version comparison').getByText('Human reviewed wording', { exact: false }),
   ).toBeVisible()
-  await app.getByLabel('Revision comparison').scrollIntoViewIfNeeded()
-  await expect(app.getByLabel('Revision comparison')).toBeInViewport()
+  await app.getByLabel('Version comparison').scrollIntoViewIfNeeded()
+  await expect(app.getByLabel('Version comparison')).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('mcp-proposal-comparison.png'), fullPage: true })
   if (testInfo.project.name === 'chromium-desktop') {
     for (const viewport of [
@@ -615,10 +616,10 @@ test('MCP App prepares, reviews, recovers apply, and dismisses owned proposals',
       expect(
         await app.locator('html').evaluate((element) => element.scrollWidth <= element.clientWidth),
       ).toBe(true)
-      const apply = app.getByRole('button', { name: 'Apply proposal', exact: true })
+      const apply = app.getByRole('button', { name: 'Apply suggested edit', exact: true })
       await apply.scrollIntoViewIfNeeded()
       await expect(apply).toBeInViewport()
-      await expect(app.getByRole('button', { name: 'Dismiss proposal', exact: true })).toBeInViewport()
+      await expect(app.getByRole('button', { name: 'Dismiss suggested edit', exact: true })).toBeInViewport()
       await page.screenshot({
         path: testInfo.outputPath(`mcp-proposal-${viewport.width}x${viewport.height}.png`),
         fullPage: true,
@@ -634,8 +635,8 @@ test('MCP App prepares, reviews, recovers apply, and dismisses owned proposals',
       expect(
         await app.locator('html').evaluate((element) => element.scrollWidth <= element.clientWidth),
       ).toBe(true)
-      await app.getByRole('button', { name: 'Apply proposal', exact: true }).scrollIntoViewIfNeeded()
-      await expect(app.getByRole('button', { name: 'Dismiss proposal', exact: true })).toBeInViewport()
+      await app.getByRole('button', { name: 'Apply suggested edit', exact: true }).scrollIntoViewIfNeeded()
+      await expect(app.getByRole('button', { name: 'Dismiss suggested edit', exact: true })).toBeInViewport()
       await frame.screenshot({ path: testInfo.outputPath(`mcp-proposal-frame-${width}.png`) })
     }
     await frame.evaluate((element) => {
@@ -644,7 +645,7 @@ test('MCP App prepares, reviews, recovers apply, and dismisses owned proposals',
     await page.getByLabel('Theme', { exact: true }).selectOption('river')
     await expect(app.locator('html')).toHaveCSS('color-scheme', 'light')
     await expect(
-      app.getByLabel('Revision comparison').getByText('Human reviewed wording', { exact: false }),
+      app.getByLabel('Version comparison').getByText('Human reviewed wording', { exact: false }),
     ).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('mcp-proposal-light.png'), fullPage: true })
     await page.getByLabel('Theme', { exact: true }).selectOption('midnight')
@@ -667,10 +668,10 @@ test('MCP App prepares, reviews, recovers apply, and dismisses owned proposals',
     await route.fetch()
     await route.abort('failed')
   })
-  await app.getByRole('button', { name: 'Apply proposal', exact: true }).click()
+  await app.getByRole('button', { name: 'Apply suggested edit', exact: true }).click()
   await expect(app.getByRole('button', { name: 'Retry apply', exact: true })).toBeEnabled()
   await app.getByRole('button', { name: 'Retry apply', exact: true }).click()
-  await expect(app.getByText('Proposal applied', { exact: true })).toBeVisible()
+  await expect(app.getByText('Suggested edit applied', { exact: true })).toBeVisible()
   const saved = documentSchema.parse(
     await (await request.get(`/api/v1/documents/${document.document_id}`)).json(),
   )
@@ -680,20 +681,20 @@ test('MCP App prepares, reviews, recovers apply, and dismisses owned proposals',
     .array(z.object({ revision_id: z.string() }))
     .parse(await (await request.get(`/api/v1/documents/${document.document_id}/history`)).json())
   expect(history).toHaveLength(2)
-  await app.getByRole('button', { name: 'New proposal', exact: true }).click()
-  await app.getByLabel('Proposal summary', { exact: true }).fill('Discard this suggestion')
-  await app.getByLabel('Proposed content', { exact: true }).fill('# Dismissed wording')
-  await app.getByRole('button', { name: 'Create proposal', exact: true }).click()
+  await app.getByRole('button', { name: 'New suggested edit', exact: true }).click()
+  await app.getByLabel('Summary', { exact: true }).fill('Discard this suggestion')
+  await app.getByLabel('Suggested content', { exact: true }).fill('# Dismissed wording')
+  await app.getByRole('button', { name: 'Create suggested edit', exact: true }).click()
   await app.getByLabel('Dismissal reason', { exact: true }).fill('Keep the reviewed version')
-  await app.getByRole('button', { name: 'Dismiss proposal', exact: true }).click()
-  await expect(app.getByText('Proposal dismissed', { exact: true })).toBeVisible()
+  await app.getByRole('button', { name: 'Dismiss suggested edit', exact: true }).click()
+  await expect(app.getByText('Suggested edit dismissed', { exact: true })).toBeVisible()
   expect(
     documentSchema.parse(await (await request.get(`/api/v1/documents/${document.document_id}`)).json())
       .content,
   ).toBe('# Human reviewed wording')
   await app.getByRole('button', { name: 'Close review', exact: true }).click()
   await expect(app.getByRole('textbox', { name: 'Document content' })).toHaveText('# Human reviewed wording')
-  await expect(app.getByRole('button', { name: 'Review proposals', exact: true })).toBeFocused()
+  await expect(app.getByRole('button', { name: 'Suggested edits', exact: true })).toBeFocused()
   await page.screenshot({ path: testInfo.outputPath('mcp-proposal-review.png'), fullPage: true })
 })
 
@@ -716,7 +717,7 @@ async function openPdfWorkspace({ page, request }: { page: Page; request: APIReq
   })
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -913,7 +914,7 @@ test('real MCP host finds through Monty, recovers a checkpoint, and saves one re
     )
   })
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'cobalt')
   await page.getByLabel('Find a document').fill(suffix)
@@ -921,9 +922,9 @@ test('real MCP host finds through Monty, recovers a checkpoint, and saves one re
   await page.getByRole('button', { name: `Open MCP walkthrough ${suffix}` }).click()
   const app = page.frameLocator('iframe[title="Sangam document workspace"]')
   await expect(app.getByRole('heading', { name: `MCP walkthrough ${suffix}`, exact: true })).toBeVisible()
-  await expect(app.locator('html')).toHaveCSS('--accent', '#1769c2')
+  await expect(app.locator('html')).toHaveCSS('--accent', '#1667be')
   await page.getByLabel('Theme', { exact: true }).selectOption('midnight')
-  await expect(app.locator('html')).toHaveCSS('--accent', '#2f80ed')
+  await expect(app.locator('html')).toHaveCSS('--accent', '#4a90f0')
   await expect(app.locator('html')).toHaveCSS('color-scheme', 'dark')
   const frameBounds = await page.locator('iframe').boundingBox()
   expect((frameBounds?.y ?? 0) + (frameBounds?.height ?? 0)).toBeLessThanOrEqual(
@@ -942,7 +943,7 @@ test('real MCP host finds through Monty, recovers a checkpoint, and saves one re
     .poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString()))
     .toContain('Original')
   await page.keyboard.insertText('# Recovered draft\n\nSaved through the actual MCP Apps bridge.')
-  await expect(app.getByText('Draft backed up', { exact: true })).toBeVisible()
+  await expect(app.getByText('Draft saved', { exact: true })).toBeVisible()
   expect(
     documentSchema.parse(await (await request.get(`/api/v1/documents/${original.document_id}`)).json())
       .content,
@@ -978,7 +979,7 @@ test('real MCP host finds through Monty, recovers a checkpoint, and saves one re
     { useInnerText: true },
   )
   await app.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(app.getByText('All changes saved', { exact: true })).toBeVisible()
+  await expectSaved(app)
   const saved = documentSchema.parse(
     await (await request.get(`/api/v1/documents/${original.document_id}`)).json(),
   )
@@ -1030,7 +1031,7 @@ test('a concurrent saved revision preserves the draft and reports the conflict',
   })
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -1044,7 +1045,7 @@ test('a concurrent saved revision preserves the draft and reports the conflict',
     .poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString()))
     .toContain('Original')
   await page.keyboard.insertText('# Keep this draft')
-  await expect(app.getByText('Draft backed up', { exact: true })).toBeVisible()
+  await expect(app.getByText('Draft saved', { exact: true })).toBeVisible()
   const changed = await request.patch(`/api/v1/documents/${original.document_id}`, {
     headers: { 'Idempotency-Key': randomUUID() },
     data: { content: '# Saved elsewhere', expected_revision_id: original.current_revision_id },
@@ -1086,7 +1087,7 @@ test('another view cannot silently replace a locally edited shared draft', async
   })
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(suffix)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -1188,7 +1189,7 @@ test('another view cannot silently replace a locally edited shared draft', async
   } finally {
     releaseView.resolve()
   }
-  await expect(app.getByText('All changes saved', { exact: true })).toBeVisible()
+  await expectSaved(app)
   expect(
     documentSchema.parse(await (await request.get(`/api/v1/documents/${original.document_id}`)).json())
       .content,
@@ -1227,7 +1228,7 @@ async function openMultiDocumentWorkspace({
   })
   const { token } = tokenSchema.parse(await issued.json())
   await page.goto('/mcp-host.html')
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByLabel('Find a document').fill(firstTitle)
   await page.getByRole('button', { name: 'Search documents', exact: true }).click()
@@ -1238,7 +1239,7 @@ async function openMultiDocumentWorkspace({
     await editor.click()
     await editor.press(browserName === 'webkit' ? 'Meta+A' : 'ControlOrMeta+A')
     await page.keyboard.insertText(text)
-    await expect(app.getByText('Draft backed up', { exact: true })).toBeVisible()
+    await expect(app.getByText('Draft saved', { exact: true })).toBeVisible()
   }
   async function findDocuments() {
     await app.getByText('Find documents', { exact: true }).click()
@@ -1302,7 +1303,7 @@ test('App search opens several documents, restores drafts and active tab, and sa
     ).toBe(document.content)
   }
   await page.reload()
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(app.getByRole('tab', { name: secondTitle, exact: true })).toHaveAttribute(
     'aria-selected',
@@ -1317,12 +1318,12 @@ test('App search opens several documents, restores drafts and active tab, and sa
     .locator('iframe[title="Sangam document workspace"]')
     .screenshot({ path: testInfo.outputPath('mcp-multiple-documents.png') })
   await app.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(app.getByText('All changes saved', { exact: true })).toBeVisible()
+  await expectSaved(app)
   await app.getByRole('button', { name: `Close ${secondTitle}`, exact: true }).click()
   await expect(app.getByRole('tab', { name: secondTitle, exact: true })).toHaveCount(0)
   await expect(app.getByRole('textbox', { name: 'Document content' })).toHaveText('# First recoverable draft')
   await app.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(app.getByText('All changes saved', { exact: true })).toBeVisible()
+  await expectSaved(app)
   expect(
     documentSchema.parse(await (await request.get(`/api/v1/documents/${first.document_id}`)).json()).content,
   ).toBe('# First recoverable draft')
@@ -1399,7 +1400,7 @@ test('App restores comparison and text selection without saving document drafts'
   if ((await app.locator('details.mcp-comparison').getAttribute('open')) === null)
     await app.getByText('Comparison', { exact: true }).click()
   await expect(comparison).toContainText('# First recoverable draft')
-  await expect(comparison.getByText('Draft checkpoint', { exact: true })).toBeVisible()
+  await expect(comparison.getByText('Unsaved draft', { exact: true })).toBeVisible()
   await comparison.locator('pre').scrollIntoViewIfNeeded()
   await expect(comparison.locator('pre')).toBeInViewport()
   await comparison.getByRole('button', { name: 'Edit this document', exact: true }).scrollIntoViewIfNeeded()
@@ -1432,7 +1433,7 @@ test('App restores comparison and text selection without saving document drafts'
   await editor.press('Shift+ArrowRight')
   expect((await viewSaved).ok()).toBe(true)
   await page.reload()
-  await page.getByLabel('Sangam API key').fill(token)
+  await page.getByLabel('Access token').fill(token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(app.getByRole('tab', { name: secondTitle, exact: true })).toHaveAttribute(
     'aria-selected',

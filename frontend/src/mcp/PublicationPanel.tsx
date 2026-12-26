@@ -7,6 +7,11 @@ import { AppActionError, callAppTool } from './tool-client'
 
 type Publication = z.infer<typeof publicationReplySchema>['publication']
 
+function publicationTitle(publication: NonNullable<Publication>, savedVersion: string) {
+  if (!publication.active) return 'Unpublished'
+  return publication.revision_id === savedVersion ? 'Published' : 'An older version is published'
+}
+
 export function PublicationPanel({
   app,
   document,
@@ -37,7 +42,10 @@ export function PublicationPanel({
         if (current) show(publicationReplySchema.parse(reply).publication)
       })
       .catch((failure) => {
-        if (current) setError(failure instanceof Error ? failure.message : 'Could not load publication.')
+        if (current)
+          setError(
+            failure instanceof Error ? failure.message : 'The publishing settings could not be loaded.',
+          )
       })
     return () => {
       current = false
@@ -51,12 +59,12 @@ export function PublicationPanel({
     try {
       const reply = await callAppTool(app, { type: 'publication', operation })
       const value = publicationReplySchema.parse(reply).publication
-      if (!value) throw new Error('The publication result is missing.')
+      if (!value) throw new Error('The server did not confirm the change.')
       show(value)
       setAttempt(null)
     } catch (failure) {
       if (failure instanceof AppActionError && failure.outcome === 'rejected') setAttempt(null)
-      setError(failure instanceof Error ? failure.message : 'Could not confirm the publication change.')
+      setError(failure instanceof Error ? failure.message : 'The change could not be confirmed.')
     } finally {
       setBusy(false)
     }
@@ -79,12 +87,12 @@ export function PublicationPanel({
   const locked = busy || attempt !== null
   const validSlug = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(slug)
   return (
-    <section className="mcp-publication" aria-label="HTML publication">
+    <section className="mcp-publication" aria-label="Publish document">
       {error && (
         <StateMessage
           compact
           kind="error"
-          title="Publication needs attention"
+          title="Publishing failed"
           description={error}
           action={
             <button
@@ -99,31 +107,29 @@ export function PublicationPanel({
                 }
               }}
             >
-              {attempt ? 'Retry publication change' : 'Reload publication'}
+              {attempt ? 'Retry change' : 'Reload publishing settings'}
             </button>
           }
         />
       )}
       {publication === undefined ? (
-        !error && <StateMessage compact kind="loading" title="Loading publication" />
+        !error && <StateMessage compact kind="loading" title="Loading publishing settings" />
       ) : (
         <>
-          <StateMessage
-            compact
-            kind={publication?.active ? 'success' : 'empty'}
-            title={publication?.active ? 'Published' : 'Unpublished'}
-            description={
-              publication?.active
-                ? `${publication.url} · ${publication.access_policy} · revision ${publication.revision_id}`
-                : undefined
-            }
-          />
+          {publication && (
+            <StateMessage
+              compact
+              kind={publication.active ? 'success' : 'empty'}
+              title={publicationTitle(publication, document.current_revision_id)}
+              description={publication.active ? publication.url : undefined}
+            />
+          )}
           {publication?.access_policy === 'unlisted' ? (
-            <p>Manage this unlisted link in Sangam.</p>
+            <p>Anyone with the link can open this document. Change this in Sangam.</p>
           ) : (
-            <div role="form" aria-label="Publication settings">
+            <div role="form" aria-label="Publishing settings">
               <label className="mcp-review-field">
-                Publication slug
+                Link name
                 <input
                   required
                   aria-invalid={slug !== '' && !validSlug}
@@ -135,21 +141,17 @@ export function PublicationPanel({
               </label>
               {slug && !validSlug && <p>Use lowercase letters, numbers, and hyphens between words.</p>}
               <label className="mcp-review-field">
-                Audience
+                Who can open it
                 <select
                   value={policy}
                   disabled={locked}
                   onChange={(e) => setPolicy(e.target.value === 'public' ? 'public' : 'private')}
                 >
-                  <option value="private">Private (administrators)</option>
-                  <option value="public">Public (anyone)</option>
+                  <option value="private">Only me</option>
+                  <option value="public">Public</option>
                 </select>
               </label>
-              <p className="mcp-review-reference">
-                {dirty
-                  ? 'Save your changes before publishing.'
-                  : `Saved revision ${document.current_revision_id}`}
-              </p>
+              {dirty && <p>Save your changes before publishing.</p>}
               <div className="mcp-controls">
                 <button
                   className="primary-button"
@@ -157,7 +159,7 @@ export function PublicationPanel({
                   type="button"
                   onClick={publish}
                 >
-                  {publication?.active ? 'Update publication' : 'Publish revision'}
+                  {publication?.active ? 'Update published document' : 'Publish document'}
                 </button>
                 {publication?.active && (
                   <button

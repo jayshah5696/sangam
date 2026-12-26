@@ -37,11 +37,6 @@ export function ChatMemory({ projectId }: { projectId?: string }) {
   })
   return (
     <div>
-      <p>
-        Facts provide context when relevant. Keep preferences in Instructions above. Forgetting stops future
-        recall. Original conversations and past run evidence remain; delete a conversation separately to
-        remove its transcript.
-      </p>
       <details>
         <summary>Add fact</summary>
         <label className="settings-field">
@@ -55,10 +50,10 @@ export function ChatMemory({ projectId }: { projectId?: string }) {
         </label>
         {projectId && (
           <label className="settings-field">
-            Fact scope
+            Use this fact in
             <select value={scope} onChange={(event) => setScope(event.target.value)}>
-              <option value="user">Personal</option>
-              <option value="project">Selected project</option>
+              <option value="user">All chats</option>
+              <option value="project">This project</option>
             </select>
           </label>
         )}
@@ -89,7 +84,7 @@ export function ChatMemory({ projectId }: { projectId?: string }) {
             title="Fact saved"
             action={
               <button className="secondary-action" onClick={() => create.reset()}>
-                Dismiss notification
+                Dismiss
               </button>
             }
           />
@@ -141,7 +136,7 @@ export function ChatMemory({ projectId }: { projectId?: string }) {
           compact
           kind="error"
           title="Saved facts could not be refreshed"
-          description="Your draft is preserved."
+          description="Your text is still here."
         />
       )}
     </div>
@@ -190,10 +185,12 @@ function MemoryEditor({
   const conflict = update.error instanceof ApiError && update.error.status === 409
   return (
     <section className="chat-memory-row">
-      <p>
-        <strong>{entry.state === 'suggested' ? 'Suggested fact' : 'Saved fact'}</strong> ·{' '}
-        {entry.project_id ? `Project ${entry.project_id}` : 'Personal'} · version {entry.version}
-      </p>
+      {(entry.state === 'suggested' || entry.project_id) && (
+        <p className="page-row-meta">
+          {entry.state === 'suggested' && <span>Suggested fact</span>}
+          {entry.project_id && <span>Project fact</span>}
+        </p>
+      )}
       <p className="chat-memory-preview" title={entry.content}>
         {entry.content}
       </p>
@@ -208,7 +205,6 @@ function MemoryEditor({
       {dirty && <span> Unsaved changes</span>}
       {update.isError && <span role="status"> Changes not saved</span>}
       <div hidden={!open}>
-        <p className="instruction-content">ID: {entry.memory_id}</p>
         <label className="settings-field">
           Edit fact
           <textarea
@@ -218,11 +214,6 @@ function MemoryEditor({
             onChange={(event) => setContent(event.target.value)}
           />
         </label>
-        <p className="instruction-content">
-          {entry.source_thread_id
-            ? `Source conversation: ${entry.source_thread_id}${entry.source_item_id ? ` · message ${entry.source_item_id}` : ''}`
-            : 'Source: direct edit'}
-        </p>
         <div className="chat-effect-actions">
           <button
             className="secondary-action"
@@ -269,7 +260,7 @@ function MemoryEditor({
         </div>
         {forget && (
           <div role="group" aria-label="Confirm forgetting">
-            <p>Stop recalling this fact? The original conversation remains.</p>
+            <p>Chat stops using this fact. The conversation it came from stays.</p>
             <div className="chat-effect-actions">
               <button className="secondary-action" onClick={() => setForget(false)}>
                 Keep fact
@@ -289,8 +280,8 @@ function MemoryEditor({
             <StateMessage
               compact
               kind="error"
-              title={conflict ? 'Memory changed elsewhere' : 'Memory could not be changed'}
-              description="Your draft is preserved. Reload saved facts before trying again."
+              title={conflict ? 'This fact changed elsewhere' : 'This fact could not be changed'}
+              description="Your text is still here. Reload the saved facts, then try again."
             />
             <button
               className="secondary-action"

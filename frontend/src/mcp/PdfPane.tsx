@@ -120,7 +120,7 @@ export function PdfPane({
         )
         if (cancelled) return
         if (chunk.offset !== offset || (bytes && bytes.length !== chunk.total_bytes))
-          throw new Error('PDF chunk sequence changed. Reopen the document.')
+          throw new Error('The PDF changed while loading. Reopen the document.')
         bytes ??= new Uint8Array(chunk.total_bytes)
         const decoded = Uint8Array.from(atob(chunk.bytes), (character) => character.charCodeAt(0))
         bytes.set(decoded, offset)
@@ -129,10 +129,10 @@ export function PdfPane({
           offset + decoded.length > chunk.total_bytes ||
           (chunk.next_offset === null && offset + decoded.length !== chunk.total_bytes)
         )
-          throw new Error('PDF chunk length changed. Reopen the document.')
+          throw new Error('The PDF changed while loading. Reopen the document.')
         if (chunk.next_offset === null) break
         if (chunk.next_offset <= offset || chunk.next_offset !== offset + decoded.length)
-          throw new Error('Invalid PDF chunk continuation.')
+          throw new Error('The PDF could not be loaded completely. Reopen the document.')
         offset = chunk.next_offset
       } while (!cancelled)
       if (!bytes || cancelled) return
@@ -174,8 +174,8 @@ export function PdfPane({
         setText(
           current.text ??
             (current.status === 'failed'
-              ? (current.error ?? 'Extraction failed.')
-              : 'PDF text extraction is pending. Refresh to check again.'),
+              ? (current.error ?? 'The page text could not be read.')
+              : 'The page text is not ready yet. Refresh to check again.'),
         )
         setNotes(notesSchema.parse(annotations).items)
         setMoreNotes(z.object({ next_offset: z.number().int().nullable() }).parse(annotations).next_offset)
@@ -201,15 +201,14 @@ export function PdfPane({
         const base = page.getViewport({ scale: 1 })
         const viewport = page.getViewport({ scale: (width / base.width) * zoom })
         if (viewport.width * viewport.height > 16_000_000 || viewport.height > 16_000)
-          throw new Error('Page exceeds App rendering limits. Use page text.')
+          throw new Error('This page is too large to show.')
         const target = canvas.current
         target.width = Math.ceil(viewport.width)
         target.height = Math.ceil(viewport.height)
         textLayer.current.replaceChildren()
         textLayer.current.style.setProperty('--total-scale-factor', String(viewport.scale))
         const content = await page.getTextContent()
-        if (content.items.length > 20_000)
-          throw new Error('Page text layer exceeds App rendering limits. Use page text.')
+        if (content.items.length > 20_000) throw new Error('This page has too much text to show.')
         layer = new TextLayer({
           textContentSource: content,
           container: textLayer.current,
@@ -315,7 +314,7 @@ export function PdfPane({
       setError(
         failure instanceof Error
           ? failure.message
-          : 'The note could not be saved. Retry uses its original key.',
+          : 'The note could not be saved. Retrying cannot save it twice.',
       )
     } finally {
       setSaving(false)
@@ -376,13 +375,13 @@ export function PdfPane({
           {showText ? 'Show PDF' : 'Read page text'}
         </button>
       </div>
-      {error && <StateMessage compact kind="error" title="PDF action needs attention" description={error} />}
+      {error && <StateMessage compact kind="error" title="PDF action failed" description={error} />}
       {renderError && (
         <StateMessage
           compact
           kind="error"
-          title="PDF rendering unavailable"
-          description={`${renderError} Use Read page text for the extracted page.`}
+          title="Could not show this page"
+          description={`${renderError} Choose Read page text to read it.`}
         />
       )}
       <div
@@ -402,9 +401,7 @@ export function PdfPane({
           <pre>{text}</pre>
         ) : (
           <div className="mcp-pdf-page">
-            {!pdf && !renderError && (
-              <StateMessage compact kind="loading" title="Loading authorized PDF bytes" />
-            )}
+            {!pdf && !renderError && <StateMessage compact kind="loading" title="Loading PDF" />}
             <canvas
               ref={canvas}
               role="img"
@@ -455,10 +452,9 @@ export function PdfPane({
         )}
         <details>
           <summary>Search this PDF</summary>
-          <label className="mcp-pdf-field">
-            PDF search
-            <input value={query} onChange={(event) => setQuery(event.target.value)} />
-          </label>
+          <div className="mcp-pdf-field">
+            <input aria-label="PDF search" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </div>
           <button
             className="secondary-action"
             disabled={!query.trim() || searching}
@@ -546,12 +542,12 @@ export function PdfPane({
               </button>
               {(note.trim() || notePending) && (
                 <button className="secondary-action" disabled={saving} onClick={() => setDiscarding(true)}>
-                  Discard local note
+                  Discard note
                 </button>
               )}
               {discarding && (
                 <div>
-                  <p>Discard this local text? Any saved note will remain.</p>
+                  <p>Discard this text? Saved notes are kept.</p>
                   <button className="secondary-action" onClick={() => setDiscarding(false)}>
                     Keep note
                   </button>

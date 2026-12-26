@@ -1,4 +1,5 @@
 import type { IssuedPublication } from '../../api'
+import { accessLabel } from '../../chatEffectCopy'
 import { OneTimeSecret } from '../OneTimeSecret'
 import { CompletionRow } from './CompletionRow'
 
@@ -14,10 +15,10 @@ export function PublishedFromChat({
     return (
       <OneTimeSecret
         compact
-        title="Publication approved · copy this link now"
-        description="The access token is shown only in your browser and is not returned to the assistant."
+        title="Published. Copy this link now."
+        description="This link is shown once."
         value={`${href}#token=${result.token}`}
-        copyLabel="Copy publication link"
+        copyLabel="Copy link"
         dismissLabel="I saved it"
         onDismiss={onDismiss}
       />
@@ -25,9 +26,9 @@ export function PublishedFromChat({
   }
   return (
     <CompletionRow
-      label="Publication created"
-      detail={result.access_policy}
-      openLabel="Open publication"
+      label="Published"
+      detail={accessLabel[result.access_policy]}
+      openLabel="Open page"
       href={href}
       onDismiss={onDismiss}
     />

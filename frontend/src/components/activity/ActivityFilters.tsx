@@ -1,4 +1,4 @@
-import { ChevronDown, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ActivitySearch } from '../../activitySearch'
@@ -34,7 +34,7 @@ export function ActivityFilters({
       const actorNames = new Map(summary.actors.map((actor) => [actor.actor_id, actor.actor_display_name]))
       for (const token of tokens) actorNames.set(token.actor_id, token.actor_display_name)
       return {
-        actors: [...actorNames].sort((left, right) => left[1].localeCompare(right[1])),
+        actors: distinctNames([...actorNames]).sort((left, right) => left[1].localeCompare(right[1])),
         tokens,
       }
     },
@@ -49,10 +49,7 @@ export function ActivityFilters({
       onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
     >
       <summary>
-        <span>
-          <SlidersHorizontal size="var(--icon-inline)" /> Filters
-          {activeFilterCount > 0 && <b>{activeFilterCount}</b>}
-        </span>
+        {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
         <ChevronDown className="activity-filter-chevron" size="var(--icon-inline)" />
       </summary>
       <div className="activity-filters">
@@ -65,34 +62,34 @@ export function ActivityFilters({
           >
             <option value="">All agents</option>
             {search.actor_id && !selectedActorKnown && (
-              <option value={search.actor_id}>{search.actor_id} (historical)</option>
+              <option value={search.actor_id}>{search.actor_id}</option>
             )}
             {directory.data?.actors.map(([id, name]) => (
               <option key={id} value={id}>
-                {name} ({id})
+                {name}
               </option>
             ))}
           </select>
         </label>
         <label>
-          <span>Token</span>
+          <span>Access token</span>
           <select
             value={search.token_id ?? ''}
             onChange={(event) => onChange({ token_id: event.target.value || undefined })}
           >
-            <option value="">All tokens</option>
+            <option value="">All access tokens</option>
             {search.token_id && !selectedTokenKnown && (
-              <option value={search.token_id}>{search.token_id} (historical)</option>
+              <option value={search.token_id}>{search.token_id}</option>
             )}
             {directory.data?.tokens.map((token) => (
               <option key={token.token_id} value={token.token_id}>
-                {token.label} · {token.actor_display_name}
+                {token.label} ({token.actor_display_name})
               </option>
             ))}
           </select>
         </label>
         <label>
-          <span>Outcome</span>
+          <span>Result</span>
           <select
             value={search.outcome ?? ''}
             onChange={(event) => {
@@ -107,8 +104,8 @@ export function ActivityFilters({
                 onChange({ outcome: value || undefined })
             }}
           >
-            <option value="">All outcomes</option>
-            <option value="accepted">Accepted</option>
+            <option value="">All results</option>
+            <option value="accepted">Completed</option>
             <option value="denied">Denied</option>
             <option value="conflict">Conflict</option>
             <option value="failed">Failed</option>
@@ -146,14 +143,14 @@ export function ActivityFilters({
           />
         </label>
         <label>
-          <span>Resource type</span>
+          <span>Type</span>
           <input
             value={search.resource_type ?? ''}
             onChange={(event) => onChange({ resource_type: event.target.value || undefined })}
           />
         </label>
         <label>
-          <span>Resource ID</span>
+          <span>ID</span>
           <input
             value={search.resource_id ?? ''}
             onChange={(event) => onChange({ resource_id: event.target.value || undefined })}
@@ -198,7 +195,7 @@ export function ActivityFilters({
         {search.range === 'custom' && (
           <div className="activity-custom-range">
             <label>
-              <span>Since</span>
+              <span>From</span>
               <input
                 type="datetime-local"
                 value={search.since ?? ''}
@@ -206,7 +203,7 @@ export function ActivityFilters({
               />
             </label>
             <label>
-              <span>Until</span>
+              <span>To</span>
               <input
                 type="datetime-local"
                 value={search.until ?? ''}
@@ -237,9 +234,18 @@ export function ActivityFilters({
             })
           }
         >
-          <RotateCcw size="var(--icon-inline)" /> Clear all
+          Clear filters
         </button>
       </div>
     </details>
   )
+}
+
+/** Two agents can share a name, so a shared name also shows the ID. */
+function distinctNames(actors: Array<[string, string]>): Array<[string, string]> {
+  const names = actors.map(([, name]) => name)
+  return actors.map(([id, name]) => [
+    id,
+    names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} (${id})`,
+  ])
 }

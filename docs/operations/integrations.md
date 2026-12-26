@@ -16,12 +16,12 @@ while preserving provenance (original URL and capture timestamp).
 
 ### Workflow
 
-1. Open **Karakeep imports** under **Settings → Operations**. You can also
+1. Open **Karakeep imports** under **Settings → System**. You can also
    choose **Open Karakeep imports** in the Command Palette or **Import from
    Karakeep** in the **Capture** dialog.
 2. Search Karakeep and import selected bookmarks to your chosen workspace path.
    Only bookmarks you choose become Sangam documents.
-3. Use **Check for refresh** to re-fetch a bookmark. If you edited the imported document,
+3. Use **Check for updates** to re-fetch a bookmark. If you edited the imported document,
    Sangam shows a diff for review instead of overwriting your changes.
 4. Retry failed imports safely. Imports are idempotent, so retries never create
    duplicate documents.
@@ -61,16 +61,16 @@ Mini-app model allowlisting is enforced independently through
 `SANGAM_APP_INVOCATION_ALLOWED_MODELS`.
 
 Manage provider connections, model slugs, chat skills, and permission mode in
-**Settings -> AI & models**. Permission mode is stored in SQLite beside model
+**Settings -> AI**. Permission mode is stored in SQLite beside model
 selection:
 
-- **Review every effect** (default): Pauses every durable effect for an exact
+- **Ask before every change** (default): Pauses every durable effect for an exact
   approval decision.
-- **Private · ask before publishing**: Runs private changes without prompting
+- **Ask before publishing**: Runs private changes without prompting
   and attempts to apply chat proposals. Publishing, and any other change that
   publication readers would see, still waits for approval. See
   [permission modes](../chat-capabilities.md#permission-modes).
-- **YOLO · run without approval**: Runs effects without prompting and attempts
+- **Never ask**: Runs effects without prompting and attempts
   to apply chat proposals, subject to the same grants and revision checks.
 
 ### ChatKit domain registration
@@ -120,7 +120,7 @@ credential for the provider you use, such as an OpenRouter API key.
 - **Reverse proxies and Cloudflare:** Disable response buffering and client-side
   optimizations such as Rocket Loader on the application origin. Do not cache
   `/api/v1/chat` or `/api/v1/chatkit`.
-- **Key rotation:** Update the saved provider connection in **AI & models**.
+- **Key rotation:** Update the saved provider connection in **AI**.
   For an environment-provided key, update the deployment environment and
   recreate the container. A restart can interrupt active runs.
 

@@ -114,7 +114,7 @@ describe('DocumentCommentsRail', () => {
       </QueryClientProvider>,
     )
 
-  it('renders open comments with anchored vs detached badges', async () => {
+  it('marks only the comment whose passage changed', async () => {
     renderComponent()
 
     await waitFor(() => {
@@ -122,18 +122,17 @@ describe('DocumentCommentsRail', () => {
     })
     expect(screen.getByText('This comment was on an edited out section.')).toBeTruthy()
 
-    expect(screen.getByText('Anchored')).toBeTruthy()
-    expect(screen.getByText(/Detached/)).toBeTruthy()
+    expect(screen.getAllByText('Passage changed')).toHaveLength(1)
   })
 
   it('switches between filter tabs and shows resolved comments', async () => {
     renderComponent()
 
     await waitFor(() => {
-      expect(screen.getByText('Resolved (1)')).toBeTruthy()
+      expect(screen.getByRole('tab', { name: 'Resolved' })).toBeTruthy()
     })
 
-    fireEvent.click(screen.getByText('Resolved (1)'))
+    fireEvent.click(screen.getByRole('tab', { name: 'Resolved' }))
 
     expect(screen.getByText('Good title.')).toBeTruthy()
     expect(screen.queryByText('Please verify this phrasing.')).toBeNull()
@@ -144,10 +143,10 @@ describe('DocumentCommentsRail', () => {
     renderComponent()
 
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /Resolve/i }).length).toBeGreaterThan(0)
+      expect(screen.getAllByRole('button', { name: 'Resolve' }).length).toBeGreaterThan(0)
     })
 
-    const resolveBtns = screen.getAllByRole('button', { name: /Resolve/i })
+    const resolveBtns = screen.getAllByRole('button', { name: 'Resolve' })
     const resolveBtn = resolveBtns[0]
     if (!resolveBtn) throw new Error('Resolve button not found')
     fireEvent.click(resolveBtn)

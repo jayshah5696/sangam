@@ -11,16 +11,25 @@ import {
   type Workspace,
 } from './contracts'
 import { mergeLatestMessages } from './conversation-history'
+import { readable } from './labels'
 import { AppActionError, callAppTool } from './tool-client'
 
 const statuses = {
-  running: 'Assistant is working',
-  completed: 'Assistant turn completed',
-  needs_review: 'Review required',
-  failed: 'Assistant request failed',
-  cancelled: 'Assistant request cancelled',
-  interrupted: 'Assistant request interrupted',
-  result_expired: 'Assistant answer expired',
+  running: 'Working on your request',
+  completed: 'Answer ready',
+  needs_review: 'Suggested edit ready',
+  failed: 'Request failed',
+  cancelled: 'Request cancelled',
+  interrupted: 'Request interrupted',
+  result_expired: 'Answer expired',
+} as const
+const statusKinds = {
+  running: 'loading',
+  needs_review: 'success',
+  failed: 'error',
+  cancelled: 'error',
+  interrupted: 'error',
+  result_expired: 'error',
 } as const
 
 /** A submission keeps its exact arguments until the server confirms or rejects it, or the user abandons it. */
@@ -143,7 +152,9 @@ export function AssistantPane({
             setResult(null)
             setHistory(null)
           }
-          setRefreshError(failure instanceof Error ? failure.message : 'Assistant refresh failed.')
+          setRefreshError(
+            failure instanceof Error ? failure.message : 'The conversation could not be refreshed.',
+          )
         })
     }
     pendingRefresh.current = true
@@ -174,7 +185,7 @@ export function AssistantPane({
     try {
       await action()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Assistant action failed.')
+      setError(failure instanceof Error ? failure.message : 'The request failed.')
     } finally {
       setBusy(false)
     }
@@ -286,7 +297,7 @@ export function AssistantPane({
     )
     const part = page.items[0]
     if (!part || part.offset !== item.next_offset)
-      throw new Error('The message passage did not match its continuation.')
+      throw new Error('The rest of this message could not be read.')
     setHistory({
       ...history,
       items: history.items.map((current) =>
@@ -297,25 +308,21 @@ export function AssistantPane({
     })
   }
 
-  const includedRevision =
-    attempt?.revision_id ??
-    (context === 'selection' && selection.revision_id
-      ? selection.revision_id
-      : workspace.document.current_revision_id)
-  const includedSources =
-    attempt?.context_documents ??
-    (context === 'tabs'
-      ? workspace.layout.tabs
-          .filter((tab) => tab.document_id !== workspace.document.document_id)
-          .map((tab) => ({ document_id: tab.document_id, revision_id: tab.current_revision_id }))
-      : [])
+  const includedText = attempt?.selection_text ?? (context === 'selection' ? selection.text : '')
+  const includedPage =
+    attempt?.pdf_page_number ??
+    (context === 'selection'
+      ? selection.pdf_page_number
+      : workspace.location.kind === 'pdf'
+        ? workspace.location.page_number
+        : null)
   const canSend =
     workspace.can_infer && (phase === 'idle' || phase === 'terminal') && !busy && message.trim() !== ''
 
   return (
-    <section className="mcp-assistant" aria-label="Sangam assistant" hidden={!active}>
+    <section className="mcp-assistant" aria-label="AI chat" hidden={!active}>
       <header className="mcp-review-toolbar">
-        <h2>Sangam assistant</h2>
+        <h2>AI chat</h2>
         <div className="mcp-controls">
           <button
             className="secondary-action"
@@ -333,7 +340,7 @@ export function AssistantPane({
             New conversation
           </button>
           <button className="secondary-action" disabled={busy || localDirty} onClick={onClose}>
-            Close assistant
+            Close AI chat
           </button>
         </div>
       </header>
@@ -342,7 +349,7 @@ export function AssistantPane({
           <StateMessage
             compact
             kind="error"
-            title={error ? 'Assistant action failed' : 'Assistant refresh failed'}
+            title={error ? 'Request failed' : 'Could not refresh'}
             description={error || refreshError}
           />
         )}
@@ -350,57 +357,54 @@ export function AssistantPane({
           <StateMessage
             compact
             kind="error"
-            title="Previous assistant context is unavailable"
-            description="Current permissions do not cover every source in that conversation."
+            title="The earlier conversation is unavailable"
+            description="This connection cannot read every document in it."
           />
         )}
-        {phase === 'submitting' && <StateMessage compact kind="loading" title="Submitting request" />}
+        {phase === 'submitting' && <StateMessage compact kind="loading" title="Sending message" />}
         {phase === 'unconfirmedAttempt' && (
           <StateMessage
             compact
             kind="error"
-            title="Submission not confirmed"
-            description="Sangam may already have accepted this request. Retry checks first, so it cannot be sent twice. Discarding stops the retry but does not cancel an accepted request."
+            title="Message not confirmed"
+            description="Sangam may have received it. Retrying cannot send it twice. Stopping does not cancel a received message."
           />
         )}
-        {result && !attempt && (
-          <div
-            className="mcp-turn-status"
-            data-status={result.status}
-            role={
-              phase === 'running' || result.status === 'completed' || result.status === 'needs_review'
-                ? 'status'
-                : 'alert'
+        {result && !attempt && result.status === 'completed' && (
+          <span className="mcp-announcement" role="status">
+            {statuses.completed}
+          </span>
+        )}
+        {result && !attempt && result.status !== 'completed' && (
+          <StateMessage
+            compact
+            kind={statusKinds[result.status]}
+            title={statuses[result.status]}
+            description={result.error ?? undefined}
+            action={
+              phase === 'running' && (
+                <button
+                  className="secondary-action"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      const cancelled = assistantResultSchema.parse(
+                        await callAppTool(app, {
+                          type: 'assistant_cancel',
+                          workspace_id: workspace.workspace_id,
+                          request_key: result.request_key,
+                        }),
+                      )
+                      setResult(cancelled)
+                      await onAccepted()
+                    })
+                  }
+                >
+                  Cancel request
+                </button>
+              )
             }
-          >
-            <span className="mcp-turn-dot" aria-hidden="true" />
-            <div className="mcp-turn-copy">
-              <strong>{statuses[result.status]}</strong>
-              {result.error && <p>{result.error}</p>}
-            </div>
-            {phase === 'running' && (
-              <button
-                className="secondary-action"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    if (!result) return
-                    const cancelled = assistantResultSchema.parse(
-                      await callAppTool(app, {
-                        type: 'assistant_cancel',
-                        workspace_id: workspace.workspace_id,
-                        request_key: result.request_key,
-                      }),
-                    )
-                    setResult(cancelled)
-                    await onAccepted()
-                  })
-                }
-              >
-                Cancel request
-              </button>
-            )}
-          </div>
+          />
         )}
         {history && (
           <div className="mcp-assistant-messages" aria-label="Conversation messages">
@@ -432,33 +436,32 @@ export function AssistantPane({
         )}
         {result?.proposals.map((proposal) => (
           <div className="mcp-assistant-artifact" key={proposal.proposal_id}>
-            <span className="scope-badge">{proposal.status}</span>
             <button
               className="secondary-action"
               disabled={busy || localDirty}
               onClick={() => void run(() => onReview(proposal))}
             >
-              Review {proposal.summary ?? `proposal ${proposal.proposal_id}`}
+              Review {proposal.summary ?? 'suggested edit'}
             </button>
+            {proposal.status !== 'pending' && (
+              <span className="scope-badge">{readable(proposal.status)}</span>
+            )}
           </div>
         ))}
         {result?.effects.map((effect) => (
           <div className="mcp-assistant-artifact" key={effect.effect_id}>
-            <span>{effect.capability_id}</span>
-            <span className="scope-badge">{effect.status}</span>
-            <span className="mcp-review-reference">
-              {effect.revision_id ?? effect.resource_id ?? effect.effect_id}
-            </span>
+            <span>{readable(effect.capability_id)}</span>
+            {effect.status !== 'completed' && <span className="scope-badge">{readable(effect.status)}</span>}
           </div>
         ))}
         {result?.artifacts_truncated && (
-          <StateMessage compact kind="empty" title="More artifacts are available in Sangam" />
+          <StateMessage compact kind="empty" title="More results are available in Sangam" />
         )}
         <div className="mcp-assistant-composer" role="form" aria-label="Ask Sangam">
           <label className="mcp-review-field">
-            Assistant context
+            Include
             <select
-              aria-label="Assistant context"
+              aria-label="Include"
               value={context}
               disabled={busy || attempt !== null}
               onChange={(event) => {
@@ -466,43 +469,27 @@ export function AssistantPane({
                 if (value === 'active' || value === 'selection' || value === 'tabs') setContext(value)
               }}
             >
-              <option value="active">Saved active document</option>
+              <option value="active">This document</option>
               <option value="selection" disabled={selectionUnavailable}>
-                Selected saved passage
+                Selected text
               </option>
-              <option value="tabs">Saved revisions of open tabs</option>
+              <option value="tabs">All open documents</option>
             </select>
           </label>
-          <div className="mcp-assistant-context" role="region" aria-label="Included context">
-            <span>{workspace.document.title}</span>
-            <span className="mcp-review-reference">{includedRevision}</span>
-            {includedSources.map((source) => (
-              <div key={source.document_id}>
-                {workspace.layout.tabs.find((tab) => tab.document_id === source.document_id)?.title ??
-                  source.document_id}
-                <span className="mcp-review-reference"> {source.revision_id}</span>
-              </div>
-            ))}
-            {context === 'selection' && <blockquote>{attempt?.selection_text ?? selection.text}</blockquote>}
-            {attempt?.pdf_page_number ? (
-              <span>Page {attempt.pdf_page_number}</span>
-            ) : (
-              workspace.location.kind === 'pdf' && <span>Page {workspace.location.page_number}</span>
-            )}
-          </div>
-          {dirtyDocument && <p>Unsaved document edits are not included.</p>}
+          {(includedText || includedPage) && (
+            <div className="mcp-assistant-context" role="region" aria-label="Included text">
+              {includedPage && <span>Page {includedPage}</span>}
+              {includedText && <blockquote>{includedText}</blockquote>}
+            </div>
+          )}
+          {dirtyDocument && <p>Unsaved changes are not included.</p>}
           {!workspace.can_infer && (
-            <StateMessage
-              compact
-              kind="empty"
-              title="Sending requires inference permission"
-              description="Existing results remain readable with their source permissions."
-            />
+            <StateMessage compact kind="empty" title="This connection cannot use AI chat" />
           )}
           <label className="mcp-review-field">
-            Message to Sangam
+            Message
             <textarea
-              aria-label="Message to Sangam"
+              aria-label="Message"
               ref={composer}
               value={message}
               maxLength={16000}
@@ -514,10 +501,10 @@ export function AssistantPane({
             {attempt ? (
               <>
                 <button className="primary-button" disabled={busy} onClick={() => void run(submit)}>
-                  Retry submission
+                  Retry message
                 </button>
                 <button className="secondary-action" disabled={busy} onClick={abandonSubmission}>
-                  Discard unconfirmed submission
+                  Stop retrying
                 </button>
               </>
             ) : (

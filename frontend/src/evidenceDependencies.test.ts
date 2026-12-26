@@ -74,7 +74,7 @@ Next section continues here.
     const headIdentical = '# Results\n\nOutput improved by 14%. Across all temperature tests.'
     const analysisIdentical = analyzePassageRecheck(oldText, headIdentical)
     expect(analysisIdentical.status).toBe('identical')
-    expect(analysisIdentical.summary).toContain('verbatim')
+    expect(analysisIdentical.summary).toContain('is the same')
 
     const headModified = '# Results\n\nOutput improved by 12% across temperature tests.'
     const analysisModified = analyzePassageRecheck(

@@ -20,4 +20,3 @@ publication-editor-collapsed
 search-load-more
 theme-wireframe-inspector
 trusted
-welcome-pinned

@@ -51,10 +51,9 @@ describe('ChatCreateConfirmation', () => {
       />,
     )
 
-    expect(screen.getByRole('alertdialog').textContent).toContain('No document is created until you approve')
-    expect(screen.getByRole('alertdialog').textContent).toContain('Markdown document')
+    expect(screen.getByRole('alertdialog').textContent).toContain('Research note')
     expect(screen.getByLabelText('Document content to create').textContent).toBe('# Evidence')
-    fireEvent.click(screen.getByRole('button', { name: 'Approve Markdown document creation' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create document' }))
     expect(onApprove).toHaveBeenCalledOnce()
     expect(onCancel).not.toHaveBeenCalled()
   })
@@ -76,10 +75,9 @@ describe('ChatCreateConfirmation', () => {
       />,
     )
 
-    expect(screen.getByRole('alertdialog').textContent).toContain('HTML document')
-    expect(screen.getByRole('alertdialog').textContent).toContain('Create HTML document "Landing page"')
+    expect(screen.getByRole('alertdialog').textContent).toContain('Landing page')
     expect(screen.getByRole('alertdialog').textContent).toContain('sites/landing.html')
-    fireEvent.click(screen.getByRole('button', { name: 'Approve HTML document creation' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create document' }))
     expect(onApprove).toHaveBeenCalledOnce()
   })
 })

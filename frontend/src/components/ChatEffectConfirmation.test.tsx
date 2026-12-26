@@ -50,18 +50,18 @@ function renderCard(props: { pending?: boolean; error?: boolean; external?: bool
 describe('ChatEffectConfirmation', () => {
   it('says when a change can reach publication readers', () => {
     renderCard()
-    expect(screen.queryByText(/publication readers/)).toBeNull()
+    expect(screen.queryByText(/readers can see/)).toBeNull()
     cleanup()
     renderCard({ external: true })
-    expect(screen.getByText('This can change what publication readers see.')).toBeTruthy()
+    expect(screen.getByText('This changes what readers can see.')).toBeTruthy()
   })
 
   it('names the exact change and lets the reviewer approve or cancel it', () => {
     const { onApprove, onCancel } = renderCard()
 
     expect(screen.getByRole('alertdialog', { name: /Create project "Atlas"/ })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Approve project change' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel task' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onApprove).toHaveBeenCalledOnce()
     expect(onCancel).toHaveBeenCalledOnce()
   })
@@ -69,7 +69,7 @@ describe('ChatEffectConfirmation', () => {
   it('announces a failed decision and blocks a second one while one is in flight', () => {
     renderCard({ pending: true, error: true })
 
-    expect(screen.getByRole('alert').textContent).toContain('The decision could not be completed')
+    expect(screen.getByRole('alert').textContent).toContain('could not be saved')
     expect(screen.getByRole('button', { name: 'Applying…' }).hasAttribute('disabled')).toBe(true)
   })
 })

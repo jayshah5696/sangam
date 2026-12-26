@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, useLocation } from '@tanstack/react-router'
-import { BookmarkCheck } from 'lucide-react'
 import { z } from 'zod'
 import { api } from '../api'
 import { CsvPreview } from '../components/CsvPreview'
@@ -91,7 +90,7 @@ function PublicationPage() {
     return (
       <main className="publication-page publication-missing">
         <h1>Page not found</h1>
-        <p>This link is unavailable, private, expired, or no longer published.</p>
+        <p>The page may be private or unpublished, or the link may have expired.</p>
       </main>
     )
   }
@@ -104,24 +103,19 @@ function PublicationPage() {
       <header className="publication-header">
         <div className="publication-header-text">
           <h1>{content.title}</h1>
-          <div className="publication-meta-row">
-            <span className="publication-revision-pill">
-              {content.is_latest ? 'Latest revision' : `Revision ${content.revision_id}`}
-            </span>
-          </div>
+          {!content.is_latest && <span className="scope-badge">Older version</span>}
         </div>
         {hasEvidence && (
           <button
             type="button"
-            className={`evidence-drawer-toggle ${evidenceDrawerOpen ? 'active' : ''}`}
+            className="secondary-action evidence-drawer-toggle"
             onClick={() => setEvidenceOpenFor(evidenceDrawerOpen ? null : pageKey)}
             aria-expanded={evidenceDrawerOpen}
             aria-controls="publication-evidence-drawer"
-            aria-label={`Evidence drawer (${evidenceCount})`}
+            aria-label={`Evidence (${evidenceCount})`}
           >
-            <BookmarkCheck size="var(--icon-inline)" aria-hidden="true" />
             <span>Evidence</span>
-            <span className="evidence-badge">{evidenceCount}</span>
+            <span className="evidence-count">{evidenceCount}</span>
           </button>
         )}
       </header>

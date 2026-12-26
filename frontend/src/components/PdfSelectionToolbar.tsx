@@ -12,6 +12,7 @@ export type PdfTextSelection = {
   pageNumber: number
   selectedText: string
   geometry: PdfRect[]
+  readerTop: number
   anchor: { left: number; right: number; top: number; bottom: number; width: number }
 }
 
@@ -65,7 +66,7 @@ export function PdfSelectionToolbar({
       floatingPosition(
         selection.anchor,
         { width: bounds.width, height: bounds.height },
-        { width: window.innerWidth, height: window.innerHeight },
+        { width: window.innerWidth, height: window.innerHeight, top: selection.readerTop },
       ),
     )
   }, [selection])
@@ -127,14 +128,24 @@ export function PdfSelectionToolbar({
         {kept ? <Check size="var(--icon-inline)" /> : <BookmarkCheck size="var(--icon-inline)" />}
         {kept ? 'Kept' : 'Keep as evidence'}
       </button>
-      {error && <StateMessage compact kind="error" title="Evidence storage failed" description={error} />}
+      {error && <StateMessage compact kind="error" title="This did not work" description={error} />}
       <button type="button" disabled={pending} onClick={onAddNote}>
         <StickyNote size="var(--icon-inline)" /> Add note
       </button>
-      <button type="button" aria-label="Copy selected text" onClick={() => void copy('text')}>
+      <button
+        type="button"
+        aria-label="Copy selected text"
+        title="Copy selected text"
+        onClick={() => void copy('text')}
+      >
         {copied === 'text' ? <Check size="var(--icon-inline)" /> : <Copy size="var(--icon-inline)" />}
       </button>
-      <button type="button" aria-label="Copy Markdown citation" onClick={() => void copy('citation')}>
+      <button
+        type="button"
+        aria-label="Copy Markdown citation"
+        title="Copy Markdown citation"
+        onClick={() => void copy('citation')}
+      >
         {copied === 'citation' ? <Check size="var(--icon-inline)" /> : <FileText size="var(--icon-inline)" />}
       </button>
     </div>,

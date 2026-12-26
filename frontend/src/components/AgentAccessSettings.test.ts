@@ -5,6 +5,7 @@ import {
   buildTokenScopes,
   defaultExpirationValue,
   defaultTokenLifetimeHours,
+  describeScopes,
   sensitiveCapabilities,
   tokenPresets,
 } from './AgentAccessSettings'
@@ -48,6 +49,17 @@ describe('agent access contracts', () => {
     expect(tokenPresets['scoped-writer'].capabilities).not.toContain('restore')
     expect(tokenPresets['scoped-writer'].capabilities).not.toContain('delete')
     expect(tokenPresets['scoped-writer'].capabilities).not.toContain('publish')
+  })
+
+  it('describes access as one phrase per folder', () => {
+    expect(
+      describeScopes([
+        { capability: 'read', path_prefix: null },
+        { capability: 'search', path_prefix: null },
+        { capability: 'create', path_prefix: 'notes' },
+        { capability: 'inference', path_prefix: null },
+      ]),
+    ).toEqual(['Read and search in all folders', 'Create in notes', 'Use AI'])
   })
 
   it('uses a short default expiration', () => {

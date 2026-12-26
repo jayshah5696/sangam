@@ -19,7 +19,7 @@ export function SelectableHtmlText({
   }, [content])
   return (
     <details className="html-source-text" open={initiallyOpen}>
-      <summary>Selectable article text</summary>
+      <summary>View as plain text</summary>
       <article aria-label="Article source text">
         {evidenceSourceText(content, 'text/html')
           .split('\n')

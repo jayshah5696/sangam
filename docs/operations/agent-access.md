@@ -23,9 +23,10 @@ authentication before forwarding a request.
 
 ## Issue a token
 
-Create tokens in **Settings > Agents & access > Agent tokens** or via
-`POST /api/v1/agent-tokens`. **Access health** shows active, expired, and
-soon-to-expire tokens, recent denials, and recent agent activity.
+Create tokens in **Settings > Agent access > Access tokens** or via
+`POST /api/v1/agent-tokens`. Each token shows its access, last
+use, expiry, and requests denied today. A link at the top opens access problems
+that need review.
 
 Each token defines:
 
@@ -43,9 +44,8 @@ After creating a token:
 1. Select **Copy token** and save the secret bearer token in your agent's
    secret store as `SANGAM_TOKEN`. Sangam shows the secret once and does not
    store it in recoverable plaintext.
-2. Under **Client setup**, select **Copy MCP setup** for an MCP client or
-   **Copy REST setup** for the REST API and CLI. Both guides omit the secret.
-   The REST guide includes the instance URL and these discovery commands.
+2. Select **Copy MCP setup** for an MCP client or **Copy API setup** for the REST API and CLI. Both guides omit the secret.
+   The API guide includes the instance URL and these discovery commands.
 
    ```sh
    export SANGAM_API_URL='https://sangam.example.com'
@@ -56,8 +56,8 @@ After creating a token:
 Inject `SANGAM_TOKEN` through the agent's secret manager. Never paste bearer
 tokens into prompts, repositories, or discovery files.
 
-**MCP setup** in **Agents & access** also offers the server URL and MCP guide.
-**Check connection** verifies the token and tool catalog. **View MCP activity**
+**MCP setup** in **Agent access** also offers the server URL and MCP guide.
+**Test connection** verifies the token and tool catalog. **MCP activity**
 opens the filtered audit history. See [Connect another MCP client](../mcp.md#connect-another-mcp-client).
 
 ## Call the API and CLI
@@ -96,32 +96,33 @@ Path boundaries are checked on every request. An operation outside the token's
 prefix returns HTTP `403 forbidden` even when the capability is
 present.
 
-## Chat proposals
+## Suggested edits from chat
 
-Workspace chat creates revision-pinned **proposals** for edits to existing
-documents. Review mode leaves proposals pending. Private and YOLO modes attempt
-to apply them under the requester's current grants. Private mode leaves a
-proposal pending when it would change a file that a publication serves. The owner opens **Review changes**
-to apply, edit, request a revision for, or dismiss pending and stale proposals.
-Proposals survive server restarts.
+AI chat creates **suggested edits** to existing documents. Each one is tied to
+the version it was based on. **Ask before every change** leaves them for you to
+apply. **Ask before publishing** and **Never ask** try to apply them under the
+requester's current grants. **Ask before publishing** still waits when an edit
+would change a file that a publication serves. The owner opens **Review** to
+apply, edit, request changes to, or dismiss suggested edits.
+Suggested edits survive server restarts.
 
 The review inbox displays cited supporting passages, retrieved sources, and
 recorded turn context (source document, revision, selected passage, PDF page, or
-annotation) in separate sections. Older proposals without recorded context and
+annotation) in separate sections. Older suggested edits without recorded context and
 sources that are no longer readable are labeled explicitly. Choosing
-**Prepare revision request in chat** fills the source thread's composer with
-your feedback and proposal metadata without sending automatically, leaving the
-original proposal available. See [chat-capabilities.md](../chat-capabilities.md)
+**Request changes -> Continue in chat** fills the source thread's composer with
+your feedback and the details of the suggested edit without sending
+automatically. The original suggested edit stays available. See [chat-capabilities.md](../chat-capabilities.md)
 for the full contract.
 
 ## Incident response
 
-If an agent token is exposed or behaves unexpectedly:
+If an access token is exposed or behaves unexpectedly:
 
-1. **Revoke immediately** in **Settings -> Agents & access** or via
+1. **Revoke immediately** in **Settings -> Agent access** or via
    `DELETE /api/v1/agent-tokens/{token_id}`. Revocation takes effect on the next
    request and on the next tool call or effect check in any running chat turn.
-2. **Inspect Activity insights** to review recent denials, conflicts,
+2. **Open Activity -> Overview** to review recent denials, conflicts,
    publication changes, and failures. Acknowledging an item clears it from
    **Needs attention** without deleting immutable ledger rows; a later matching
    failure reappears automatically.

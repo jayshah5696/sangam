@@ -1,9 +1,12 @@
-import { useId, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import { Activity, AlertTriangle, Bot, KeyRound, Pencil, RefreshCw, ShieldOff, X } from 'lucide-react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { ChevronRight, MoreHorizontal, X } from 'lucide-react'
 import { api, type AgentToken, type IssuedAgentToken, type TokenScope } from '../api'
+import { ActionMenu, ActionMenuItem } from './ActionMenu'
+import { InfoTip } from './ui/InfoTip'
 import { ModalDialog } from './ui/ModalDialog'
+import { SettingsSection } from './ui/SettingsSection'
 import { OneTimeSecret } from './OneTimeSecret'
 import { mcpSettingsQuery, mcpSetup } from './McpAccessSettings'
 import { StateMessage } from './ui/StateMessage'
@@ -45,57 +48,47 @@ const mutationCapabilities = new Set<Capability>([
 
 export type TokenPreset = {
   label: string
-  description: string
   capabilities: Capability[]
   prefixes: ScopePrefixes
 }
 
-export interface SensitiveCapabilityMap {
-  restore?: string
-  delete?: string
-  publish?: string
-  inference?: string
-  read?: string
-  search?: string
-  create?: string
-  update?: string
-  move?: string
-  tag?: string
-}
+const capabilityNames = {
+  read: 'Read',
+  search: 'Search',
+  create: 'Create',
+  update: 'Edit',
+  move: 'Move',
+  tag: 'Tag',
+  restore: 'Restore',
+  delete: 'Delete',
+  publish: 'Publish',
+  inference: 'Use AI',
+} satisfies Record<Capability, string>
 
-const sensitiveCapabilityDescriptions: SensitiveCapabilityMap = {
-  restore: 'Restore can replace the current document content with an earlier revision.',
-  delete: 'Delete can move documents out of the active workspace and into trash.',
-  publish: 'Publish can expose document content through a shareable publication.',
-  inference: 'Inference can spend the server operator’s external model budget.',
-}
+const sensitiveCapabilityDescriptions = new Map<Capability, string>([
+  ['restore', 'Restore can replace a document with an older version.'],
+  ['delete', 'Delete can move documents to trash.'],
+  ['publish', 'Publish can make documents public.'],
+  ['inference', 'Use AI spends your AI model budget.'],
+])
 
-export interface PresetMap {
-  'read-only': TokenPreset
-  'scoped-writer': TokenPreset
-  assistant: TokenPreset
-}
-
-export const tokenPresets: PresetMap = {
+export const tokenPresets = {
   'read-only': {
     label: 'Read only',
-    description: 'Read and search only under /agents/**.',
     capabilities: ['read', 'search'],
     prefixes: { read: 'agents', search: 'agents', write: 'agents' },
   },
   'scoped-writer': {
-    label: 'Scoped writer',
-    description: 'Read, search, and routine edits under /agents/**.',
+    label: 'Read and edit',
     capabilities: ['read', 'search', 'create', 'update', 'move', 'tag'],
     prefixes: { read: 'agents', search: 'agents', write: 'agents' },
   },
   assistant: {
-    label: 'Workspace assistant',
-    description: 'Read and search under /agents/**. Inference can spend the server’s model budget.',
+    label: 'Read and use AI',
     capabilities: ['read', 'search', 'inference'],
     prefixes: { read: 'agents', search: 'agents', write: 'agents' },
   },
-}
+} satisfies Record<TokenPresetId, TokenPreset>
 
 export const defaultTokenLifetimeHours = 24
 export const expiryWarningDays = 7
@@ -126,17 +119,11 @@ export function defaultExpirationValue(now = new Date()): string {
   return localTime.toISOString().slice(0, 16)
 }
 
-export function tokenStatus(
-  token: AgentToken,
-  now = new Date(),
-): 'active' | 'expiring' | 'expired' | 'revoked' | 'rotated' {
-  if (token.rotated_from_token_id) return 'rotated'
-  if (token.revoked_at) return 'revoked'
-  if (!token.expires_at) return 'active'
-  const expiresAt = new Date(token.expires_at)
-  if (expiresAt <= now) return 'expired'
-  if (expiresAt.getTime() <= now.getTime() + expiryWarningDays * 24 * 60 * 60 * 1000) return 'expiring'
-  return 'active'
+function tokenExpiry(token: AgentToken, now = new Date()): 'valid' | 'soon' | 'expired' {
+  if (!token.expires_at) return 'valid'
+  const remaining = new Date(token.expires_at).getTime() - now.getTime()
+  if (remaining <= 0) return 'expired'
+  return remaining <= expiryWarningDays * 24 * 60 * 60 * 1000 ? 'soon' : 'valid'
 }
 
 export function buildTokenScopes(selected: Set<Capability>, prefixes: ScopePrefixes): TokenScope[] {
@@ -159,12 +146,28 @@ export function buildTokenScopes(selected: Set<Capability>, prefixes: ScopePrefi
 
 export function sensitiveCapabilities(selected: Set<Capability>): Capability[] {
   return capabilities.filter(
-    (capability) => selected.has(capability) && sensitiveCapabilityDescriptions[capability] !== undefined,
+    (capability) => selected.has(capability) && sensitiveCapabilityDescriptions.has(capability),
   )
 }
 
-function formatEffectiveScope(scope: TokenScope): string {
-  return `${scope.capability}: ${scope.path_prefix ? `/${scope.path_prefix}/**` : '/** (workspace-wide)'}`
+/** One plain phrase per folder, such as "Read and search in notes". */
+export function describeScopes(scopes: TokenScope[]): string[] {
+  const byFolder = new Map<string | null, string[]>()
+  const phrases: string[] = []
+  for (const scope of scopes) {
+    if (scope.capability === 'inference') continue
+    const names = byFolder.get(scope.path_prefix) ?? []
+    names.push(capabilityNames[scope.capability])
+    byFolder.set(scope.path_prefix, names)
+  }
+  for (const [folder, names] of byFolder) {
+    const verbs = names.map((name, index) => (index === 0 ? name : name.toLowerCase()))
+    const last = verbs.pop()
+    const list = verbs.length ? `${verbs.join(', ')} and ${last}` : last
+    phrases.push(`${list} in ${folder ?? 'all folders'}`)
+  }
+  if (scopes.some((scope) => scope.capability === 'inference')) phrases.push('Use AI')
+  return phrases
 }
 
 export function calculateFutureDate(days: number): string {
@@ -193,6 +196,30 @@ function prefixesFromScopes(scopes: TokenScope[]): ScopePrefixes {
   return { read: prefix('read'), search: prefix('search'), write }
 }
 
+type TokenAccess = {
+  selected: Set<Capability>
+  prefixes: ScopePrefixes
+  sensitiveConfirmed: boolean
+}
+
+type TokenAccessError = 'capability' | 'folder' | 'confirmation' | null
+
+function tokenAccessError({ selected, prefixes, sensitiveConfirmed }: TokenAccess): TokenAccessError {
+  if (selected.size === 0) return 'capability'
+  const changesDocuments = [...selected].some((capability) => mutationCapabilities.has(capability))
+  if (changesDocuments && normalizePrefixInput(prefixes.write) === null) return 'folder'
+  if (sensitiveCapabilities(selected).length > 0 && !sensitiveConfirmed) return 'confirmation'
+  return null
+}
+
+function focusAccessError(form: HTMLFormElement) {
+  requestAnimationFrame(() => {
+    const field = form.querySelector<HTMLElement>('[data-access-error]')
+    field?.closest('details')?.setAttribute('open', '')
+    field?.focus()
+  })
+}
+
 export function AgentAccessSettings() {
   const queryClient = useQueryClient()
   const tokens = useQuery({ queryKey: queryKeys.agentTokens.root, queryFn: api.listAgentTokens })
@@ -202,669 +229,571 @@ export function AgentAccessSettings() {
     queryFn: () =>
       api.activitySummary({ since: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString() }),
   })
-  const [actorId, setActorId] = useState('agent:researcher')
-  const [displayName, setDisplayName] = useState('Researcher')
-  const [label, setLabel] = useState('Research workspace')
-  const [prefixes, setPrefixes] = useState<ScopePrefixes>(() => ({ ...tokenPresets['read-only'].prefixes }))
-  const [expiresAt, setExpiresAt] = useState(defaultExpirationValue)
-  const [selected, setSelected] = useState<Set<Capability>>(
-    () => new Set(tokenPresets['read-only'].capabilities),
-  )
-  const [activePreset, setActivePreset] = useState<TokenPresetId | null>('read-only')
-  const [sensitiveConfirmed, setSensitiveConfirmed] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [issued, setIssued] = useState<IssuedAgentToken | null>(null)
-  const [validationAttempted, setValidationAttempted] = useState(false)
   const [editing, setEditing] = useState<AgentToken | null>(null)
   const [rotating, setRotating] = useState<AgentToken | null>(null)
-  const [showRevoked, setShowRevoked] = useState(false)
-  const issueButtonRef = useRef<HTMLButtonElement>(null)
-  const writePrefixRef = useRef<HTMLInputElement>(null)
-  const sensitiveConfirmationRef = useRef<HTMLInputElement>(null)
 
-  const scopes = buildTokenScopes(selected, prefixes)
-  const selectedSensitiveCapabilities = sensitiveCapabilities(selected)
-  const hasMutations = [...selected].some((capability) => mutationCapabilities.has(capability))
-  const writePrefixMissing = hasMutations && normalizePrefixInput(prefixes.write) === null
-  const sensitiveConfirmationMissing = selectedSensitiveCapabilities.length > 0 && !sensitiveConfirmed
-  const capabilityMissing = selected.size === 0
-
-  const closeIssuedSecret = () => {
-    setIssued(null)
-    if (issued && !issued.rotated_from_token_id) {
-      window.requestAnimationFrame(() => issueButtonRef.current?.focus())
-    }
-  }
-
-  const focusFirstIssueError = () => {
-    if (capabilityMissing) {
-      document.querySelector<HTMLElement>('.capability-grid input')?.focus()
-    } else if (writePrefixMissing) {
-      writePrefixRef.current?.focus()
-    } else if (sensitiveConfirmationMissing) {
-      sensitiveConfirmationRef.current?.focus()
-    }
-  }
-
-  const choosePreset = (presetId: TokenPresetId) => {
-    const preset = tokenPresets[presetId]
-    setSelected(new Set(preset.capabilities))
-    setPrefixes({ ...preset.prefixes })
-    setActivePreset(presetId)
-    setSensitiveConfirmed(false)
-  }
-
-  const updatePrefix = (kind: keyof ScopePrefixes, value: string) => {
-    setPrefixes((current) => ({ ...current, [kind]: value }))
-    setActivePreset(null)
-  }
-
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot }),
+    ])
   const issue = useMutation({
-    mutationFn: () =>
-      api.issueAgentToken({
-        actor_id: actorId,
-        display_name: displayName,
-        label,
-        scopes,
-        expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
-      }),
+    mutationFn: api.issueAgentToken,
     onSuccess: async (token) => {
-      setValidationAttempted(false)
+      setCreating(false)
       setIssued(token)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
+      await refresh()
     },
   })
-
   const rotate = useMutation({
     mutationFn: (tokenId: string) => api.rotateAgentToken(tokenId),
     onSuccess: async (token) => {
       setRotating(null)
       setIssued(token)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
+      await refresh()
     },
   })
-
   const update = useMutation({
-    mutationFn: (input: {
-      tokenId: string
-      expected_version: number
-      label: string
-      scopes: TokenScope[]
-      expires_at: string | null
-    }) => {
-      const { tokenId, ...body } = input
-      return api.updateAgentToken(tokenId, body)
-    },
+    mutationFn: ({ tokenId, ...body }: TokenChange & { tokenId: string }) =>
+      api.updateAgentToken(tokenId, body),
     onSuccess: async () => {
       setEditing(null)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
+      await refresh()
     },
   })
-
   const revoke = useMutation({
     mutationFn: (tokenId: string) => api.revokeAgentToken(tokenId),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.agentTokens.root })
-      await queryClient.invalidateQueries({ queryKey: queryKeys.activity.summaryRoot })
-    },
+    onSuccess: refresh,
   })
 
-  return (
-    <section className="settings-panel" id="agent-access" tabIndex={-1} aria-labelledby="agent-tokens-title">
-      <header>
-        <Bot size="var(--icon-section)" />
-        <div>
-          <h2 id="agent-tokens-title">Agent tokens</h2>
-          <p>Issue, scope, rotate, and revoke tokens for MCP and the REST API.</p>
-        </div>
-        <span className="scope-badge workspace">Shared workspace</span>
-      </header>
-      <div className="settings-panel-body agent-access-settings">
-        {issued && (
-          <ModalDialog
-            className="one-time-secret-dialog"
-            ariaLabel="New agent token secret"
-            onClose={closeIssuedSecret}
-          >
-            <OneTimeSecret
-              title={issued.rotated_from_token_id ? 'Token rotated' : 'Copy this token now'}
-              description={
-                issued.rotated_from_token_id
-                  ? 'The previous token is revoked. Sangam stores only this new token’s hash.'
-                  : 'Sangam stores only its hash. This value will not be shown again.'
-              }
-              value={issued.token}
-              copyLabel="Copy token"
-              setupCopies={[
-                ...(mcp.data?.enabled
-                  ? [
-                      {
-                        label: 'Copy MCP setup',
-                        copiedLabel: 'MCP setup copied',
-                        value: mcpSetup().instructions,
-                      },
-                    ]
-                  : []),
-                {
-                  label: 'Copy REST setup',
-                  copiedLabel: 'REST setup copied',
-                  value: agentSetupInstructions(),
-                },
-              ]}
-              icon={<KeyRound size="var(--icon-section)" />}
-              dismissLabel="I saved it"
-              onDismiss={closeIssuedSecret}
-            />
-          </ModalDialog>
-        )}
-        {rotating && (
-          <AgentTokenRotator
-            token={rotating}
-            pending={rotate.isPending}
-            error={rotate.isError ? rotate.error.message : null}
-            onClose={() => setRotating(null)}
-            onRotate={() => rotate.mutate(rotating.token_id)}
-          />
-        )}
-        {editing && (
-          <AgentTokenEditor
-            key={`${editing.token_id}:${editing.version}`}
-            token={editing}
-            pending={update.isPending}
-            error={update.isError ? update.error.message : null}
-            onClose={() => setEditing(null)}
-            onSave={(input) => update.mutate({ tokenId: editing.token_id, ...input })}
-          />
-        )}
-        <section
-          className="agent-access-health"
-          id="access-health"
-          tabIndex={-1}
-          aria-labelledby="access-health-title"
-        >
-          <div className="settings-subtitle">
-            <div>
-              <ShieldOff size="var(--icon-control)" />
-              <h3 id="access-health-title">Access health</h3>
-            </div>
-            {health.data && health.data.access_health.attention_count > 0 && (
-              <Link
-                className="secondary-action"
-                to="/activity"
-                search={{ view: 'insights', range: '7d', attention: true }}
-              >
-                Review issues
-              </Link>
-            )}
-          </div>
-          {health.isLoading && <StateMessage compact kind="loading" title="Loading access health" />}
-          {health.isError && (
-            <StateMessage
-              compact
-              kind="error"
-              title="Access health unavailable"
-              description="Token management is still available."
-              action={<button onClick={() => void health.refetch()}>Retry</button>}
-            />
-          )}
-          {health.data && (
-            <div className="agent-health-metrics">
-              <span>
-                <strong>{health.data.access_health.active_tokens}</strong> active
-              </span>
-              <span>
-                <strong>{health.data.access_health.expiring_soon_tokens}</strong> expiring within{' '}
-                {expiryWarningDays} days
-              </span>
-              <span>
-                <strong>{health.data.access_health.expired_tokens}</strong> expired
-              </span>
-              <span>
-                <strong>{health.data.access_health.recent_denied}</strong> denied today
-              </span>
-              <span>
-                {health.data.access_health.latest_activity_at
-                  ? `Last activity ${formatDateTime(health.data.access_health.latest_activity_at)}`
-                  : 'No agent activity yet'}
-              </span>
-            </div>
-          )}
-        </section>
-        <form
-          className="agent-token-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            setValidationAttempted(true)
-            if (capabilityMissing || writePrefixMissing || sensitiveConfirmationMissing) {
-              requestAnimationFrame(focusFirstIssueError)
-              return
-            }
-            if (actorId && displayName && label) issue.mutate()
-          }}
-        >
-          <fieldset className="agent-token-presets">
-            <legend>Start with a safe preset</legend>
-            <div>
-              {(['read-only', 'scoped-writer', 'assistant'] as const).map((presetId) => {
-                const preset = tokenPresets[presetId]
-                return (
-                  <button
-                    key={presetId}
-                    type="button"
-                    className="agent-token-preset"
-                    aria-pressed={activePreset === presetId}
-                    onClick={() => choosePreset(presetId)}
-                  >
-                    <strong>{preset.label}</strong>
-                    <small>{preset.description}</small>
-                  </button>
-                )
-              })}
-            </div>
-          </fieldset>
+  const activeTokens = tokens.data?.filter((token) => !token.revoked_at) ?? []
+  const revokedTokens = tokens.data?.filter((token) => token.revoked_at) ?? []
+  const attention = health.data?.access_health.attention_count ?? 0
 
-          <label>
-            <span>Actor ID</span>
+  return (
+    <>
+      {attention > 0 && (
+        <Link
+          className="settings-link settings-attention"
+          to="/activity"
+          search={{ view: 'insights', range: '7d', attention: true }}
+        >
+          {attention === 1 ? '1 access problem to review' : `${attention} access problems to review`}
+          <ChevronRight size="var(--icon-control)" aria-hidden="true" />
+        </Link>
+      )}
+      <SettingsSection
+        id="agent-access"
+        title="Access tokens"
+        info="Agents sign in to Sangam with an access token."
+        action={
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              issue.reset()
+              setCreating(true)
+            }}
+          >
+            Create access token
+          </button>
+        }
+      >
+        {tokens.isLoading && <StateMessage compact kind="loading" title="Loading access tokens" />}
+        {tokens.isError && (
+          <StateMessage
+            compact
+            kind="error"
+            title="Access tokens could not be loaded"
+            action={<button onClick={() => void tokens.refetch()}>Retry</button>}
+          />
+        )}
+        {tokens.data && activeTokens.length === 0 && (
+          <StateMessage compact kind="empty" title="No active access tokens" />
+        )}
+        {revoke.isError && (
+          <p className="error-text" role="alert">
+            The token could not be revoked. {revoke.error.message}
+          </p>
+        )}
+        <ul className="page-list">
+          {activeTokens.map((token) => (
+            <TokenRow
+              key={token.token_id}
+              token={token}
+              onEdit={() => {
+                update.reset()
+                setEditing(token)
+              }}
+              onRotate={() => {
+                rotate.reset()
+                setRotating(token)
+              }}
+              onRevoke={() => revoke.mutate(token.token_id)}
+            />
+          ))}
+        </ul>
+        {revokedTokens.length > 0 && (
+          <details className="settings-disclosure">
+            <summary>Revoked tokens</summary>
+            <ul className="page-list">
+              {revokedTokens.map((token) => (
+                <li key={token.token_id} id={token.token_id} className="page-row token-row" tabIndex={-1}>
+                  <div>
+                    <h3>{token.actor_display_name}</h3>
+                    <div className="page-row-meta">
+                      <span>{token.label}</span>
+                      <span>Revoked {formatDateTime(token.revoked_at!)}</span>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </SettingsSection>
+
+      {creating && (
+        <CreateTokenDialog
+          pending={issue.isPending}
+          error={issue.isError ? issue.error.message : null}
+          onClose={() => setCreating(false)}
+          onCreate={(input) => issue.mutate(input)}
+        />
+      )}
+      {issued && (
+        <ModalDialog className="settings-dialog" ariaLabel="New access token" onClose={() => setIssued(null)}>
+          <OneTimeSecret
+            title="Copy this token now"
+            description="You cannot see it again after you close this window."
+            value={issued.token}
+            copyLabel="Copy token"
+            setupCopies={[
+              ...(mcp.data?.enabled
+                ? [
+                    {
+                      label: 'Copy MCP setup',
+                      copiedLabel: 'MCP setup copied',
+                      value: mcpSetup().instructions,
+                    },
+                  ]
+                : []),
+              {
+                label: 'Copy API setup',
+                copiedLabel: 'API setup copied',
+                value: agentSetupInstructions(),
+              },
+            ]}
+            dismissLabel="I saved it"
+            onDismiss={() => setIssued(null)}
+          />
+        </ModalDialog>
+      )}
+      {rotating && (
+        <ModalDialog
+          className="settings-dialog"
+          ariaLabel={`Rotate token for ${rotating.label}`}
+          onClose={() => setRotating(null)}
+        >
+          <DialogHeader title="Rotate access token" onClose={() => setRotating(null)} />
+          <div className="settings-dialog-body">
+            <p role="alert">
+              The current token stops working at once. {rotating.actor_display_name} cannot use Sangam until
+              you give it the new token.
+            </p>
+            {rotate.isError && (
+              <p className="error-text" role="alert">
+                {rotate.error.message}
+              </p>
+            )}
+            <div className="dialog-actions">
+              <button type="button" onClick={() => setRotating(null)} disabled={rotate.isPending}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger-action"
+                disabled={rotate.isPending}
+                onClick={() => rotate.mutate(rotating.token_id)}
+              >
+                Rotate token
+              </button>
+            </div>
+          </div>
+        </ModalDialog>
+      )}
+      {editing && (
+        <EditTokenDialog
+          key={`${editing.token_id}:${editing.version}`}
+          token={editing}
+          pending={update.isPending}
+          error={update.isError ? update.error.message : null}
+          onClose={() => setEditing(null)}
+          onSave={(input) => update.mutate({ tokenId: editing.token_id, ...input })}
+        />
+      )}
+    </>
+  )
+}
+
+function TokenRow({
+  token,
+  onEdit,
+  onRotate,
+  onRevoke,
+}: {
+  token: AgentToken
+  onEdit: () => void
+  onRotate: () => void
+  onRevoke: () => void
+}) {
+  const expiry = tokenExpiry(token)
+  return (
+    <li id={token.token_id} className="page-row token-row" tabIndex={-1}>
+      <div>
+        <h3>{token.actor_display_name}</h3>
+        <div className="page-row-meta">
+          <span>{token.label}</span>
+          {describeScopes(token.scopes).map((phrase) => (
+            <span key={phrase}>{phrase}</span>
+          ))}
+          <span>{token.last_used_at ? `Last used ${formatDateTime(token.last_used_at)}` : 'Never used'}</span>
+          {token.recent_denied_count > 0 && (
+            <span className="token-denied">
+              {token.recent_denied_count === 1
+                ? '1 denied request today'
+                : `${token.recent_denied_count} denied requests today`}
+            </span>
+          )}
+          {token.expires_at && (
+            <span className={`token-expiry-${expiry}`}>
+              {expiry === 'expired' ? 'Expired' : 'Expires'} {formatDateTime(token.expires_at)}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="settings-actions">
+        <button type="button" onClick={onEdit}>
+          {expiry === 'expired' ? 'Renew' : 'Edit'}
+        </button>
+        <ActionMenu
+          className="icon-button"
+          label={`More actions for ${token.label}`}
+          icon={<MoreHorizontal size="var(--icon-control)" />}
+        >
+          {(close) => (
+            <>
+              <ViewActivityItem token={token} onSelect={close} />
+              <ActionMenuItem
+                onSelect={() => {
+                  close()
+                  onRotate()
+                }}
+              >
+                Rotate token
+              </ActionMenuItem>
+              <ActionMenuItem
+                className="danger"
+                onSelect={() => {
+                  close()
+                  onRevoke()
+                }}
+              >
+                Revoke token
+              </ActionMenuItem>
+            </>
+          )}
+        </ActionMenu>
+      </div>
+    </li>
+  )
+}
+
+function ViewActivityItem({ token, onSelect }: { token: AgentToken; onSelect: () => void }) {
+  const navigate = useNavigate()
+  return (
+    <ActionMenuItem
+      onSelect={() => {
+        onSelect()
+        void navigate({
+          to: '/activity',
+          search: { view: 'activity', range: '30d', actor_id: token.actor_id, token_id: token.token_id },
+        })
+      }}
+    >
+      View activity
+    </ActionMenuItem>
+  )
+}
+
+function DialogHeader({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <header>
+      <h2>{title}</h2>
+      <button type="button" className="icon-button" aria-label={`Close ${title}`} onClick={onClose}>
+        <X size="var(--icon-control)" />
+      </button>
+    </header>
+  )
+}
+
+function CreateTokenDialog({
+  pending,
+  error,
+  onClose,
+  onCreate,
+}: {
+  pending: boolean
+  error: string | null
+  onClose: () => void
+  onCreate: (input: Parameters<typeof api.issueAgentToken>[0]) => void
+}) {
+  const [actorId, setActorId] = useState('agent:researcher')
+  const [displayName, setDisplayName] = useState('Researcher')
+  const [label, setLabel] = useState('Research workspace')
+  const [expiresAt, setExpiresAt] = useState(defaultExpirationValue)
+  const [preset, setPreset] = useState<TokenPresetId | null>('read-only')
+  const [access, setAccess] = useState<TokenAccess>(() => presetAccess('read-only'))
+  const [attempted, setAttempted] = useState(false)
+  const accessError = tokenAccessError(access)
+  const scopes = buildTokenScopes(access.selected, access.prefixes)
+
+  return (
+    <ModalDialog className="settings-dialog" ariaLabel="Create access token" onClose={onClose}>
+      <DialogHeader title="Create access token" onClose={onClose} />
+      <form
+        className="settings-dialog-body"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setAttempted(true)
+          if (accessError) return focusAccessError(event.currentTarget)
+          onCreate({
+            actor_id: actorId,
+            display_name: displayName,
+            label,
+            scopes,
+            expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
+          })
+        }}
+      >
+        <div className="settings-form">
+          <label className="settings-field">
+            Agent name
+            <input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          </label>
+          <div className="settings-field">
+            <span>
+              <label htmlFor="agent-id">Agent ID</label>
+              <InfoTip label="About Agent ID">
+                Activity is grouped by this ID. Use the same ID when one agent has more than one token.
+              </InfoTip>
+            </span>
             <input
+              id="agent-id"
               required
               value={actorId}
               onChange={(event) => setActorId(event.target.value)}
               autoComplete="off"
             />
-          </label>
-          <label>
-            <span>Display name</span>
-            <input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-          </label>
-          <label>
-            <span>Token label</span>
+          </div>
+          <label className="settings-field">
+            Token name
             <input required value={label} onChange={(event) => setLabel(event.target.value)} />
           </label>
-          <label>
-            <span>Expiration</span>
+          <div className="settings-field">
+            <span>
+              <label htmlFor="token-expires">Expires</label>
+              <InfoTip label="About Expires">Clear the date for a token that does not expire.</InfoTip>
+            </span>
             <input
+              id="token-expires"
               type="datetime-local"
               value={expiresAt}
               onChange={(event) => setExpiresAt(event.target.value)}
             />
-            <small>
-              Defaults to {defaultTokenLifetimeHours} hours. Clear only for a managed long-lived integration.
-            </small>
-          </label>
+          </div>
+        </div>
 
-          <details className="agent-advanced-disclosure" open={activePreset === null}>
-            <summary>Custom capabilities and workspace boundaries</summary>
-            <div className="agent-advanced-content">
-              <div className="agent-token-prefixes">
-                <label>
-                  <span>Read path prefix</span>
-                  <input
-                    value={prefixes.read}
-                    onChange={(event) => updatePrefix('read', event.target.value)}
-                  />
-                  <small>Empty means the whole workspace.</small>
-                </label>
-                <label>
-                  <span>Search path prefix</span>
-                  <input
-                    value={prefixes.search}
-                    onChange={(event) => updatePrefix('search', event.target.value)}
-                  />
-                  <small>Search is also limited by the read grant.</small>
-                </label>
-                <label>
-                  <span>Write path prefix</span>
-                  <input
-                    ref={writePrefixRef}
-                    value={prefixes.write}
-                    aria-invalid={writePrefixMissing}
-                    aria-describedby={writePrefixMissing ? 'write-prefix-error' : undefined}
-                    onChange={(event) => updatePrefix('write', event.target.value)}
-                  />
-                  <small id={writePrefixMissing ? 'write-prefix-error' : undefined}>
-                    {writePrefixMissing
-                      ? 'A prefix is required for mutation capabilities.'
-                      : 'Shared by all mutations.'}
-                  </small>
-                </label>
-              </div>
-
-              <fieldset>
-                <legend>Capabilities</legend>
-                <div className="capability-grid">
-                  {capabilities.map((capability) => {
-                    const isSensitive = sensitiveCapabilityDescriptions[capability] !== undefined
-                    return (
-                      <label key={capability} className={isSensitive ? 'sensitive' : undefined}>
-                        <input
-                          type="checkbox"
-                          checked={selected.has(capability)}
-                          onChange={() => {
-                            setSelected((current) => {
-                              const next = new Set(current)
-                              if (next.has(capability)) next.delete(capability)
-                              else next.add(capability)
-                              return next
-                            })
-                            setActivePreset(null)
-                            setSensitiveConfirmed(false)
-                          }}
-                        />
-                        {capability}
-                      </label>
-                    )
-                  })}
-                </div>
-              </fieldset>
-
-              {selectedSensitiveCapabilities.length > 0 && (
-                <div className="agent-capability-warning" role="alert">
-                  <AlertTriangle size="var(--icon-section)" />
-                  <div>
-                    <strong>High-impact access selected</strong>
-                    <ul>
-                      {selectedSensitiveCapabilities.map((capability) => (
-                        <li key={capability}>{sensitiveCapabilityDescriptions[capability]}</li>
-                      ))}
-                    </ul>
-                    <label>
-                      <input
-                        ref={sensitiveConfirmationRef}
-                        type="checkbox"
-                        checked={sensitiveConfirmed}
-                        onChange={(event) => setSensitiveConfirmed(event.target.checked)}
-                      />
-                      I understand and intend to grant these high-impact capabilities.
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <section className="agent-scope-preview" aria-labelledby="effective-scope-title">
-                <div>
-                  <strong id="effective-scope-title">Effective scope</strong>
-                </div>
-                {scopes.length > 0 ? (
-                  <ul>
-                    {scopes.map((scope) => (
-                      <li key={`${scope.capability}:${scope.path_prefix ?? '*'}`}>
-                        {formatEffectiveScope(scope)}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>Choose at least one capability.</p>
-                )}
-                <small>{expiresAt ? `Expires ${formatDateTime(expiresAt)}` : 'No expiration set.'}</small>
-              </section>
-            </div>
+        <div className="token-access">
+          <div className="segments" role="group" aria-label="Access">
+            {tokenPresetIds.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={preset === id}
+                onClick={() => {
+                  setPreset(id)
+                  setAccess(presetAccess(id))
+                }}
+              >
+                {tokenPresets[id].label}
+              </button>
+            ))}
+          </div>
+          <p className="token-summary">
+            {describeScopes(scopes).map((phrase) => (
+              <span key={phrase}>{phrase}</span>
+            ))}
+          </p>
+          <details className="settings-disclosure">
+            <summary>Change folders and permissions</summary>
+            <TokenAccessFields
+              access={access}
+              error={attempted ? accessError : null}
+              onChange={(next) => {
+                setPreset(null)
+                setAccess(next)
+              }}
+            />
           </details>
-
-          {validationAttempted &&
-            (capabilityMissing || writePrefixMissing || sensitiveConfirmationMissing) && (
-              <div className="agent-token-validation" role="alert" tabIndex={-1}>
-                <AlertTriangle size="var(--icon-control)" />
-                <span>
-                  {capabilityMissing
-                    ? 'Choose at least one capability.'
-                    : writePrefixMissing
-                      ? 'Enter a write path prefix for mutation capabilities.'
-                      : 'Confirm the high-impact capabilities before issuing this token.'}
-                </span>
-              </div>
-            )}
-          <button ref={issueButtonRef} className="primary-button" disabled={issue.isPending}>
-            <KeyRound size="var(--icon-inline)" /> {issue.isPending ? 'Issuing…' : 'Issue token'}
-          </button>
-        </form>
-        {issue.isError && (
-          <p className="operation-result error-text" role="alert">
-            {issue.error.message}
-          </p>
-        )}
-        {rotate.isError && (
-          <p className="operation-result error-text" role="alert">
-            Token rotation failed: {rotate.error.message}
-          </p>
-        )}
-        <div className="agent-token-list">
-          <div className="settings-subtitle">
-            <div>
-              <KeyRound size="var(--icon-control)" />
-              <strong>Issued agents</strong>
-            </div>
-          </div>
-          {(() => {
-            const activeTokens = tokens.data?.filter((token) => !token.revoked_at) ?? []
-            const revokedTokens = tokens.data?.filter((token) => !!token.revoked_at) ?? []
-
-            return (
-              <>
-                {activeTokens.map((token) => {
-                  const isExpired = token.expires_at ? new Date(token.expires_at) <= new Date() : false
-                  return (
-                    <article id={token.token_id} key={token.token_id} className="token-row" tabIndex={-1}>
-                      <div>
-                        <strong>{token.actor_display_name}</strong>
-                        <small>
-                          {token.actor_id} · {token.label}
-                        </small>
-                        <span>
-                          {token.scopes.map((scope) => (
-                            <i key={`${scope.capability}:${scope.path_prefix ?? '*'}`}>
-                              {scope.capability}:{scope.path_prefix ? `/${scope.path_prefix}/**` : '/**'}
-                            </i>
-                          ))}
-                        </span>
-                        <small>
-                          {token.last_used_at
-                            ? `Last used ${formatDateTime(token.last_used_at)}`
-                            : 'Never used'}
-                        </small>
-                        {token.expires_at && (
-                          <small className={isExpired ? 'token-expired-text' : undefined}>
-                            {isExpired ? 'Expired' : 'Expires'} {formatDateTime(token.expires_at)}
-                          </small>
-                        )}
-                        <small>
-                          {token.recent_denied_count}{' '}
-                          {token.recent_denied_count === 1 ? 'denied request' : 'denied requests'} today
-                        </small>
-                        <span className={`token-status ${tokenStatus(token)}`}>{tokenStatus(token)}</span>
-                      </div>
-                      <div className="token-actions">
-                        <Link
-                          className="secondary-action"
-                          to="/activity"
-                          search={{
-                            view: 'activity',
-                            range: '30d',
-                            actor_id: token.actor_id,
-                            token_id: token.token_id,
-                          }}
-                        >
-                          View activity
-                        </Link>
-                        {isExpired ? (
-                          <button
-                            type="button"
-                            className="secondary-action token-renew-button"
-                            onClick={() => setEditing(token)}
-                          >
-                            <RefreshCw size="var(--icon-inline)" /> Renew token
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="secondary-action"
-                            onClick={() => setEditing(token)}
-                          >
-                            <Pencil size="var(--icon-inline)" /> Edit
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="secondary-action"
-                          disabled={rotate.isPending}
-                          onClick={() => setRotating(token)}
-                        >
-                          <KeyRound size="var(--icon-inline)" /> Rotate key…
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary-action danger"
-                          disabled={revoke.isPending}
-                          onClick={() => revoke.mutate(token.token_id)}
-                        >
-                          <ShieldOff size="var(--icon-inline)" /> Revoke
-                        </button>
-                      </div>
-                    </article>
-                  )
-                })}
-
-                {activeTokens.length === 0 && revokedTokens.length === 0 && (
-                  <p className="small-muted">No agent tokens have been issued.</p>
-                )}
-                {activeTokens.length === 0 && revokedTokens.length > 0 && (
-                  <p className="small-muted">No active agent tokens. All issued tokens are revoked.</p>
-                )}
-
-                {revokedTokens.length > 0 && (
-                  <div className="agent-token-history">
-                    <button
-                      type="button"
-                      className="agent-token-history-toggle"
-                      onClick={() => setShowRevoked((prev) => !prev)}
-                    >
-                      <span>
-                        {showRevoked ? '▾' : '▸'} Inactive & rotated tokens ({revokedTokens.length})
-                      </span>
-                      <small>{showRevoked ? 'Click to hide history' : 'Click to view history'}</small>
-                    </button>
-                    {showRevoked && (
-                      <div className="agent-token-history-list">
-                        {revokedTokens.map((token) => (
-                          <article
-                            id={token.token_id}
-                            key={token.token_id}
-                            className="token-row revoked"
-                            tabIndex={-1}
-                          >
-                            <div>
-                              <strong>{token.actor_display_name}</strong>
-                              <small>
-                                {token.actor_id} · {token.label}
-                              </small>
-                              <small className="token-revoked-text">
-                                Revoked {formatDateTime(token.revoked_at!)}
-                                {token.rotated_from_token_id ? ' · Rotated predecessor' : ''}
-                              </small>
-                            </div>
-                            <span className="token-history-badge">Revoked</span>
-                          </article>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )
-          })()}
+          <SensitiveAccess access={access} error={attempted ? accessError : null} onChange={setAccess} />
         </div>
-        <div className="maintenance-row" id="agent-activity" tabIndex={-1}>
-          <div>
-            <Activity size="var(--icon-control)" />
-            <span>
-              <strong>Agent activity</strong>
-              <small>
-                {health.data
-                  ? `${health.data.access_health.attention_count} need attention · ${health.data.counts.accepted} accepted events in the last 7 days`
-                  : 'Review operations and outcomes'}
-              </small>
-            </span>
-          </div>
-          <Link className="secondary-action" to="/activity" search={{ view: 'insights', range: '7d' }}>
-            Open activity
-          </Link>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function AgentTokenRotator({
-  token,
-  pending,
-  error,
-  onClose,
-  onRotate,
-}: {
-  token: AgentToken
-  pending: boolean
-  error: string | null
-  onClose: () => void
-  onRotate: () => void
-}) {
-  return (
-    <ModalDialog
-      className="agent-token-rotate-dialog"
-      ariaLabel={`Rotate secret for ${token.label}`}
-      onClose={onClose}
-    >
-      <header>
-        <div>
-          <h3>Rotate secret key</h3>
-          <p>{token.actor_display_name} · Invalidate old secret and generate a new key</p>
-        </div>
-        <button className="icon-button" aria-label="Close rotator" onClick={onClose}>
-          <X size="var(--icon-control)" />
-        </button>
-      </header>
-      <div className="agent-token-rotate-body">
-        <div className="token-warning-callout" role="alert">
-          <AlertTriangle size="var(--icon-inline)" />
-          <div>
-            <strong>Immediate runner disruption warning</strong>
-            <p>
-              Rotating will permanently revoke the current secret key. Any autonomous agent currently running
-              with this token will stop working until you update it with the new secret.
-            </p>
-          </div>
-        </div>
-
-        <p className="token-rotate-help">
-          A replacement secret key will be generated and displayed for one-time copy. Its lease duration will
-          be preserved from today.
-        </p>
 
         {error && (
-          <p className="operation-result error-text" role="alert">
+          <p className="error-text" role="alert">
             {error}
           </p>
         )}
-
-        <div className="agent-token-rotate-actions">
-          <button type="button" className="secondary-action" onClick={onClose} disabled={pending}>
+        <div className="dialog-actions">
+          <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="secondary-action danger"
-            disabled={pending}
-            onClick={() => onRotate()}
-          >
-            {pending ? 'Rotating…' : 'Revoke old key & generate new'}
+          <button className="primary-button" disabled={pending}>
+            Create access token
           </button>
         </div>
-      </div>
+      </form>
     </ModalDialog>
   )
 }
 
-function AgentTokenEditor({
+const tokenPresetIds: TokenPresetId[] = ['read-only', 'scoped-writer', 'assistant']
+
+function presetAccess(id: TokenPresetId): TokenAccess {
+  const { capabilities, prefixes } = tokenPresets[id]
+  return { selected: new Set(capabilities), prefixes: { ...prefixes }, sensitiveConfirmed: false }
+}
+
+function TokenAccessFields({
+  access,
+  error,
+  onChange,
+}: {
+  access: TokenAccess
+  error: TokenAccessError
+  onChange: (access: TokenAccess) => void
+}) {
+  const setFolder = (kind: keyof ScopePrefixes, value: string) =>
+    onChange({ ...access, prefixes: { ...access.prefixes, [kind]: value } })
+  return (
+    <div className="token-access-fields">
+      <div className="token-folders">
+        <label className="settings-field">
+          Read folder
+          <input
+            value={access.prefixes.read}
+            placeholder="All folders"
+            onChange={(event) => setFolder('read', event.target.value)}
+          />
+        </label>
+        <label className="settings-field">
+          Search folder
+          <input
+            value={access.prefixes.search}
+            placeholder="All folders"
+            onChange={(event) => setFolder('search', event.target.value)}
+          />
+        </label>
+        <label className="settings-field">
+          Change folder
+          <input
+            value={access.prefixes.write}
+            aria-invalid={error === 'folder'}
+            aria-describedby={error === 'folder' ? 'token-folder-error' : undefined}
+            data-access-error={error === 'folder' || undefined}
+            onChange={(event) => setFolder('write', event.target.value)}
+          />
+        </label>
+      </div>
+      {error === 'folder' && (
+        <p className="error-text" id="token-folder-error" role="alert">
+          Enter the folder this token can change.
+        </p>
+      )}
+      <fieldset className="token-capabilities">
+        <legend>Permissions</legend>
+        {capabilities.map((capability) => (
+          <label key={capability} className="settings-check">
+            <input
+              type="checkbox"
+              checked={access.selected.has(capability)}
+              data-access-error={(error === 'capability' && capability === capabilities[0]) || undefined}
+              onChange={() => {
+                const selected = new Set(access.selected)
+                if (!selected.delete(capability)) selected.add(capability)
+                onChange({ ...access, selected, sensitiveConfirmed: false })
+              }}
+            />
+            {capabilityNames[capability]}
+          </label>
+        ))}
+      </fieldset>
+      {error === 'capability' && (
+        <p className="error-text" role="alert">
+          Choose at least one permission.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function SensitiveAccess({
+  access,
+  error,
+  onChange,
+}: {
+  access: TokenAccess
+  error: TokenAccessError
+  onChange: (access: TokenAccess) => void
+}) {
+  const sensitive = sensitiveCapabilities(access.selected)
+  if (sensitive.length === 0) return null
+  return (
+    <div className="token-warning">
+      <ul role="alert">
+        {sensitive.map((capability) => (
+          <li key={capability}>{sensitiveCapabilityDescriptions.get(capability)}</li>
+        ))}
+      </ul>
+      <label className="settings-check">
+        <input
+          type="checkbox"
+          checked={access.sensitiveConfirmed}
+          data-access-error={error === 'confirmation' || undefined}
+          aria-describedby={error === 'confirmation' ? 'token-confirm-error' : undefined}
+          onChange={(event) => onChange({ ...access, sensitiveConfirmed: event.target.checked })}
+        />
+        Allow this
+      </label>
+      {error === 'confirmation' && (
+        <p className="error-text" id="token-confirm-error" role="alert">
+          Confirm this access before you continue.
+        </p>
+      )}
+    </div>
+  )
+}
+
+type TokenChange = {
+  expected_version: number
+  label: string
+  scopes: TokenScope[]
+  expires_at: string | null
+}
+
+function EditTokenDialog({
   token,
   pending,
   error,
@@ -875,144 +804,56 @@ function AgentTokenEditor({
   pending: boolean
   error: string | null
   onClose: () => void
-  onSave: (input: {
-    expected_version: number
-    label: string
-    scopes: TokenScope[]
-    expires_at: string | null
-  }) => void
+  onSave: (input: TokenChange) => void
 }) {
-  const isCurrentlyExpired = token.expires_at ? new Date(token.expires_at) <= new Date() : false
+  const expired = tokenExpiry(token) === 'expired'
+  const title = expired ? 'Renew access token' : 'Edit access token'
   const [label, setLabel] = useState(token.label)
   const [expiresAt, setExpiresAt] = useState(() =>
-    isCurrentlyExpired ? calculateFutureDate(7) : localExpirationValue(token.expires_at),
+    expired ? calculateFutureDate(7) : localExpirationValue(token.expires_at),
   )
-  const [selected, setSelected] = useState<Set<Capability>>(
-    () => new Set(token.scopes.map((scope) => scope.capability)),
-  )
-  const [prefixes, setPrefixes] = useState<ScopePrefixes>(() => prefixesFromScopes(token.scopes))
-  const [sensitiveConfirmed, setSensitiveConfirmed] = useState(false)
-  const writePrefixErrorId = useId()
-  const writePrefixRef = useRef<HTMLInputElement>(null)
-  const capabilitiesRef = useRef<HTMLFieldSetElement>(null)
-  const sensitiveConfirmationRef = useRef<HTMLInputElement>(null)
-  const scopes = buildTokenScopes(selected, prefixes)
-  const selectedSensitiveCapabilities = sensitiveCapabilities(selected)
-  const hasMutations = [...selected].some((capability) => mutationCapabilities.has(capability))
-  const writePrefixMissing = hasMutations && normalizePrefixInput(prefixes.write) === null
-  const sensitiveConfirmationMissing = selectedSensitiveCapabilities.length > 0 && !sensitiveConfirmed
+  const [access, setAccess] = useState<TokenAccess>(() => ({
+    selected: new Set(token.scopes.map((scope) => scope.capability)),
+    prefixes: prefixesFromScopes(token.scopes),
+    sensitiveConfirmed: false,
+  }))
+  const [attempted, setAttempted] = useState(false)
+  const accessError = tokenAccessError(access)
 
   return (
     <ModalDialog
-      className="agent-token-edit-dialog"
-      ariaLabel={isCurrentlyExpired ? `Renew ${token.label}` : `Edit ${token.label}`}
+      className="settings-dialog"
+      ariaLabel={`${expired ? 'Renew' : 'Edit'} ${token.label}`}
       onClose={onClose}
     >
-      <header>
-        <div>
-          <h3>{isCurrentlyExpired ? 'Renew agent token' : 'Edit token details'}</h3>
-          <p>
-            {token.actor_display_name} ·{' '}
-            {isCurrentlyExpired
-              ? 'Instant reactivation with existing secret.'
-              : 'Existing secret stays valid after saving.'}
-          </p>
-        </div>
-        <button className="icon-button" aria-label="Close token editor" onClick={onClose}>
-          <X size="var(--icon-control)" />
-        </button>
-      </header>
+      <DialogHeader title={title} onClose={onClose} />
       <form
-        className="agent-token-form"
+        className="settings-dialog-body"
         onSubmit={(event) => {
           event.preventDefault()
-          if (writePrefixMissing) {
-            writePrefixRef.current?.focus()
-            return
-          }
-          if (selected.size === 0) {
-            capabilitiesRef.current?.querySelector('input')?.focus()
-            return
-          }
-          if (sensitiveConfirmationMissing) {
-            sensitiveConfirmationRef.current?.focus()
-            return
-          }
+          setAttempted(true)
+          if (accessError) return focusAccessError(event.currentTarget)
           onSave({
             expected_version: token.version,
             label,
-            scopes,
+            scopes: buildTokenScopes(access.selected, access.prefixes),
             expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
           })
         }}
       >
-        {isCurrentlyExpired && (
-          <div className="token-info-callout" role="status">
-            <KeyRound size="var(--icon-inline)" />
-            <div>
-              <strong>No runner updates required</strong>
-              <p>
-                Extending expiration immediately reactivates this token with its existing secret key. Your
-                agent runner will resume working without updating .env or configuration.
-              </p>
-            </div>
-          </div>
-        )}
-
-        <label>
-          <span>Token label</span>
-          <input required pattern=".*\S.*" value={label} onChange={(event) => setLabel(event.target.value)} />
-        </label>
-        <div className="agent-token-expiration-field">
-          <div className="agent-token-expiration-header">
-            <span>Expiration & extension</span>
-            {isCurrentlyExpired && (
-              <span className="token-expired-tag">
-                Expired {new Date(token.expires_at!).toLocaleDateString()}
-              </span>
-            )}
-          </div>
-          <div className="agent-token-expiration-presets">
-            <button
-              type="button"
-              className={`preset-pill ${expiresAt === calculateFutureDate(7) ? 'active' : ''}`}
-              onClick={() => setExpiresAt(calculateFutureDate(7))}
-            >
-              Extend +7 Days (Default)
-            </button>
-            <button
-              type="button"
-              className={`preset-pill ${expiresAt === calculateFutureDate(30) ? 'active' : ''}`}
-              onClick={() => setExpiresAt(calculateFutureDate(30))}
-            >
-              +30 Days
-            </button>
-            <button
-              type="button"
-              className={`preset-pill ${expiresAt === calculateFutureDate(90) ? 'active' : ''}`}
-              onClick={() => setExpiresAt(calculateFutureDate(90))}
-            >
-              +90 Days
-            </button>
-            {token.expires_at && (
-              <button
-                type="button"
-                className="preset-pill"
-                onClick={() => setExpiresAt(calculateDurationExtension(token.created_at, token.expires_at!))}
-              >
-                Same duration
-              </button>
-            )}
-            <button
-              type="button"
-              className={`preset-pill ${expiresAt === '' ? 'active' : ''}`}
-              onClick={() => setExpiresAt('')}
-            >
-              No expiration
-            </button>
-          </div>
-          <label className="agent-token-custom-date">
-            <span>Custom date & time</span>
+        <p>{token.actor_display_name} keeps using the same token.</p>
+        <div className="settings-form">
+          <label className="settings-field">
+            Token name
+            <input
+              required
+              pattern=".*\S.*"
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+          </label>
+          <label className="settings-field">
+            Expires
             <input
               type="datetime-local"
               value={expiresAt}
@@ -1020,100 +861,37 @@ function AgentTokenEditor({
             />
           </label>
         </div>
-        <div className="agent-token-prefixes">
-          <label>
-            <span>Read path prefix</span>
-            <input
-              value={prefixes.read}
-              onChange={(event) => setPrefixes((current) => ({ ...current, read: event.target.value }))}
-            />
-          </label>
-          <label>
-            <span>Search path prefix</span>
-            <input
-              value={prefixes.search}
-              onChange={(event) => setPrefixes((current) => ({ ...current, search: event.target.value }))}
-            />
-          </label>
-          <label>
-            <span>Write path prefix</span>
-            <input
-              ref={writePrefixRef}
-              value={prefixes.write}
-              aria-invalid={writePrefixMissing}
-              aria-describedby={writePrefixMissing ? writePrefixErrorId : undefined}
-              onChange={(event) => setPrefixes((current) => ({ ...current, write: event.target.value }))}
-            />
-            {writePrefixMissing && (
-              <small id={writePrefixErrorId}>A prefix is required for mutation capabilities.</small>
-            )}
-          </label>
+        <div className="settings-actions" role="group" aria-label="Set when the token expires">
+          {[7, 30, 90].map((days) => (
+            <button key={days} type="button" onClick={() => setExpiresAt(calculateFutureDate(days))}>
+              In {days} days
+            </button>
+          ))}
+          {token.expires_at && (
+            <button
+              type="button"
+              onClick={() => setExpiresAt(calculateDurationExtension(token.created_at, token.expires_at!))}
+            >
+              Same length as before
+            </button>
+          )}
+          <button type="button" onClick={() => setExpiresAt('')}>
+            Never
+          </button>
         </div>
-        <fieldset ref={capabilitiesRef}>
-          <legend>Capabilities</legend>
-          <div className="capability-grid">
-            {capabilities.map((capability) => (
-              <label
-                key={capability}
-                className={sensitiveCapabilityDescriptions[capability] ? 'sensitive' : undefined}
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.has(capability)}
-                  onChange={() => {
-                    setSelected((current) => {
-                      const next = new Set(current)
-                      if (next.has(capability)) next.delete(capability)
-                      else next.add(capability)
-                      return next
-                    })
-                    setSensitiveConfirmed(false)
-                  }}
-                />
-                {capability}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        {selectedSensitiveCapabilities.length > 0 && (
-          <div className="agent-capability-warning" role="alert">
-            <AlertTriangle size="var(--icon-section)" />
-            <div>
-              <strong>Confirm high-impact access</strong>
-              <label>
-                <input
-                  ref={sensitiveConfirmationRef}
-                  type="checkbox"
-                  checked={sensitiveConfirmed}
-                  onChange={(event) => setSensitiveConfirmed(event.target.checked)}
-                />
-                I intend to save these high-impact capabilities.
-              </label>
-            </div>
-          </div>
-        )}
-        {selected.size === 0 && (
-          <p className="error-text" role="alert">
-            Choose at least one capability.
-          </p>
-        )}
+        <TokenAccessFields access={access} error={attempted ? accessError : null} onChange={setAccess} />
+        <SensitiveAccess access={access} error={attempted ? accessError : null} onChange={setAccess} />
         {error && (
-          <p className="operation-result error-text" role="alert">
+          <p className="error-text" role="alert">
             {error}
           </p>
         )}
-        <div className="agent-token-edit-actions">
-          <button className="primary-button" disabled={pending}>
-            {pending
-              ? isCurrentlyExpired
-                ? 'Renewing…'
-                : 'Saving…'
-              : isCurrentlyExpired
-                ? 'Renew token'
-                : 'Save token'}
-          </button>
-          <button type="button" className="secondary-action" onClick={onClose}>
+        <div className="dialog-actions">
+          <button type="button" onClick={onClose}>
             Cancel
+          </button>
+          <button className="primary-button" disabled={pending}>
+            {expired ? 'Renew token' : 'Save token'}
           </button>
         </div>
       </form>

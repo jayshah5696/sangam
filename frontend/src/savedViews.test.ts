@@ -10,7 +10,7 @@ describe('filters', () => {
 
   it('describes filters for people', () => {
     expect(describeFilters({ query: 'memory', sort: 'updated', contentType: 'text/markdown' })).toBe(
-      '“memory” · Markdown · Recently updated',
+      '“memory”, Markdown, Recently updated',
     )
     expect(describeFilters({ query: '', sort: 'relevance' })).toBe('All documents')
     expect(describeFilters({ query: '', sort: 'relevance', tagId: 't' }, 'reading')).toBe('Tag reading')

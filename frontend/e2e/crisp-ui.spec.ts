@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import type { Locator } from '@playwright/test'
 
 import { expect, openIfClosed, test } from './fixtures'
 
@@ -17,7 +18,7 @@ test('Home uses compact titles while publications and document modes retain thei
 }) => {
   await page.goto('/')
   const homeSize = await page
-    .locator('.welcome h1')
+    .locator('.page h1')
     .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
   expect(homeSize).toBeGreaterThanOrEqual(22)
   expect(homeSize).toBeLessThanOrEqual(31)
@@ -37,8 +38,8 @@ test('Home uses compact titles while publications and document modes retain thei
   const header = page.locator('.document-header h1')
   await expect(header).toBeVisible()
   const normalSize = await header.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
-  expect(normalSize).toBeGreaterThanOrEqual(22)
-  expect(normalSize).toBeLessThanOrEqual(31)
+  expect(normalSize).toBeGreaterThanOrEqual(14)
+  expect(normalSize).toBeLessThanOrEqual(18)
 
   const splitButton = page.getByRole('tab', { name: 'Split' })
   if (await splitButton.count()) {
@@ -51,7 +52,7 @@ test('Home uses compact titles while publications and document modes retain thei
   }
 })
 
-test('typography preferences apply live, persist, and reset', async ({ page }) => {
+test('typography preferences apply live, persist, and reset', async ({ page }, testInfo) => {
   await page.goto('/settings?category=appearance')
   const uiFont = page.getByLabel('Interface font')
   await expect(uiFont).toBeVisible()
@@ -59,25 +60,28 @@ test('typography preferences apply live, persist, and reset', async ({ page }) =
   await uiFont.selectOption('serif')
   await expect(page.locator('html')).toHaveAttribute('data-ui-font', 'serif')
   const chromeFamily = await page
-    .locator('.settings-compact-header h1')
+    .locator('.page-header h1')
     .evaluate((element) => getComputedStyle(element).fontFamily)
   expect(chromeFamily).toContain('Georgia')
 
-  const controlSizeBefore = await page
-    .locator('#typography-ui-font select')
-    .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
-  await page.getByRole('button', { name: 'Compact' }).click()
+  const fontSize = (locator: Locator) =>
+    locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
+  const select = page.locator('#typography-ui-font select')
+  const compact = page.getByRole('button', { name: 'Compact' })
+  const selectBefore = await fontSize(select)
+  const buttonBefore = await fontSize(compact)
+  await compact.click()
   await expect(page.locator('html')).toHaveAttribute('data-ui-density', 'compact')
-  const controlSizeAfter = await page
-    .locator('#typography-ui-font select')
-    .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
-  expect(controlSizeAfter).toBeLessThan(controlSizeBefore)
+  expect(await fontSize(compact)).toBeLessThan(buttonBefore)
+  if (testInfo.project.use.hasTouch)
+    expect(await fontSize(select), 'iOS zooms the page when a focused field is under 16px').toBe(16)
+  else expect(await fontSize(select)).toBeLessThan(selectBefore)
 
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-ui-font', 'serif')
   await expect(page.locator('html')).toHaveAttribute('data-ui-density', 'compact')
 
-  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await page.getByRole('button', { name: 'Reset typography' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-ui-font', 'inter')
   await expect(page.locator('html')).toHaveAttribute('data-ui-density', 'default')
   await expect(page.locator('html')).toHaveAttribute('data-editor-size', 'default')
@@ -85,7 +89,7 @@ test('typography preferences apply live, persist, and reset', async ({ page }) =
 
 test('create theme builds, applies, persists, imports, and deletes', async ({ page }) => {
   await page.goto('/settings?category=appearance')
-  const builder = page.locator('#create-theme')
+  const builder = page.locator('#appearance')
   await expect(builder).toBeVisible()
 
   await builder.getByRole('button', { name: 'New theme' }).click()
@@ -96,7 +100,7 @@ test('create theme builds, applies, persists, imports, and deletes', async ({ pa
   await expect
     .poll(() => page.locator('html').evaluate((element) => element.style.getPropertyValue('--app-bg')))
     .toBe('#1f2937')
-  await expect(page.getByText('Contrast: all readability checks pass')).toBeVisible()
+  await expect(page.getByText(/hard to read$/)).toHaveCount(0)
 
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight')
@@ -106,11 +110,11 @@ test('create theme builds, applies, persists, imports, and deletes', async ({ pa
   await expect(page.locator('.theme-card', { hasText: 'Sunset' })).toBeVisible()
 
   await builder.getByRole('button', { name: 'Edit Sunset' }).click()
-  await builder.getByRole('button', { name: 'Export JSON' }).click()
-  await builder.getByRole('button', { name: 'Delete' }).click()
+  await builder.getByRole('button', { name: 'Copy theme' }).click()
+  await builder.getByRole('button', { name: 'Delete theme' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight')
 
-  await builder.getByText('Import theme JSON').click()
+  await builder.getByText('Import theme', { exact: true }).first().click()
   await builder.getByLabel('Theme JSON').fill(
     JSON.stringify({
       id: 'imported-sunset',
@@ -119,7 +123,7 @@ test('create theme builds, applies, persists, imports, and deletes', async ({ pa
       colors: { accent: '#22d3ee' },
     }),
   )
-  await builder.getByRole('button', { name: 'Import', exact: true }).click()
+  await builder.getByRole('button', { name: 'Import theme' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight')
   expect(await page.locator('html').evaluate((element) => element.style.getPropertyValue('--accent'))).toBe(
     '#22d3ee',
@@ -129,7 +133,7 @@ test('create theme builds, applies, persists, imports, and deletes', async ({ pa
 test('semantic icon roles render consistently without shrinking control targets', async ({
   page,
 }, testInfo) => {
-  await page.goto('/publications')
+  await page.goto('/publications?status=live')
   const tokens = await page.evaluate(() => {
     const styles = getComputedStyle(document.documentElement)
     return ['--icon-detail', '--icon-inline', '--icon-control', '--icon-section', '--icon-page'].map((name) =>
@@ -138,11 +142,6 @@ test('semantic icon roles render consistently without shrinking control targets'
   })
   expect(tokens).toEqual(['.75rem', '.875rem', '1rem', '1.125rem', '1.5rem'])
   await expectRenderedIconSize(page.locator('.publication-filters .lucide-search'), 16)
-
-  if (page.viewportSize()?.width === 1440) {
-    await page.goto('/chat')
-    await expectRenderedIconSize(page.locator('.workspace-chat-header > .lucide'), 24)
-  }
 
   await page.goto('/settings')
   if (page.viewportSize()?.width !== 1440) {
@@ -215,8 +214,8 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
   await page.goto(`/documents/${active.document_id}`)
   await page.locator('#workspace-tab-files').click()
   const tree = page.locator('.sangam-file-tree')
-  const agents = tree.getByRole('treeitem', { name: `${firstFolder}, 1 documents`, exact: true })
-  const agentic = tree.getByRole('treeitem', { name: `${secondFolder}, 1 documents`, exact: true })
+  const agents = tree.getByRole('treeitem', { name: firstFolder, exact: true })
+  const agentic = tree.getByRole('treeitem', { name: secondFolder, exact: true })
   await expect(agents).toBeVisible()
   await expect(agentic).toBeVisible()
   if ((await agents.getAttribute('aria-expanded')) !== 'true') await agents.click()
@@ -227,7 +226,7 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
   await agents.focus()
   if ((await agents.getAttribute('aria-expanded')) === 'true') await agents.press('ArrowLeft')
   await expect(linux).toBeHidden()
-  await expect(agentic).toHaveAttribute('aria-label', `${secondFolder}, 1 documents`)
+  await expect(agentic).toHaveAttribute('aria-label', secondFolder)
   const agenticLayout = await agentic.evaluate((row) => ({
     clientWidth: row.clientWidth,
     scrollWidth: row.scrollWidth,
@@ -247,9 +246,7 @@ test('file tree labels remain bound to their rows through collapse, focus, and r
   const renamedFolder = `${secondFolder}-reviewed`
   await rename.fill(renamedFolder)
   await rename.press('Enter')
-  await expect(
-    tree.getByRole('treeitem', { name: `${renamedFolder}, 1 documents`, exact: true }),
-  ).toBeVisible()
+  await expect(tree.getByRole('treeitem', { name: renamedFolder, exact: true })).toBeVisible()
   await expect(tree.locator('[data-sangam-label]')).toHaveCount(0)
 
   await agents.focus()
@@ -295,7 +292,7 @@ test('settings replaces the workspace rail while preserving width and returning 
   await expect(settingsSidebar).toBeVisible()
   await expect(page.getByRole('complementary', { name: 'Workspace sidebar' })).toHaveCount(0)
   await expect(settingsSidebar).toHaveCSS('width', `${workspaceWidth}px`)
-  await expect(page.locator('.settings-control-center')).toHaveCSS('display', 'block')
+  await expect(page.locator('.settings-page')).toHaveCSS('display', 'block')
 
   const resizeHandle = page.getByRole('separator', { name: 'Resize left sidebar' })
   await resizeHandle.focus()
@@ -338,25 +335,25 @@ test('settings search opens and focuses the exact setting', async ({ page }) => 
   )
   await search.press('Enter')
 
-  await expect(page.getByRole('heading', { name: 'Workbench', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Editor', exact: true })).toBeVisible()
   await expect(page.locator('#workspace-sidebar')).toBeFocused()
 })
 
 test('settings categories survive reload and support browser history', async ({ page }) => {
   await page.goto('/settings?category=agents')
-  await expect(page.getByRole('heading', { name: 'Agents & access', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Agent access', exact: true })).toBeVisible()
   await expect(page).toHaveURL(/category=agents/)
 
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Agents & access', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Agent access', exact: true })).toBeVisible()
 
   if (page.viewportSize()?.width !== 1440) {
     await page.getByRole('button', { name: 'Show settings sidebar' }).click()
   }
-  await page.getByRole('button', { name: /Operations/ }).click()
+  await page.getByRole('button', { name: /^System$/ }).click()
   await expect(page).toHaveURL(/category=operations/)
   await page.goBack()
-  await expect(page.getByRole('heading', { name: 'Agents & access', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Agent access', exact: true })).toBeVisible()
 })
 
 test('every workspace theme preserves settings contrast', async ({ page }) => {
@@ -505,7 +502,7 @@ test('workspace tabs distribute available width equally across short, medium, an
   expect(Math.abs(width0 - width1)).toBeLessThanOrEqual(1.01)
   expect(Math.abs(width1 - width2)).toBeLessThanOrEqual(1.01)
 
-  await page.getByRole('button', { name: 'Editor group actions' }).click()
+  await page.getByRole('button', { name: 'Tab actions' }).click()
   await page.getByRole('menuitem', { name: 'Pin tab' }).click()
   const pinnedWidth0 = (await tabLocator.nth(0).boundingBox())!.width
   const unpinnedWidth1 = (await tabLocator.nth(1).boundingBox())!.width
@@ -607,23 +604,23 @@ test('settings exposes operational destinations and the compact footer keeps onl
     page.locator('#workspace-tab-files'),
   )
   const tools = page.getByRole('navigation', { name: 'Workspace tools' })
-  for (const label of ['Workspace chat', 'Review changes', 'Publications', 'Trash', 'Settings']) {
+  for (const label of ['Chat', 'Review', 'Publications', 'Trash', 'Settings']) {
     await expect(tools.getByRole('link', { name: label })).toBeVisible()
   }
   await expect(page.getByText('Synced', { exact: true })).toHaveCount(0)
   await expect(page.locator('.workspace-freshness')).toHaveCount(0)
 
   await page.goto('/settings?category=agents')
-  await expect(page.getByRole('link', { name: 'Open activity' })).toHaveAttribute('href', /\/activity/)
+  await expect(page.getByRole('link', { name: 'Agent activity' })).toHaveAttribute('href', /\/activity/)
 
-  await page.getByRole('button', { name: /Operations/ }).click()
+  await page.getByRole('button', { name: /^System$/ }).click()
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Operations', exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Review conflicts' })).toHaveAttribute(
+  await expect(page.getByRole('heading', { name: 'System', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'External file changes' })).toHaveAttribute(
     'href',
     '/reconciliation',
   )
-  await expect(page.getByRole('link', { name: 'Manage backups' })).toHaveAttribute('href', '/backups')
+  await expect(page.getByRole('link', { name: 'Backups' })).toHaveAttribute('href', '/backups')
 })
 
 test('sidebar status distinguishes connectivity, refresh, and integrity conflicts', async ({ page }) => {
@@ -779,7 +776,7 @@ test('large search remains bounded and exposes the next result page', async ({ p
       searchRequests.push(url.search)
   })
   await page.goto('/')
-  await expect(page.locator('.welcome h1')).toBeVisible()
+  await expect(page.locator('.page h1')).toBeVisible()
   expect(documentsRequests.every((query) => query.includes('limit=200'))).toBeTruthy()
 
   await page.locator('body').press('/')
@@ -787,13 +784,13 @@ test('large search remains bounded and exposes the next result page', async ({ p
   await search.fill(token)
   const matchingResults = page.locator('.search-result').filter({ hasText: token })
   await expect(matchingResults).toHaveCount(200, { timeout: 15_000 })
-  await expect(page.getByRole('button', { name: 'Load more results' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Show more' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('search-first-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(1)
   expect(searchRequests[0]).toContain('limit=200')
   expect(searchRequests[0]).toContain('offset=0')
 
-  await page.getByRole('button', { name: 'Load more results' }).click()
+  await page.getByRole('button', { name: 'Show more' }).click()
   await expect(matchingResults).toHaveCount(400)
   await page.screenshot({ path: testInfo.outputPath('search-second-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(2)
@@ -842,9 +839,11 @@ test('internal link picker keeps documents beyond the first page', async ({
   })
   await page.goto(`/documents/${seededWorkspace.documentId}`)
   await page.getByRole('radio', { name: 'edit' }).click()
-  await expect(page.getByLabel('Internal link')).toBeVisible()
-  await expect(page.getByLabel('Internal link').locator('option', { hasText: targetTitle })).toHaveCount(1)
-  await page.getByLabel('Internal link').selectOption({ label: targetTitle })
+  await expect(page.getByLabel('Link to a document')).toBeVisible()
+  await expect(page.getByLabel('Link to a document').locator('option', { hasText: targetTitle })).toHaveCount(
+    1,
+  )
+  await page.getByLabel('Link to a document').selectOption({ label: targetTitle })
   await page.getByRole('button', { name: 'Insert link' }).click()
   await expect(page.locator('.cm-content')).toContainText(`sangam://document/`)
   expect(documentRequests.some((query) => query.includes('offset=200'))).toBeTruthy()

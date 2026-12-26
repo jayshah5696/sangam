@@ -12,12 +12,12 @@ background task checks for a due backup at startup and every
 `SANGAM_BACKUP_CHECK_INTERVAL_SECONDS`. It creates a backup when none exists
 for the current UTC date. When backups are enabled, readiness checks the newest
 manifest's creation time against `SANGAM_BACKUP_READINESS_MAX_AGE_SECONDS`.
-Use **Verify again** to recheck artifact checksums and consistency.
+Use **Check backup** to recheck artifact checksums and consistency.
 
 ## Create and verify a backup
 
-In the UI, open **Settings -> Operations -> Backups** (or `/backups`), choose
-**Back up now**. Sangam verifies the set during creation. Choose **Verify again**
+In the UI, open **Settings -> System -> Backups** (or `/backups`), choose
+**Back up now**. Sangam verifies the set during creation. Choose **Check backup**
 to recheck a set before using it for recovery.
 
 The backup API requires administrator authentication. Open `/api/v1/docs`
@@ -76,7 +76,7 @@ Follow these steps to restore a paired backup by hand:
 4. Start Sangam and confirm `http://127.0.0.1:8000/api/v1/readiness` returns
    HTTP `200`.
 5. Spot-check a document's latest revision and run a reconciliation check in
-   **Settings -> Operations -> Workspace integrity**.
+   **Settings -> System -> External file changes**.
 
 ### Negative-path harness check
 

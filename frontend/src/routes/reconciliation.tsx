@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { api, type ReconciliationConflict } from '../api'
+import { PageHeader } from '../components/ui/PageHeader'
 import { StateMessage } from '../components/ui/StateMessage'
 import { queryKeys } from '../queryKeys'
-import { formatDateTime } from '../formatDateTime'
 
 export const Route = createFileRoute('/reconciliation')({ component: ReconciliationPage })
 
@@ -19,44 +19,42 @@ function ReconciliationPage() {
   }
   const scan = useMutation({ mutationFn: api.scanWorkspace, onSuccess: refresh })
   return (
-    <section className="utility-page">
-      <header className="utility-header">
-        <div>
-          <h1>Reconciliation</h1>
-          <p>
-            Review disk changes explicitly. Sangam never guesses when the database and workspace disagree.
-          </p>
-        </div>
-        <button className="primary-button" onClick={() => scan.mutate()} disabled={scan.isPending}>
-          {scan.isPending ? 'Scanning…' : 'Scan workspace'}
-        </button>
-      </header>
-      {report.isLoading && <StateMessage kind="loading" title="Checking workspace integrity" />}
+    <section className="page settings-page">
+      <PageHeader
+        title="External file changes"
+        info="Another app can change, move, or add files in your Sangam folder. You choose what happens to them here."
+        action={
+          <button className="primary-button" onClick={() => scan.mutate()} disabled={scan.isPending}>
+            {scan.isPending ? 'Checking…' : 'Check for changes'}
+          </button>
+        }
+      />
+      {scan.isError && (
+        <p className="error-text" role="alert">
+          The check could not finish. {scan.error.message}
+        </p>
+      )}
+      {report.isLoading && <StateMessage kind="loading" title="Loading file changes" />}
       {report.isError && (
         <StateMessage
           kind="error"
-          title="Reconciliation status could not be loaded"
-          description="Sangam has not assumed that the workspace is in sync."
+          title="File changes could not be loaded"
           action={<button onClick={() => void report.refetch()}>Retry</button>}
         />
       )}
-      {report.data?.conflicts.length === 0 && (
-        <StateMessage
-          kind="success"
-          title="No unresolved workspace conflicts"
-          description="Canonical data and materialized files currently need no reconciliation decision."
-        />
+      {report.data?.conflicts.length === 0 && <StateMessage kind="empty" title="No file changes to review" />}
+      {report.data && report.data.conflicts.length > 0 && (
+        <ul className="page-list">
+          {report.data.conflicts.map((conflict) => (
+            <FileChange key={conflict.conflict_id} conflict={conflict} onResolved={refresh} />
+          ))}
+        </ul>
       )}
-      <div className="conflict-list">
-        {report.data?.conflicts.map((conflict) => (
-          <ConflictCard key={conflict.conflict_id} conflict={conflict} onResolved={refresh} />
-        ))}
-      </div>
     </section>
   )
 }
 
-function ConflictCard({
+function FileChange({
   conflict,
   onResolved,
 }: {
@@ -64,7 +62,9 @@ function ConflictCard({
   onResolved: () => Promise<void>
 }) {
   const resolve = useMutation({
-    mutationFn: async (choice: string) => {
+    mutationFn: async (
+      choice: 'accept-disk' | 'restore-database' | 'recognize-move' | 'import' | 'ignore',
+    ) => {
       if (choice === 'accept-disk') return api.acceptDisk(conflict.conflict_id)
       if (choice === 'restore-database') return api.restoreDatabase(conflict.conflict_id)
       if (choice === 'recognize-move') return api.recognizeMove(conflict.conflict_id)
@@ -73,65 +73,67 @@ function ConflictCard({
     },
     onSuccess: onResolved,
   })
+  const name = <code>{conflict.path}</code>
   return (
-    <article className="conflict-card">
+    <li className="page-row file-change">
       <div>
-        <span className={`conflict-kind ${conflict.conflict_type}`}>{label(conflict.conflict_type)}</span>
-        <time>{formatDateTime(conflict.created_at)}</time>
-      </div>
-      <h2>{conflict.path}</h2>
-      {conflict.candidate_path && (
+        <h2>
+          {conflict.document_id ? (
+            <Link to="/documents/$documentId" params={{ documentId: conflict.document_id }}>
+              {name}
+            </Link>
+          ) : (
+            name
+          )}
+        </h2>
         <p>
-          Possible new path: <code>{conflict.candidate_path}</code>
+          {conflict.conflict_type === 'unexpected_hash' &&
+            'Another app changed this file. Keeping the Sangam version overwrites those changes.'}
+          {conflict.conflict_type === 'unknown_file' && 'This file is not in Sangam.'}
+          {conflict.conflict_type === 'possible_move' && (
+            <>
+              This file is missing.{' '}
+              {conflict.candidate_path && (
+                <>
+                  The same content is now in <code>{conflict.candidate_path}</code>.
+                </>
+              )}
+            </>
+          )}
         </p>
-      )}
-      <p>{description(conflict.conflict_type)}</p>
-      {conflict.document_id && (
-        <Link to="/documents/$documentId" params={{ documentId: conflict.document_id }}>
-          Open database document
-        </Link>
-      )}
-      <div className="conflict-actions">
+        {resolve.isError && (
+          <span className="error-text" role="alert">
+            Nothing was changed. {resolve.error.message}
+          </span>
+        )}
+      </div>
+      <div className="settings-actions">
         {conflict.conflict_type === 'unexpected_hash' && (
           <>
-            <button onClick={() => resolve.mutate('accept-disk')}>Import disk as revision</button>
-            <button onClick={() => resolve.mutate('restore-database')}>Restore database version</button>
+            <button disabled={resolve.isPending} onClick={() => resolve.mutate('accept-disk')}>
+              Keep file version
+            </button>
+            <button disabled={resolve.isPending} onClick={() => resolve.mutate('restore-database')}>
+              Keep Sangam version
+            </button>
           </>
         )}
         {conflict.conflict_type === 'possible_move' && conflict.candidate_path && (
-          <button onClick={() => resolve.mutate('recognize-move')}>Recognize move</button>
+          <button disabled={resolve.isPending} onClick={() => resolve.mutate('recognize-move')}>
+            Use new location
+          </button>
         )}
         {conflict.conflict_type === 'unknown_file' && (
           <>
-            <button onClick={() => resolve.mutate('import')}>Import as document</button>
-            <button onClick={() => resolve.mutate('ignore')}>Ignore unchanged file</button>
+            <button disabled={resolve.isPending} onClick={() => resolve.mutate('import')}>
+              Import document
+            </button>
+            <button disabled={resolve.isPending} onClick={() => resolve.mutate('ignore')}>
+              Ignore file
+            </button>
           </>
         )}
       </div>
-      {resolve.isPending && <StateMessage compact kind="loading" title="Applying decision" />}
-      {resolve.isError && (
-        <StateMessage
-          compact
-          kind="error"
-          title="Decision could not be applied"
-          description="The conflict remains open."
-        />
-      )}
-    </article>
+    </li>
   )
-}
-
-function label(type: ReconciliationConflict['conflict_type']) {
-  return { unexpected_hash: 'External edit', possible_move: 'Possible move', unknown_file: 'Unknown file' }[
-    type
-  ]
-}
-
-function description(type: ReconciliationConflict['conflict_type']) {
-  return {
-    unexpected_hash: 'The materialized file changed outside Sangam. Choose which content becomes canonical.',
-    possible_move:
-      'A file with the expected content appeared at another path. Confirm the move to preserve stable identity.',
-    unknown_file: 'This Markdown file is not registered. Import it explicitly or ignore this exact version.',
-  }[type]
 }

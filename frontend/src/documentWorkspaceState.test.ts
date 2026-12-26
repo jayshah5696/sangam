@@ -46,7 +46,7 @@ describe('document workspace state', () => {
   it('describes a draft as saved without implying it is a filesystem file', () => {
     expect(saveLabel('saved', false)).toBe('Saved draft')
     expect(saveLabel('saved', true)).toBe('Saved')
-    expect(saveLabel('offline', false)).toBe('Offline · draft saved locally')
+    expect(saveLabel('offline', false)).toBe('Offline')
   })
 
   it('joins a selected folder and filename into a workspace path', () => {

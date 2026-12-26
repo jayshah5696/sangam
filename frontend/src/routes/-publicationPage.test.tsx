@@ -79,7 +79,7 @@ const publication = () => (
 )
 const openPublication = () => act(async () => render(publication()))
 const lastRequest = () => page.getPublicationContent.mock.lastCall
-const drawer = () => screen.findByRole('button', { name: /evidence drawer/i })
+const drawer = () => screen.findByRole('button', { name: /^evidence/i })
 const pulsing = () =>
   [...document.querySelectorAll('.evidence-highlight-pulse')].map((element) => element.textContent)
 

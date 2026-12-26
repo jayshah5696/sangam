@@ -79,36 +79,37 @@ describe('InteractiveExplanationRail', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders empty state and template buttons when none are attached', () => {
+  it('offers every template when none are attached', () => {
     render(<InteractiveExplanationRail document={mockDoc} />)
 
-    expect(screen.getByText('No interactive explanations attached')).toBeTruthy()
-    expect(screen.getByText('calculator')).toBeTruthy()
-    expect(screen.getByText('timeline')).toBeTruthy()
-    expect(screen.getByText('comparison')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Add interactive explanation' }))
+    const templates = screen.getByLabelText<HTMLSelectElement>('Template')
+    expect([...templates.options].map((option) => option.value)).toEqual(
+      expect.arrayContaining(['calculator', 'timeline', 'comparison']),
+    )
   })
 
   it('attaches an explanation via create modal and displays preview and assumptions', async () => {
     render(<InteractiveExplanationRail document={mockDoc} />)
 
-    const attachBtn = screen.getByRole('button', { name: 'Attach interactive explanation' })
+    const attachBtn = screen.getByRole('button', { name: 'Add interactive explanation' })
     fireEvent.click(attachBtn)
 
-    expect(screen.getByText('Attach Interactive Explanation')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Add interactive explanation' })).toBeTruthy()
 
-    const submitBtn = screen.getByRole('button', { name: 'Attach Explanation' })
+    const submitBtn = screen.getByRole('button', { name: 'Add explanation' })
     fireEvent.click(submitBtn)
 
     expect(screen.getByText('Parameter Estimation Calculator')).toBeTruthy()
     expect(screen.getByTestId('mock-html-preview')).toBeTruthy()
 
-    const assumptionsTab = screen.getByRole('tab', { name: /Source Inputs/i })
+    const assumptionsTab = screen.getByRole('tab', { name: 'Sources' })
     fireEvent.click(assumptionsTab)
 
     expect(screen.getByText('Model Evaluation Paper')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Inspect in source' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open source' })).toBeTruthy()
 
-    const codeTab = screen.getByRole('tab', { name: 'HTML Spec' })
+    const codeTab = screen.getByRole('tab', { name: 'Code' })
     fireEvent.click(codeTab)
 
     expect(screen.getAllByText(/Interactive Model Memory Estimator/i).length).toBeGreaterThanOrEqual(1)
