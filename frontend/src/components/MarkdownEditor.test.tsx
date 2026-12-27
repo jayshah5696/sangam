@@ -2,7 +2,7 @@
 
 import { currentCompletions } from '@codemirror/autocomplete'
 import { EditorView } from '@codemirror/view'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentSummary } from '../api'
 import { MarkdownEditor } from './MarkdownEditor'
@@ -78,5 +78,54 @@ describe('MarkdownEditor', () => {
 
     type(']] done')
     await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false))
+  })
+
+  it('stops needing the list when completion is dismissed before it arrives', async () => {
+    const onLinkCompletionChange = vi.fn()
+    const editor = (documents?: DocumentSummary[]) => (
+      <MarkdownEditor
+        value=""
+        onChange={() => undefined}
+        availableDocuments={documents}
+        onLinkCompletionChange={onLinkCompletionChange}
+      />
+    )
+    const { container, rerender } = render(editor())
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    view.focus()
+    view.dispatch({ changes: { from: 0, insert: '[[' }, selection: { anchor: 2 }, userEvent: 'input.type' })
+    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(true))
+
+    fireEvent.keyDown(view.contentDOM, { key: 'Escape' })
+    expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false)
+    rerender(editor([firstDocument]))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(currentCompletions(view.state)).toEqual([])
+  })
+
+  it('stops needing the list when the cursor leaves the link', async () => {
+    const onLinkCompletionChange = vi.fn()
+    const { container } = render(
+      <MarkdownEditor value="" onChange={() => undefined} onLinkCompletionChange={onLinkCompletionChange} />,
+    )
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    view.focus()
+    view.dispatch({ changes: { from: 0, insert: '[[' }, selection: { anchor: 2 }, userEvent: 'input.type' })
+    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(true))
+    view.dispatch({ selection: { anchor: 0 } })
+    expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('stops needing the list when the editor loses focus', async () => {
+    const onLinkCompletionChange = vi.fn()
+    const { container } = render(
+      <MarkdownEditor value="" onChange={() => undefined} onLinkCompletionChange={onLinkCompletionChange} />,
+    )
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    view.focus()
+    view.dispatch({ changes: { from: 0, insert: '[[' }, selection: { anchor: 2 }, userEvent: 'input.type' })
+    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(true))
+    fireEvent.blur(view.contentDOM)
+    expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false)
   })
 })

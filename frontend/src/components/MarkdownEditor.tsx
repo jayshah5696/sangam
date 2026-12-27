@@ -113,10 +113,12 @@ const LINK_QUERY = /\[\[([^\]]*)$/
 function createDocumentLinkCompletionSource(
   availableDocumentsRef: React.MutableRefObject<DocumentSummary[] | undefined>,
   currentDocumentIdRef: React.MutableRefObject<string | undefined>,
+  linkCompletionActiveRef: React.MutableRefObject<boolean>,
   onLinkCompletionChangeRef: React.MutableRefObject<((active: boolean) => void) | undefined>,
 ) {
   return (context: CompletionContext): CompletionResult | null => {
     const word = context.matchBefore(LINK_QUERY)
+    linkCompletionActiveRef.current = Boolean(word)
     onLinkCompletionChangeRef.current?.(Boolean(word))
     if (!word) return null
     if (word.from === word.to && !context.explicit) return null
@@ -184,6 +186,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
   const initialViewStateRef = useRef(initialViewState)
   const availableDocumentsRef = useRef(availableDocuments)
   const currentDocumentIdRef = useRef(currentDocumentId)
+  const linkCompletionActiveRef = useRef(false)
   const onLinkCompletionChangeRef = useRef(onLinkCompletionChange)
   const onImageFilesRef = useRef(onImageFiles)
   const onSelectionSettledRef = useRef(onSelectionSettled)
@@ -207,7 +210,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     availableDocumentsRef.current = availableDocuments
     currentDocumentIdRef.current = currentDocumentId
     const view = viewRef.current
-    if (!availableDocuments || !view?.hasFocus) return
+    if (!availableDocuments || !view?.hasFocus || !linkCompletionActiveRef.current) return
     const { from, head } = view.state.selection.main
     if (LINK_QUERY.test(view.state.sliceDoc(view.state.doc.lineAt(from).from, head))) startCompletion(view)
   }, [availableDocuments, currentDocumentId])
@@ -298,6 +301,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
                   createDocumentLinkCompletionSource(
                     availableDocumentsRef,
                     currentDocumentIdRef,
+                    linkCompletionActiveRef,
                     onLinkCompletionChangeRef,
                   ),
                 ],
@@ -322,6 +326,20 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
                     },
                   })),
                 ),
+                EditorView.domEventObservers({
+                  keydown: (event) => {
+                    if (event.key === 'Escape' && linkCompletionActiveRef.current) {
+                      linkCompletionActiveRef.current = false
+                      onLinkCompletionChangeRef.current?.(false)
+                    }
+                  },
+                  blur: () => {
+                    if (linkCompletionActiveRef.current) {
+                      linkCompletionActiveRef.current = false
+                      onLinkCompletionChangeRef.current?.(false)
+                    }
+                  },
+                }),
                 EditorView.domEventHandlers({
                   paste: (event) => {
                     const files = imageFiles(event.clipboardData)
@@ -364,6 +382,13 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             if (update.docChanged || update.selectionSet) {
               const selection = update.state.selection.main
               const line = update.state.doc.lineAt(selection.head)
+              if (
+                linkCompletionActiveRef.current &&
+                !LINK_QUERY.test(update.state.sliceDoc(line.from, selection.head))
+              ) {
+                linkCompletionActiveRef.current = false
+                onLinkCompletionChangeRef.current?.(false)
+              }
               onSelectionChangeRef.current?.({
                 line: line.number,
                 column: selection.head - line.from + 1,

@@ -826,6 +826,7 @@ test('internal link picker keeps documents beyond the first page', async ({
   await page.goto(`/documents/${seededWorkspace.documentId}`)
   await page.getByRole('radio', { name: 'edit' }).click()
   await expect(page.getByLabel('Link to a document')).toBeVisible()
+  await page.getByLabel('Link to a document').focus()
   await expect(page.getByLabel('Link to a document').locator('option', { hasText: targetTitle })).toHaveCount(
     1,
   )
