@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { activeSearch, DEFAULT_FILTERS } from '../../savedViews'
 import { WorkspaceSearch } from './WorkspaceSearch'
@@ -127,5 +127,51 @@ it('aborts a superseded search without showing an error, and can run it again', 
 
   fireEvent.change(box, { target: { value: 'slow' } })
   await waitFor(() => expect(searches.filter(({ query }) => query === 'slow')).toHaveLength(2))
+  expect(screen.queryByText('Search failed')).toBeNull()
+})
+
+it('keeps current results when an old response arrives after clearing or changing filters', async () => {
+  let resolveOld: ((response: Response) => void) | undefined
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.searchParams.get('q') === 'older') {
+      return new Promise((resolve) => {
+        resolveOld = resolve
+      })
+    }
+    if (url.pathname.endsWith('/search') && url.searchParams.get('content_type') === 'application/pdf') {
+      return Promise.resolve(Response.json([summary(900)]))
+    }
+    return serveSearch(input, init)
+  })
+  renderSearch()
+  const box = screen.getByRole('searchbox', { name: 'Search documents' })
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(25))
+
+  fireEvent.change(box, { target: { value: 'older' } })
+  await waitFor(() => expect(resolveOld).toBeDefined())
+  fireEvent.change(box, { target: { value: '' } })
+  fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'application/pdf' } })
+  await waitFor(() => expect(screen.getByRole('article', { name: 'note-900.md' })).toBeTruthy())
+  await act(async () => resolveOld?.(Response.json([summary(901)])))
+  expect(screen.queryByRole('article', { name: 'note-901.md' })).toBeNull()
+  expect(screen.getByRole('article', { name: 'note-900.md' })).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toBe('Showing 1 result')
+})
+
+it('reports an offline search and lets the user retry', async () => {
+  let offline = true
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (offline && url.pathname.endsWith('/search')) return Promise.reject(new TypeError('Network error'))
+    return serveSearch(input, init)
+  })
+  renderSearch()
+  await screen.findByText('Search failed')
+  expect(screen.getByRole('alert')).toBeTruthy()
+  expect(screen.queryByText('No matching documents.')).toBeNull()
+  offline = false
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(25))
   expect(screen.queryByText('Search failed')).toBeNull()
 })

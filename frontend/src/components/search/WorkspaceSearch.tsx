@@ -176,7 +176,7 @@ export function WorkspaceSearch() {
           {filters !== deferredFilters || results.isFetching
             ? 'Searching documents'
             : !results.isError && results.data
-              ? `Showing ${documents.length} results`
+              ? `Showing ${documents.length} ${documents.length === 1 ? 'result' : 'results'}`
               : ''}
         </span>
         {results.isError && (
