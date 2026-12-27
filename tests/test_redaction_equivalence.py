@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import random
 import re
 import sys
@@ -9,6 +10,16 @@ import pytest
 from sangam import security
 
 NAME_CHAR = re.compile(r"(?i)[a-z0-9_-]")
+
+PATTERN_DIGESTS = {
+    "_PRIVATE_PEM": "a7441d0a9f8103d6ca3a0f6e9ca62e850591f26500fc1e3415eb79b63a2206f1",
+    "_TOKEN_PATTERN": "5bd7d37bb630994f96943e6e3ab6eda439480f5d68481365892d3280ba023a2d",
+    "_URI_CREDENTIAL_PATTERN": "3b32e74f86cb64bdca1a53334ef5103147bbf9ffb270dadcbe81b89f94709b09",
+    "_BEARER_PATTERN": "ce5107169f9a89a806893c508b1a842e44bfaa69cd24b6f17d8c7f719ddd4805",
+    "_SECRET_ASSIGNMENT_PATTERN": (
+        "9565a8f1b41288ec2acb80a85f1c4660714d6ebf5fad22a4c2aba4d3e04e1897"
+    ),
+}
 
 TOKENS = {
     "sangam": "sgm_ab.cd",
@@ -170,6 +181,29 @@ def test_each_secret_name_is_redacted_like_the_plain_patterns(name: str) -> None
 def test_edge_cases_match_the_plain_patterns(text: str) -> None:
     for variant in (text, sparse(text)):
         assert security.sanitize_sensitive_text(variant) == plain_sanitize(variant)
+
+
+def test_pattern_changes_require_a_gate_review() -> None:
+    for name, digest in PATTERN_DIGESTS.items():
+        pattern = getattr(security, name)
+        assert hashlib.sha256(pattern.pattern.encode()).hexdigest() == digest, (
+            f"{name} changed: review its gate and update the equivalence cases"
+        )
+
+
+@pytest.mark.parametrize("token", TOKENS.values(), ids=TOKENS.keys())
+def test_token_boundaries_case_and_lines_match_the_plain_patterns(token: str) -> None:
+    samples = (
+        token + token,
+        token + " " + token,
+        token + "\r\n" + token,
+        token.lower(),
+        token.upper(),
+        token[: len(token) // 2] + "\n" + token[len(token) // 2 :],
+        "a" * 100_000 + " " + token + "\r\n" + "z" * 100_000,
+    )
+    for sample in samples:
+        assert security.sanitize_sensitive_text(sample) == plain_sanitize(sample)
 
 
 def test_seeded_random_text_matches_the_plain_patterns() -> None:
