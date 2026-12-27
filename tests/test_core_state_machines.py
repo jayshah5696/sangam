@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from test_app_invocations import create_manifest_document, manifest_content, publish_app
 from test_pdf_research import import_pdf, text_pdf
 
+from sangam import access as workspace_access
 from sangam.access_base import writes
 from sangam.config import Settings
 from sangam.errors import AuthorizationError, ConflictError, NotFoundError, ValidationError
@@ -1005,6 +1006,55 @@ class TestAuditBoundary:
         assert len(starts) == 2
         assert starts[0] == starts[1]
         assert "diff" not in starts[1]
+
+    @pytest.mark.parametrize("concurrent_edit", [False, True])
+    def test_a_retried_write_recomputes_its_diff_only_for_a_new_revision(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, concurrent_edit: bool
+    ) -> None:
+        document = create(client, "retried.md", "line\n" * 2000)
+        access = client.app.state.services.workspace_access
+        original_audited = access.audited
+        original_diff = workspace_access.compute_document_diff
+        attempts = 0
+        diffed: list[tuple[str, str]] = []
+
+        def record_diff(old: str, new: str, fromfile: str, tofile: str) -> Any:
+            diffed.append((old, fromfile))
+            return original_diff(old, new, fromfile, tofile)
+
+        def record_attempt(*arguments: Any, **options: Any) -> Any:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 2 and concurrent_edit:
+                access.documents.update_document(
+                    document_id=document["document_id"],
+                    expected_revision_id=document["current_revision_id"],
+                    content="other\n",
+                    title=None,
+                    summary=None,
+                    actor_id=ACTOR,
+                    idempotency_key="concurrent",
+                )
+            return original_audited(*arguments, **options)
+
+        monkeypatch.setattr(workspace_access, "compute_document_diff", record_diff)
+        monkeypatch.setattr(access, "audited", record_attempt)
+        response = client.patch(
+            f"/api/v1/documents/{document['document_id']}",
+            headers=headers("retried"),
+            json={"content": "x", "expected_revision_id": document["current_revision_id"]},
+        )
+
+        assert attempts == 2
+        first = ("line\n" * 2000, document["current_revision_id"])
+        assert diffed[0] == first
+        if concurrent_edit:
+            assert response.status_code == 409, response.text
+            assert [old for old, _ in diffed] == [first[0], "other\n"]
+            assert diffed[1][1] != first[1]
+        else:
+            assert response.status_code == 200, response.text
+            assert diffed == [first]
 
     def test_a_change_to_a_missing_document_is_a_recorded_failure(self, client: TestClient) -> None:
         with pytest.raises(NotFoundError):

@@ -13,6 +13,7 @@ Sangam stores user and agent documents, renders Markdown/HTML/PDF previews, embe
 1. **Secret redaction before diffing and logging (`access.py`, `security.py`, `service.py`)**
    - Redact sensitive values from old and new content before computing audit diffs so a diff hunk inside a PEM block cannot lose its identifying delimiters; line-added and line-removed counts still describe the actual edit.
    - Redact private PEM blocks across unified diff `+/-` line prefixes.
+   - Redaction uses an ordered rule table. A rule without a gate always runs. A gate may only skip its own pattern when it cannot match. Every rule needs reviewed samples and a pattern contract in `tests/test_redaction_equivalence.py`. Pattern, flag, and optimized substitution changes require a gate review.
    - Interpolate log record format arguments before sanitizing the message so redaction cannot corrupt format placeholders.
    - Because stored audit strings can be redacted, duplicate-document idempotency replay validates exact arguments by hashing against the immutable source revision rather than the document's current head.
 
