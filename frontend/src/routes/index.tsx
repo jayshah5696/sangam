@@ -4,6 +4,7 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ChevronDown, ChevronRight, FileCode2, FileText, Table2 } from 'lucide-react'
 import { api, type DocumentSummary } from '../api'
+import { adoptDocumentInCache } from '../documentCache'
 import { useDocumentSessions } from '../documentSessions'
 import { collectGroups, useWorkbench } from '../workbench'
 import { selectHomeDocuments } from '../workspaceHome'
@@ -121,11 +122,9 @@ function Welcome() {
           document_id: document.document_id,
           role: 'draft',
         })
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.documents.root }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.projects.root }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailRoot }),
-      ])
+      adoptDocumentInCache(queryClient, document)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.root })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detailRoot })
       workbench.ensureDocumentOpen(document.document_id, document.title)
       await navigate({ to: '/documents/$documentId', params: { documentId: document.document_id } })
     },
