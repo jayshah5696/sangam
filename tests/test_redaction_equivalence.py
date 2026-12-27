@@ -187,6 +187,50 @@ def test_each_token_type_is_redacted_like_the_plain_patterns(token: str) -> None
         assert security.sanitize_sensitive_text(text) == plain_sanitize(text)
 
 
+def test_each_token_alternative_has_a_redacted_sample() -> None:
+    pattern = security._TOKEN_PATTERN
+    source = pattern.pattern
+    message = "add a gate and a sample for every token alternative"
+    assert source.startswith(r"\b(") and source.endswith(r")\b"), message
+    assert not pattern.flags & re.VERBOSE and "(?#" not in source, message
+    assert not re.search(r"\(\?[aiLmsux-]*x", source), message
+    source = source[3:-3]
+    alternatives = []
+    start = depth = 0
+    class_start = -1
+    escaped = False
+    for index, character in enumerate(source):
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif class_start >= 0:
+            first = class_start + 1 + (source[class_start + 1] == "^")
+            if character == "]" and index > first:
+                class_start = -1
+        elif character == "[":
+            class_start = index
+        elif character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            assert depth >= 0, message
+        elif character == "|" and depth == 0:
+            alternatives.append(source[start:index])
+            start = index + 1
+    assert not escaped and class_start == -1 and depth == 0, message
+    alternatives.append(source[start:])
+    for alternative in alternatives:
+        expression = re.compile(rf"\b(?:{alternative})\b", pattern.flags)
+        samples = [
+            sample for sample in RULE_SAMPLES["_TOKEN_PATTERN"] if expression.fullmatch(sample)
+        ]
+        assert samples, f"{alternative}: {message}"
+        assert any(
+            security.sanitize_sensitive_text(sample) == "[REDACTED]" for sample in samples
+        ), f"{alternative}: {message}"
+
+
 @pytest.mark.parametrize("name", SECRET_NAMES)
 def test_each_secret_name_is_redacted_like_the_plain_patterns(name: str) -> None:
     assert security.sanitize_sensitive_text(f"{name}=x1") == f"{name}=[REDACTED]"
