@@ -41,6 +41,7 @@ from sangam.schemas import (
     ChatModelSelectionUpdate,
     ChatModelSettings,
     ChatProposal,
+    ChatProposalStatus,
     ChatRuntimeConfig,
     ChatTurnContext,
     CreateChatTurnContext,
@@ -417,9 +418,15 @@ def create_chat_router(
     def list_proposals(
         thread_id: str | None = Query(default=None),
         document_id: str | None = Query(default=None),
+        status: Annotated[list[ChatProposalStatus] | None, Query()] = None,
         principal: Principal = principal_dependency,
     ) -> list[ChatProposal]:
-        return chat.proposals.list(principal, thread_id=thread_id, document_id=document_id)
+        return chat.proposals.list(
+            principal,
+            thread_id=thread_id,
+            document_id=document_id,
+            statuses=tuple(status or ()),
+        )
 
     @router.post("/chat/proposals/{proposal_id}/apply", response_model=ChatProposal)
     def apply_proposal(

@@ -126,7 +126,7 @@ export function ChatPanel({
   const script = useChatKitScript(configQuery.isSuccess)
   const proposalsQuery = useQuery({
     queryKey: queryKeys.chat.proposals(activeDocument?.document_id ?? null, threadId),
-    queryFn: () => api.listChatProposals(activeDocument?.document_id, threadId ?? undefined),
+    queryFn: () => api.listOpenChatProposals(activeDocument?.document_id, threadId ?? undefined),
     enabled: configQuery.isSuccess,
   })
   const effectsQuery = useQuery({

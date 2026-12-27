@@ -19227,6 +19227,31 @@
             }
           },
           {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "pending",
+                      "applied",
+                      "stale",
+                      "dismissed"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
             "description": "Use `Bearer <token>` for scoped agent access. In trusted browser deployments, the reverse proxy may authenticate a human instead.",
             "in": "header",
             "name": "Authorization",
@@ -41046,6 +41071,6 @@
   },
   "x-sangam-baseline-review": {
     "date": "2026-12-26",
-    "reason": "Bump release metadata to 0.17.0"
+    "reason": "Add an optional status filter to the chat proposal list; the default still returns every status."
   }
 }

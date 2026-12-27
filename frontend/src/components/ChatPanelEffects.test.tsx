@@ -43,7 +43,7 @@ vi.mock('../api', async (original) => ({
       available_models: [],
       domain_key: 'local-dev',
     }),
-    listChatProposals: async () => [],
+    listOpenChatProposals: async () => [],
     getChatEffectsSummary: async () => null,
     cancelChatRun: async () => ({ cancelled: true, run_id: null }),
     listChatEffects: state.listChatEffects,

@@ -106,7 +106,7 @@ vi.mock('./components/RevisionMergeView', () => ({
 
 vi.mock('./api', () => ({
   api: {
-    listChatProposals: vi.fn(),
+    listOpenChatProposals: vi.fn(),
     listDocuments: vi.fn(),
     getDocument: vi.fn(),
     revision: vi.fn(),

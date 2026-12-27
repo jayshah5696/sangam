@@ -541,6 +541,18 @@ describe('chat skills requests', () => {
   })
 })
 
+describe('open chat proposals', () => {
+  it('asks the server only for proposals that still need a decision', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('[]', { status: 200 }))
+
+    await expect(api.listOpenChatProposals('doc-1', 'thread-1')).resolves.toEqual([])
+
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(
+      /\/chat\/proposals\?status=pending&status=stale&document_id=doc-1&thread_id=thread-1$/,
+    )
+  })
+})
+
 describe('contract-derived schemas', () => {
   const folder = {
     folder_id: 'folder-1',

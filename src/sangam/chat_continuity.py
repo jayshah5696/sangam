@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable, Iterable
 from types import GenericAlias
 from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
@@ -80,6 +81,16 @@ class StoredTask(TaskDraft):
     dismissed_keys: list[str] = Field(default_factory=list, max_length=MAX_TASK_NOTES)
 
 
+class TaskRecord(StoredTask):
+    """The persisted form, which also remembers how recent each correction is.
+
+    ``corrected_through`` maps a corrected note's key to the time of the newest message when
+    its owner corrected it, so an older message summarized later never replaces it.
+    """
+
+    corrected_through: dict[str, str] = Field(default_factory=dict)
+
+
 class TaskState(StoredTask):
     model_config = ConfigDict(extra="forbid")
 
@@ -132,9 +143,14 @@ class HistoryPage(ContinuityModel):
 
 class ChatContinuityService:
     def __init__(
-        self, database: Database, workspace: WorkspaceAccessService, projects: ProjectService
+        self,
+        database: Database,
+        workspace: WorkspaceAccessService,
+        projects: ProjectService,
+        window_size: Callable[[], int],
     ):
         self.database, self.workspace, self.projects = database, workspace, projects
+        self.window_size = window_size
 
     def authorize(self, principal: Principal, thread_id: str) -> None:
         with self.database.connection() as conn:
@@ -158,7 +174,7 @@ class ChatContinuityService:
             ).fetchone()
         return hashlib.sha256(row["text"].encode()).hexdigest() if row else None
 
-    def _stored(self, thread_id: str) -> StoredTask:
+    def _stored(self, thread_id: str) -> TaskRecord:
         with self.database.connection() as conn:
             row = conn.execute(
                 "SELECT state_json FROM chat_task_revisions WHERE thread_id=? "
@@ -166,8 +182,8 @@ class ChatContinuityService:
                 (thread_id,),
             ).fetchone()
         if row is None:
-            return StoredTask(thread_id=thread_id, notes=[])
-        return StoredTask.model_validate_json(row["state_json"])
+            return TaskRecord(thread_id=thread_id, notes=[])
+        return TaskRecord.model_validate_json(row["state_json"])
 
     def get(self, principal: Principal, thread_id: str) -> TaskState:
         """The latest saved task as it stands now, without its unreliable notes.
@@ -198,39 +214,85 @@ class ChatContinuityService:
             if self._message_hash(thread_id, item) != digest
         }
         changed = state.version > 0 and state.history_generation != generation
-        incomplete = False
-        if state.version and state.through_item_id:
-            with self.database.connection() as conn:
-                incomplete = (
-                    conn.execute(
-                        "SELECT 1 FROM chat_thread_items i JOIN chat_thread_items checkpoint "
-                        "ON checkpoint.thread_id=i.thread_id AND checkpoint.item_id=? "
-                        "WHERE i.thread_id=? AND (i.created_at,i.item_id) > "
-                        "(checkpoint.created_at,checkpoint.item_id) AND "
-                        "COALESCE(json_extract(i.data_json,'$.payload.type'), "
-                        "json_extract(i.data_json,'$.type'))='user_message' LIMIT 1",
-                        (state.through_item_id, thread_id),
-                    ).fetchone()
-                    is not None
-                )
         visible = [
             note
             for note in state.notes
             if (not changed or note.corrected) and not invalid.intersection(note.source_item_ids)
         ]
-        return TaskState(
-            **state.model_dump(exclude={"notes", "history_generation"}),
+        view = TaskState(
+            **state.model_dump(exclude={"notes", "history_generation", "corrected_through"}),
             notes=visible,
             stale=bool(invalid) or changed,
             run_status=run["status"] if run else None,
             effects=[dict(effect) for effect in effects],
             history_generation=generation,
-            coverage_incomplete=incomplete,
         )
+        if state.version:
+            view.coverage_incomplete = self._window_outgrew_summary(thread_id, view)
+        return view
+
+    def _window_outgrew_summary(self, thread_id: str, state: TaskState) -> bool:
+        with self.database.connection() as conn:
+            oldest = conn.execute(
+                "SELECT item_id FROM chat_thread_items WHERE thread_id=? "
+                "ORDER BY created_at DESC,item_id DESC LIMIT 1 OFFSET ?",
+                (thread_id, self.window_size() - 1),
+            ).fetchone()
+        return oldest is not None and self.has_uncovered(thread_id, state, oldest["item_id"])
+
+    def has_uncovered(self, thread_id: str, state: TaskState, oldest_visible_id: str) -> bool:
+        """Whether a message older than the model's window is missing from the summary.
+
+        A stale summary covers nothing. A window whose oldest item was deleted meanwhile
+        counts as uncovered, because its edge is no longer known.
+        """
+        with self.database.connection() as conn:
+            edge = conn.execute(
+                "SELECT created_at FROM chat_thread_items WHERE thread_id=? AND item_id=?",
+                (thread_id, oldest_visible_id),
+            ).fetchone()
+            if edge is None:
+                return True
+            cursor, params = self._after_checkpoint(thread_id, state)
+            row = conn.execute(
+                "SELECT 1 FROM chat_thread_items i JOIN chat_history_fts f ON f.rowid=i.rowid "
+                "WHERE i.thread_id=? AND (i.created_at,i.item_id) < (?,?)" + cursor + " LIMIT 1",
+                (thread_id, edge["created_at"], oldest_visible_id, *params),
+            ).fetchone()
+        return row is not None
+
+    def _after_checkpoint(self, thread_id: str, state: TaskState) -> tuple[str, list[object]]:
+        """The SQL condition and parameters for messages the summary has not read."""
+        if not state.through_item_id or state.stale:
+            return "", []
+        with self.database.connection() as conn:
+            checkpoint = conn.execute(
+                "SELECT created_at FROM chat_thread_items WHERE item_id=? AND thread_id=?",
+                (state.through_item_id, thread_id),
+            ).fetchone()
+        if checkpoint is None:
+            return "", []
+        return " AND (i.created_at,i.item_id) > (?,?)", [
+            checkpoint["created_at"],
+            state.through_item_id,
+        ]
+
+    def _newest_message_time(self, thread_id: str, item_ids: Iterable[str] | None = None) -> str:
+        """When the newest of the given messages, or of the whole thread, was created."""
+        query = (
+            "SELECT MAX(i.created_at) FROM chat_thread_items i "
+            "JOIN chat_history_fts f ON f.rowid=i.rowid WHERE i.thread_id=?"
+        )
+        params = [thread_id]
+        if item_ids is not None:
+            params.extend(item_ids)
+            query += f" AND i.item_id IN ({','.join('?' * (len(params) - 1))})"
+        with self.database.connection() as conn:
+            return conn.execute(query, params).fetchone()[0] or ""
 
     def _write(
-        self, state: StoredTask, expected_version: int, expected_generation: int
-    ) -> StoredTask:
+        self, state: TaskRecord, expected_version: int, expected_generation: int
+    ) -> TaskRecord:
         """Save the next version if neither the task nor its history moved since it was read."""
         with self.database.transaction() as conn:
             generation = conn.execute(
@@ -261,11 +323,12 @@ class ChatContinuityService:
     ) -> TaskState:
         """Save a generated summary around the owner's corrections.
 
-        Corrected notes always stay. When both together exceed the budget, the last
-        generated notes are dropped.
+        A corrected note yields only to a message sent after the correction. When both
+        together exceed the budget, the last generated notes are dropped.
         """
         self.authorize(principal, thread_id)
         previous = self.get(principal, thread_id)
+        corrected_through = self._stored(thread_id).corrected_through
         with self.database.connection() as conn:
             generation = conn.execute(
                 "SELECT history_generation FROM chat_threads WHERE thread_id=?", (thread_id,)
@@ -283,8 +346,11 @@ class ChatContinuityService:
             replacement = next((note for note in notes if note.key == corrected.key), None)
             if replacement is None:
                 notes.append(corrected)
-            elif replacement.text == corrected.text or set(replacement.source_item_ids) <= set(
-                corrected.source_item_ids
+            elif (
+                replacement.text == corrected.text
+                or set(replacement.source_item_ids) <= set(corrected.source_item_ids)
+                or self._newest_message_time(thread_id, replacement.source_item_ids)
+                <= corrected_through.get(corrected.key, "")
             ):
                 notes[notes.index(replacement)] = corrected
         surplus = len(notes) - MAX_TASK_NOTES
@@ -302,13 +368,18 @@ class ChatContinuityService:
         if self._message_hash(thread_id, through_item_id) is None:
             raise ValidationError("Task summary checkpoint is not a message")
         self._write(
-            StoredTask(
+            TaskRecord(
                 thread_id=thread_id,
                 notes=notes,
                 through_item_id=through_item_id,
                 source_hashes=hashes,
                 history_generation=generation,
                 dismissed_keys=previous.dismissed_keys,
+                corrected_through={
+                    note.key: corrected_through[note.key]
+                    for note in notes
+                    if note.corrected and note.key in corrected_through
+                },
             ),
             expected_version,
             generation,
@@ -367,6 +438,10 @@ class ChatContinuityService:
                     update={
                         "notes": notes,
                         "dismissed_keys": dismissed,
+                        "corrected_through": {
+                            **stored.corrected_through,
+                            request.key: self._newest_message_time(request.thread_id),
+                        },
                         "source_hashes": {
                             item: digest
                             for item, digest in stored.source_hashes.items()
@@ -461,23 +536,13 @@ class ChatContinuityService:
         self, principal: Principal, thread_id: str, state: TaskState
     ) -> tuple[list[HistoryEntry], bool]:
         self.authorize(principal, thread_id)
-        params: list[object] = [thread_id]
-        cursor = ""
-        if state.through_item_id and not state.stale:
-            with self.database.connection() as conn:
-                checkpoint = conn.execute(
-                    "SELECT created_at FROM chat_thread_items WHERE item_id=? AND thread_id=?",
-                    (state.through_item_id, thread_id),
-                ).fetchone()
-            if checkpoint:
-                cursor = " AND (i.created_at,i.item_id) > (?,?)"
-                params.extend([checkpoint["created_at"], state.through_item_id])
+        cursor, params = self._after_checkpoint(thread_id, state)
         with self.database.connection() as conn:
             rows = conn.execute(
                 "SELECT i.item_id FROM chat_thread_items i "
                 "JOIN chat_history_fts f ON f.rowid=i.rowid "
                 "WHERE i.thread_id=?" + cursor + " ORDER BY i.created_at,i.item_id LIMIT 13",
-                params,
+                (thread_id, *params),
             ).fetchall()
         return (
             [self.read(principal, thread_id, row["item_id"]).entries[0] for row in rows[:12]],
