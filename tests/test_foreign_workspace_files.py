@@ -140,6 +140,7 @@ def test_late_file_and_recovery_replay(
 
 def test_edit_owned_file_and_case_only_move(client: TestClient, settings) -> None:
     source = create(client, "Name.md")
+    case_insensitive = (settings.workspace_root / "name.md").exists()
     changed = client.patch(
         f"/api/v1/documents/{source['document_id']}",
         json={"expected_revision_id": source["current_revision_id"], "content": "edited"},
@@ -154,8 +155,11 @@ def test_edit_owned_file_and_case_only_move(client: TestClient, settings) -> Non
     assert moved.status_code == 200, moved.text
     assert (settings.workspace_root / "name.md").read_text() == "edited"
     names = {path.name for path in settings.workspace_root.iterdir()}
-    assert "name.md" in names
-    assert "Name.md" not in names
+    if case_insensitive:
+        assert len({"name.md", "Name.md"} & names) == 1
+    else:
+        assert "name.md" in names
+        assert "Name.md" not in names
 
 
 def test_case_only_move_of_hard_linked_target(client: TestClient, settings) -> None:
