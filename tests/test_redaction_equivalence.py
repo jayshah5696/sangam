@@ -11,13 +11,26 @@ from sangam import security
 
 NAME_CHAR = re.compile(r"(?i)[a-z0-9_-]")
 
-PATTERN_DIGESTS = {
-    "_PRIVATE_PEM": "a7441d0a9f8103d6ca3a0f6e9ca62e850591f26500fc1e3415eb79b63a2206f1",
-    "_TOKEN_PATTERN": "5bd7d37bb630994f96943e6e3ab6eda439480f5d68481365892d3280ba023a2d",
-    "_URI_CREDENTIAL_PATTERN": "3b32e74f86cb64bdca1a53334ef5103147bbf9ffb270dadcbe81b89f94709b09",
-    "_BEARER_PATTERN": "ce5107169f9a89a806893c508b1a842e44bfaa69cd24b6f17d8c7f719ddd4805",
+PATTERN_CONTRACTS = {
+    "_PRIVATE_PEM": (
+        "a7441d0a9f8103d6ca3a0f6e9ca62e850591f26500fc1e3415eb79b63a2206f1",
+        re.UNICODE | re.DOTALL,
+    ),
+    "_TOKEN_PATTERN": (
+        "5bd7d37bb630994f96943e6e3ab6eda439480f5d68481365892d3280ba023a2d",
+        re.UNICODE,
+    ),
+    "_URI_CREDENTIAL_PATTERN": (
+        "3b32e74f86cb64bdca1a53334ef5103147bbf9ffb270dadcbe81b89f94709b09",
+        re.UNICODE,
+    ),
+    "_BEARER_PATTERN": (
+        "ce5107169f9a89a806893c508b1a842e44bfaa69cd24b6f17d8c7f719ddd4805",
+        re.UNICODE | re.IGNORECASE,
+    ),
     "_SECRET_ASSIGNMENT_PATTERN": (
-        "9565a8f1b41288ec2acb80a85f1c4660714d6ebf5fad22a4c2aba4d3e04e1897"
+        "9565a8f1b41288ec2acb80a85f1c4660714d6ebf5fad22a4c2aba4d3e04e1897",
+        re.UNICODE | re.IGNORECASE,
     ),
 }
 
@@ -183,12 +196,32 @@ def test_edge_cases_match_the_plain_patterns(text: str) -> None:
         assert security.sanitize_sensitive_text(variant) == plain_sanitize(variant)
 
 
-def test_pattern_changes_require_a_gate_review() -> None:
-    for name, digest in PATTERN_DIGESTS.items():
+def assert_redaction_patterns_reviewed() -> None:
+    for name, (digest, flags) in PATTERN_CONTRACTS.items():
         pattern = getattr(security, name)
-        assert hashlib.sha256(pattern.pattern.encode()).hexdigest() == digest, (
+        actual = hashlib.sha256(pattern.pattern.encode()).hexdigest(), pattern.flags
+        assert actual == (digest, flags), (
             f"{name} changed: review its gate and update the equivalence cases"
         )
+
+
+def test_pattern_changes_require_a_gate_review() -> None:
+    assert_redaction_patterns_reviewed()
+
+
+@pytest.mark.parametrize("change", ["alternative", "flags"])
+def test_pattern_guard_rejects_an_unreviewed_change(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    original = security._TOKEN_PATTERN
+    changed = (
+        re.compile(original.pattern + "|new_credential")
+        if change == "alternative"
+        else re.compile(original.pattern, re.IGNORECASE)
+    )
+    monkeypatch.setattr(security, "_TOKEN_PATTERN", changed)
+    with pytest.raises(AssertionError, match="review its gate"):
+        assert_redaction_patterns_reviewed()
 
 
 @pytest.mark.parametrize("token", TOKENS.values(), ids=TOKENS.keys())
