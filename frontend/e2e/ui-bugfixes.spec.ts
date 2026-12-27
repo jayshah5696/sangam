@@ -61,7 +61,7 @@ test('link completion loads on demand and matches document paths', async ({
   page,
   request,
   seededWorkspace,
-}) => {
+}, testInfo) => {
   const suffix = randomUUID().slice(0, 8)
   const targetTitle = `Completion target ${suffix}`
   const targetPath = `e2e/pathonly-${suffix}.md`
@@ -95,7 +95,11 @@ test('link completion loads on demand and matches document paths', async ({
   release()
   const suggestion = page.locator('.cm-tooltip-autocomplete li').filter({ hasText: targetTitle })
   await expect(suggestion).toBeVisible()
-  await suggestion.click()
+  if (testInfo.project.use.hasTouch) await suggestion.click()
+  else {
+    await page.waitForTimeout(150)
+    await page.keyboard.press('Enter')
+  }
   await expect(editor).toContainText(`sangam://document/${target.document_id}`)
   expect(searches).toHaveLength(1)
   expect(new URLSearchParams(searches[0]).get('limit')).toBe('25')
