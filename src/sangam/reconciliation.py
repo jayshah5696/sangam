@@ -167,7 +167,7 @@ class ReconciliationDocumentPort(Protocol):
         idempotency_key: str,
     ) -> Document: ...
 
-    def rematerialize_document(self, document_id: str) -> Document: ...
+    def rematerialize_document(self, document_id: str, *, overwrite: bool = False) -> Document: ...
 
 
 class ReconciliationService:
@@ -340,7 +340,7 @@ class ReconciliationService:
     def restore_database_content(self, conflict_id: str) -> Document:
         """Overwrite the changed file with the document's current revision."""
         with self._owned_document_conflict(conflict_id, "unexpected_hash") as (_, document):
-            restored = self.documents.rematerialize_document(document.document_id)
+            restored = self.documents.rematerialize_document(document.document_id, overwrite=True)
             self._resolve_conflict(conflict_id)
             return restored
 
@@ -463,6 +463,13 @@ class ReconciliationService:
         for document in documents:
             if document.path and document.materialization_state == "pending":
                 if document.content_type == "application/pdf":
+                    continue
+                disk_hash = self._disk_hash(document.path)
+                if (
+                    document.file_hash is None
+                    and disk_hash is not None
+                    and disk_hash != document.content_hash
+                ):
                     continue
                 if self._rematerialize_if_live(document.document_id):
                     repaired.append(document.document_id)

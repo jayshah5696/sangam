@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   documents: Array.of<DocumentSummary>(),
   folders: Array.of<Folder>(),
   ensureDocumentOpen: vi.fn(),
+  navigate: vi.fn(async () => undefined),
+  listDocumentsPage: vi.fn<() => Promise<{ items: DocumentSummary[]; hasMore: boolean }>>(),
+  createDocument: vi.fn(),
+  duplicateDocument: vi.fn(),
   listFolders: vi.fn<() => Promise<Folder[]>>(),
   moveDocument: vi.fn(),
   renameFolder: vi.fn(),
@@ -24,7 +28,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@tanstack/react-router', () => ({
   useLocation: ({ select }: { select: (location: { pathname: string }) => boolean }) =>
     select({ pathname: state.pathname }),
-  useNavigate: () => vi.fn(async () => undefined),
+  useNavigate: () => state.navigate,
 }))
 
 vi.mock('../workbench', () => ({
@@ -48,7 +52,9 @@ vi.mock('../api', () => ({
   DOCUMENT_PAGE_SIZE: 200,
   writeFailureMessage: (_cause: Error, fallback: string) => fallback,
   api: {
-    listDocumentsPage: async () => ({ items: state.documents, hasMore: false }),
+    createDocument: state.createDocument,
+    duplicateDocument: state.duplicateDocument,
+    listDocumentsPage: state.listDocumentsPage,
     listFolders: state.listFolders,
     listTags: async () => [],
     moveDocument: state.moveDocument,
@@ -152,6 +158,7 @@ beforeEach(() => {
   state.folders = [folder]
   vi.clearAllMocks()
   state.listFolders.mockImplementation(async () => state.folders)
+  state.listDocumentsPage.mockImplementation(async () => ({ items: state.documents, hasMore: false }))
   state.applyOrganizationPlan.mockResolvedValue({ status: 'completed', items: [] })
 })
 
@@ -173,6 +180,70 @@ describe('FileExplorerPanel', () => {
     state.pathname = '/settings'
     await renderExplorer()
     expect(row('note.md').getAttribute('aria-selected')).toBe('false')
+  })
+
+  it.each(['create', 'duplicate'] as const)(
+    'opens a document after %s before the lists refresh, then selects it in the tree',
+    async (action) => {
+      const created = { ...document, document_id: 'doc-2', title: 'plan', path: 'plan.md', content: '' }
+      state.createDocument.mockResolvedValue(created)
+      state.duplicateDocument.mockResolvedValue(created)
+      const { client } = await renderExplorer()
+      let finish: () => void = () => undefined
+      state.listDocumentsPage.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ items: [created, ...state.documents], hasMore: false })
+          }),
+      )
+      state.ensureDocumentOpen.mockImplementation((id: string) => (state.activeId = id))
+
+      if (action === 'create') {
+        fireEvent.click(screen.getByRole('button', { name: 'New document in workspace' }))
+        const input = screen.getByRole('textbox', { name: 'New document path' })
+        fireEvent.change(input, { target: { value: 'plan.md' } })
+        fireEvent.submit(input.closest('form')!)
+      } else act(() => void globalThis.dispatchEvent(new Event('sangam:explorer-duplicate-selection')))
+
+      await waitFor(() =>
+        expect(state.navigate).toHaveBeenCalledExactlyOnceWith({
+          to: '/documents/$documentId',
+          params: { documentId: 'doc-2' },
+        }),
+      )
+      expect(client.getQueryState(queryKeys.documents.tree)?.fetchStatus).toBe('fetching')
+      await act(async () => finish())
+      expect((await screen.findByRole('treeitem', { name: 'plan.md' })).getAttribute('aria-selected')).toBe(
+        'true',
+      )
+    },
+  )
+
+  it('submits a new file only once while creation is pending', async () => {
+    state.createDocument.mockReturnValue(new Promise(() => undefined))
+    await renderExplorer()
+    fireEvent.click(screen.getByRole('button', { name: 'New document in workspace' }))
+    const input = screen.getByRole('textbox', { name: 'New document path' })
+    fireEvent.change(input, { target: { value: 'once.md' } })
+    const form = input.closest('form')!
+    act(() => {
+      fireEvent.submit(form)
+      fireEvent.submit(form)
+    })
+    await waitFor(() => expect(state.createDocument).toHaveBeenCalledTimes(1))
+  })
+
+  it('allows a retry after file creation fails', async () => {
+    state.createDocument.mockRejectedValueOnce(new Error('offline'))
+    await renderExplorer()
+    fireEvent.click(screen.getByRole('button', { name: 'New document in workspace' }))
+    const input = screen.getByRole('textbox', { name: 'New document path' })
+    fireEvent.change(input, { target: { value: 'retry.md' } })
+    fireEvent.submit(input.closest('form')!)
+    expect((await screen.findByRole('alert')).textContent).toContain('The item could not be created.')
+    state.createDocument.mockReturnValue(new Promise(() => undefined))
+    fireEvent.submit(input.closest('form')!)
+    await waitFor(() => expect(state.createDocument).toHaveBeenCalledTimes(2))
   })
 
   it('keeps a folder collapsed after a refetch and after a reload', async () => {

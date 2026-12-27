@@ -476,6 +476,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         *,
         include_deleted: bool = False,
         deleted_only: bool = False,
+        name: str = "",
         limit: int = 100,
         offset: int = 0,
     ) -> list[DocumentSummary]:
@@ -483,6 +484,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
             return self.documents.list_document_summaries(
                 include_deleted=include_deleted,
                 deleted_only=deleted_only,
+                name=name,
                 path_prefixes=self.policy.allowed_prefixes(principal, Capability.READ),
                 limit=limit,
                 offset=offset,

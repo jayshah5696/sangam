@@ -13,14 +13,14 @@ def test_committed_revision_recovers_after_interrupted_atomic_write(
     client: TestClient, settings, monkeypatch: pytest.MonkeyPatch, write_then_fail: bool
 ) -> None:
     service: DocumentService = client.app.state.services.documents
-    original_write = service.workspace.write_atomic
+    original_write = service.workspace.write_atomic_bytes
 
-    def fail_write(path: str, content: str) -> str:
+    def fail_write(path: str, content: bytes, *, overwrite: bool = False) -> str:
         if write_then_fail:
-            original_write(path, content)
+            original_write(path, content, overwrite=overwrite)
         raise OSError("injected failure after commit")
 
-    monkeypatch.setattr(service.workspace, "write_atomic", fail_write)
+    monkeypatch.setattr(service.workspace, "write_atomic_bytes", fail_write)
     body = {
         "title": "Recoverable",
         "content": "committed",
@@ -39,7 +39,7 @@ def test_committed_revision_recovers_after_interrupted_atomic_write(
     assert pending.materialization_state == "pending"
     assert len(service.history(document_id)) == 1
 
-    monkeypatch.setattr(service.workspace, "write_atomic", original_write)
+    monkeypatch.setattr(service.workspace, "write_atomic_bytes", original_write)
     retried = client.post("/api/v1/documents", json=body, headers=retry_headers)
     assert retried.status_code == 201
     recovered = service.get_document(document_id)
@@ -74,12 +74,12 @@ def test_failure_before_database_commit_rolls_back_everything(
 def test_app_startup_completes_pending_materialization(
     settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail_write(_path: str, _content: str) -> str:
+    def fail_write(_path: str, _content: bytes, *, overwrite: bool = False) -> str:
         raise OSError("injected")
 
     with TestClient(create_app(settings)) as client:
         service: DocumentService = client.app.state.services.documents
-        monkeypatch.setattr(service.workspace, "write_atomic", fail_write)
+        monkeypatch.setattr(service.workspace, "write_atomic_bytes", fail_write)
         failed = client.post(
             "/api/v1/documents",
             json={"title": "Startup", "content": "recover on startup", "path": "startup.md"},

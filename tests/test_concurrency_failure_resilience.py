@@ -1394,7 +1394,7 @@ def test_post_commit_materialization_failure_records_correlated_failure_event(
     def failing_write_atomic(*args: object, **kwargs: object) -> str:
         raise OSError("Disk full during atomic materialization")
 
-    monkeypatch.setattr(workspace, "write_atomic", failing_write_atomic)
+    monkeypatch.setattr(workspace, "write_atomic_bytes", failing_write_atomic)
 
     response = client.post(
         "/api/v1/documents",
@@ -1522,7 +1522,7 @@ def test_materialization_failure_does_not_corrupt_unrelated_reservation_accounti
     def failing_write_atomic(*args: object, **kwargs: object) -> str:
         raise OSError("Simulated disk failure during atomic write")
 
-    monkeypatch.setattr(workspace, "write_atomic", failing_write_atomic)
+    monkeypatch.setattr(workspace, "write_atomic_bytes", failing_write_atomic)
 
     resp = client.post(
         "/api/v1/documents",
