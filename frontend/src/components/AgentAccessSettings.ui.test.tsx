@@ -108,6 +108,7 @@ describe('AgentAccessSettings', () => {
     expect(api.activitySummary).toHaveBeenCalledTimes(1)
     const since = vi.mocked(api.activitySummary).mock.calls[0]![0]!.since!
     expect(Date.parse(since)).toBeGreaterThanOrEqual(openedAt)
+    expect(vi.mocked(api.activitySummary).mock.calls[0]![0]!.until).toBe(since)
 
     fireEvent.click(await screen.findByRole('button', { name: 'More actions for Reader token' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Revoke token' }))

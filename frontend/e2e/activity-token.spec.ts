@@ -331,6 +331,69 @@ test('active agent token metadata and scopes can be edited in place', async ({ p
   }
 })
 
+test('settings badge follows token creation and revocation', async ({ page, request }) => {
+  const initial = await request.get('/api/v1/activity/summary')
+  expect(initial.ok()).toBeTruthy()
+  const initialSummary: { access_health: { attention_count: number } } = await initial.json()
+  const initialCount = initialSummary.access_health.attention_count
+  const summaryResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/v1/activity/summary' && url.searchParams.has('since')
+  })
+  await page.goto('/settings?category=agents')
+  const summary = await summaryResponse
+  expect(summary.ok()).toBeTruthy()
+  const url = new URL(summary.url())
+  expect(url.searchParams.get('until')).toBe(url.searchParams.get('since'))
+
+  async function expectBadge(count: number) {
+    if (page.viewportSize()!.width <= 1100) {
+      await page.getByRole('button', { name: 'Show settings sidebar' }).click()
+    }
+    const rail = page.getByRole(page.viewportSize()!.width > 1100 ? 'complementary' : 'dialog', {
+      name: 'Settings sidebar',
+    })
+    const badge = rail.locator('.settings-attention-badge')
+    if (count === 0) await expect(badge).toHaveCount(0)
+    else await expect(badge).toHaveText(String(count))
+    if (page.viewportSize()!.width <= 1100) {
+      await rail.getByRole('button', { name: 'Hide settings sidebar' }).click()
+    }
+  }
+
+  await expectBadge(initialCount)
+  await page.getByRole('button', { name: 'Create access token' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create access token' })
+  const name = `Badge agent ${randomUUID().slice(0, 8)}`
+  await dialog.getByLabel('Agent name').fill(name)
+  await dialog.getByLabel('Token name').fill('Badge token')
+  const expiry = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)
+  const localExpiry = new Date(expiry.getTime() - expiry.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16)
+  await dialog.getByLabel('Expires', { exact: true }).fill(localExpiry)
+  await dialog.getByRole('button', { name: 'Create access token', exact: true }).click()
+  await page.getByRole('button', { name: 'I saved it' }).click()
+  const token = page.locator('.token-row').filter({ hasText: name })
+  await expect(token).toContainText('Badge token')
+  await expectBadge(initialCount + 1)
+  await token.getByRole('button', { name: 'More actions for Badge token' }).click()
+  await page.getByRole('menuitem', { name: 'Revoke token' }).click()
+  await expectBadge(initialCount)
+  await page.getByText('Revoked tokens').click()
+  await expect(page.locator('.token-row').filter({ hasText: name })).toContainText('Revoked')
+})
+
+test('settings remains usable when access health fails and while offline', async ({ page }) => {
+  await page.route('**/api/v1/activity/summary?**', (route) => route.abort())
+  await page.goto('/settings?category=agents')
+  await expect(page.getByRole('button', { name: 'Create access token' })).toBeEnabled()
+  await page.context().setOffline(true)
+  expect(await page.evaluate(() => navigator.onLine)).toBe(false)
+  await expect(page.getByRole('button', { name: 'Create access token' })).toBeEnabled()
+  await page.context().setOffline(false)
+})
+
 test('settings presents access health and one activity handoff', async ({ page, request }) => {
   const browserErrors = captureBrowserErrors(page)
   await createActivity(request)

@@ -62,6 +62,48 @@ def create_human_document(
     return response.json()
 
 
+def test_access_health_is_independent_of_activity_window(client: TestClient) -> None:
+    def health() -> dict[str, object]:
+        full = client.get("/api/v1/activity/summary")
+        full.raise_for_status()
+        expected = full.json()["access_health"]
+        for days in (-36500, 0, 36500):
+            instant = (datetime.now(UTC) + timedelta(days=days)).isoformat()
+            bounded = client.get(
+                "/api/v1/activity/summary", params={"since": instant, "until": instant}
+            )
+            bounded.raise_for_status()
+            assert bounded.json()["access_health"] == expected
+        return expected
+
+    assert health()["attention_count"] == 0
+    healthy = issue_token(client, actor_id="agent:healthy")
+    warning = issue_token(client, actor_id="agent:warning")
+    expired = issue_token(client, actor_id="agent:expired")
+    revoked = issue_token(client, actor_id="agent:revoked")
+    with client.app.state.services.identity.database.transaction() as connection:
+        for token, days in ((warning, 2), (expired, -2), (revoked, 2)):
+            expires = (datetime.now(UTC) + timedelta(days=days)).isoformat()
+            created = (datetime.now(UTC) - timedelta(days=3)).isoformat()
+            connection.execute(
+                "UPDATE actor_tokens SET expires_at = ?, created_at = ? WHERE token_id = ?",
+                (expires, created, token["token_id"]),
+            )
+    client.delete(f"/api/v1/agent-tokens/{revoked['token_id']}").raise_for_status()
+    assert health()["attention_count"] == 1
+    assert health()["expired_tokens"] == 1
+    assert client.get("/api/v1/documents", headers=bearer(healthy["token"])).status_code == 200
+    denied = client.post(
+        "/api/v1/documents",
+        headers=bearer(healthy["token"], "health-denied"),
+        json={"title": "Denied", "content": "", "path": "outside/denied.md"},
+    )
+    assert denied.status_code == 403
+    assert health()["attention_count"] == 2
+    client.delete(f"/api/v1/agent-tokens/{warning['token_id']}").raise_for_status()
+    assert health()["attention_count"] == 1
+
+
 def test_token_secret_is_one_time_hashed_revocable_and_rotatable(
     client: TestClient,
 ) -> None:
