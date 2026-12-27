@@ -5,9 +5,34 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-27
+
+### Added
+
+- Filter `GET /api/v1/chat/proposals` by one or more `status` values. Without a filter, it still returns every status (#652).
+
 ### Changed
 
-- Find documents in the command palette without first loading the whole document list. `GET /api/v1/documents` has a new `name` filter for this.
+- Find documents in the command palette without first loading the whole document list. `GET /api/v1/documents` has a new `name` filter for this (#653).
+- Load the **Link to a document** dropdown when you hover over or focus it. Its first use can be slower, especially in large workspaces or on slow connections (#655).
+- Open new documents before refreshing document lists, so you can start writing sooner (#657).
+- Load sidebar search results 25 at a time. **Show more** loads later results (#659).
+- Make project lists, organization plans, and the list of open chat proposals faster in large workspaces (#649, #651, #652).
+- Skip chat summary calls when the recent message window already covers every message not in the summary (#650).
+- Reduce repeated rendering while scrolling or typing in a long document with comments (#648).
+- Reduce secret-redaction work during saves of long documents. Audit records and logs still use redaction; saved revisions retain the original text (#656).
+
+### Fixed
+
+- Protect workspace files Sangam did not write from replacement or deletion during document creation, moves, trash, and recovery (#654). A conflict leaves the file in place for reconciliation.
+- Show document suggestions when you type `[[` and part of a document name (#655).
+
+### Upgrade notes
+
+- This release adds no database migrations and changes no dependencies. Installs without Docker still need SQLite 3.43 or newer.
+- Before upgrading, create and verify a paired database and workspace backup and follow the [release checklist](docs/operations/release-checklist.md).
+- Filesystems without hard links still have a small window in which another process can replace a reservation before Sangam renames it. Cleanup also has a window between checking a file and deleting it. An external replacement in either window can be overwritten or deleted. A crash can leave an empty reservation for reconciliation (#654).
+- A file that appears after an organization plan's preflight can still leave earlier plan operations applied. Edits to files Sangam already owns are outside this protection (#654).
 
 ## [0.17.0] - 2026-12-25
 
