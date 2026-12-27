@@ -22122,6 +22122,19 @@
             }
           },
           {
+            "description": "Keep documents whose title or path contains this text, in any case.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Keep documents whose title or path contains this text, in any case.",
+              "maxLength": 500,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -41070,7 +41083,7 @@
     }
   },
   "x-sangam-baseline-review": {
-    "date": "2026-12-26",
-    "reason": "Add an optional status filter to the chat proposal list; the default still returns every status."
+    "date": "2026-12-27",
+    "reason": "Add literal document name filter"
   }
 }

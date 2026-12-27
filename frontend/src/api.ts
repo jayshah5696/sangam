@@ -983,6 +983,11 @@ export const api = {
       .parse(await request(`/documents?limit=${limit}&offset=${offset}`))
     return { items: page, hasMore: page.length === limit }
   },
+  async findDocumentsByName(name: string, limit: number, signal?: AbortSignal): Promise<DocumentSummary[]> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (name) params.set('name', name)
+    return z.array(documentSummarySchema).parse(await request(`/documents?${params}`, { signal }))
+  },
   async listDeletedDocuments(): Promise<DocumentSummary[]> {
     return collectPages(async (offset, limit) =>
       z
