@@ -388,6 +388,20 @@ test('workspace switchboard searches documents and action-only mode', async ({ p
   await expect(page.getByText('Documents', { exact: true })).toHaveCount(0)
 })
 
+test('workspace switchboard reports a lost connection during a document search', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/')
+  await page.locator('body').press('ControlOrMeta+k')
+  const switchboard = page.getByRole('textbox', { name: 'Search workspace and actions' })
+  await context.setOffline(true)
+  await switchboard.fill('missing offline document')
+  await expect(page.getByText('Sangam could not be reached. Some documents may be missing.')).toBeVisible()
+  await expect(page.getByText('No matches.')).toHaveCount(0)
+  await context.setOffline(false)
+})
+
 test('document workbench exposes active, save, and inspector state', async ({
   page,
   request,
