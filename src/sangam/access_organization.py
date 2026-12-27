@@ -571,6 +571,8 @@ class OrganizationAccess(FolderAccess):
                 if self.organization.find_folder_id(normalized_folder) is not None:
                     raise ConflictError(f"Destination folder already exists: {normalized_folder}")
                 require_no_live_document(normalized_folder)
+                if self.documents.workspace.folder_path_is_file(normalized_folder):
+                    raise ConflictError(f"A workspace file already exists: {normalized_folder}")
                 destination = normalized_folder
             elif isinstance(operation, OrganizationMoveDocument):
                 document = self.documents.find_document_summary(operation.document_id)
@@ -699,18 +701,15 @@ class OrganizationAccess(FolderAccess):
                         raise ValidationError(
                             "Immutable PDF source bytes cannot be restored as text revisions"
                         )
+                    restored_hash = document.content_hash
                 else:
                     restored_content = self.documents.revision_content(
                         operation.document_id, operation.revision_id
                     )
+                    restored_hash = _content_hash(restored_content)
                 destination = ""
                 if document.deleted and document.path:
                     require_free(document.path, operation.document_id)
-                    restored_hash = (
-                        document.content_hash
-                        if document.content_type == "application/pdf"
-                        else _content_hash(restored_content)
-                    )
                     self.documents._check_workspace_target(document.path, restored_hash)
                     destination = document.path
             elif isinstance(operation, OrganizationDuplicateDocument):
@@ -766,6 +765,10 @@ class OrganizationAccess(FolderAccess):
                         f"Destination folder already exists: {normalized_destination}"
                     )
                 require_no_live_document(normalized_destination)
+                if self.documents.workspace.folder_path_exists(normalized_destination):
+                    raise ConflictError(
+                        f"Destination folder path already exists: {normalized_destination}"
+                    )
                 destination = normalized_destination
             elif isinstance(operation, OrganizationUpdateDocumentMetadata):
                 document = self.documents.find_document_summary(operation.document_id)

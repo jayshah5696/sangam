@@ -141,6 +141,8 @@ class WorkspaceFilesystem(Protocol):
 
     def delete_document(self, path: str) -> None: ...
 
+    def discard_moved_document(self, source_path: str, destination_path: str) -> None: ...
+
     def move_document(self, source_path: str, destination_path: str) -> None: ...
 
     def trash_document(
@@ -174,6 +176,10 @@ class WorkspaceFilesystem(Protocol):
     def create_folder(self, path: str) -> None: ...
 
     def rename_folder(self, source_path: str, destination_path: str) -> None: ...
+
+    def folder_path_exists(self, path: str) -> bool: ...
+
+    def folder_path_is_file(self, path: str) -> bool: ...
 
     def read_asset(self, path: str, *, max_bytes: int) -> tuple[bytes, str]: ...
 
@@ -277,6 +283,24 @@ class DiskWorkspaceFilesystem:
         if document.exists():
             document.unlink()
             self._fsync_directory(document.parent)
+
+    def discard_moved_document(self, source_path: str, destination_path: str) -> None:
+        source = self._document_path(source_path)
+        destination = self._document_path(destination_path)
+        if source_path.casefold() == destination_path.casefold():
+            try:
+                same_file = source.samefile(destination)
+            except FileNotFoundError:
+                same_file = False
+            if same_file:
+                source.rename(destination)
+                if source.name != destination.name:
+                    names = {entry.name for entry in source.parent.iterdir()}
+                    if source.name in names and destination.name in names:
+                        source.unlink()
+                self._fsync_directory(destination.parent)
+                return
+        self.delete_document(source_path)
 
     def move_document(self, source_path: str, destination_path: str) -> None:
         source = self._document_path(source_path)
@@ -505,6 +529,12 @@ class DiskWorkspaceFilesystem:
             self._folder_path(path).mkdir(parents=True, exist_ok=True)
         except (FileExistsError, NotADirectoryError) as error:
             raise InvalidPathError("A workspace file already exists at that folder path") from error
+
+    def folder_path_exists(self, path: str) -> bool:
+        return self._folder_path(path).exists()
+
+    def folder_path_is_file(self, path: str) -> bool:
+        return self._folder_path(path).is_file()
 
     def rename_folder(self, source_path: str, destination_path: str) -> None:
         source = self._folder_path(source_path)

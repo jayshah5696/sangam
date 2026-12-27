@@ -685,11 +685,13 @@ class DocumentService:
 
     def _check_workspace_target(self, path: str, content_hash: str) -> None:
         """Allow an existing file only when it already has the intended bytes."""
-        if (
-            self.workspace.is_document_file(path)
-            and self.workspace.binary_hash(path) != content_hash
-        ):
-            raise ConflictError(f"A different workspace file already exists at that path: {path}")
+        if self.workspace.is_document_file(path):
+            if self.workspace.binary_hash(path) != content_hash:
+                raise ConflictError(
+                    f"A different workspace file already exists at that path: {path}"
+                )
+        elif self.workspace.folder_path_exists(path):
+            raise ConflictError(f"A workspace folder already exists at that path: {path}")
 
     def _claim_path(
         self, connection: sqlite3.Connection, path: str, *, document_id: str, content_hash: str
@@ -970,9 +972,12 @@ class DocumentService:
                 raise ValidationError("A document already uses that path") from error
             raise
         self._finish_if_current(document_id, revision_id)
-        for stale_path in stale_paths:
-            self.workspace.delete_document(stale_path)
         result = self.get_document(document_id, include_deleted=True)
+        for stale_path in stale_paths:
+            if result.path:
+                self.workspace.discard_moved_document(stale_path, result.path)
+            else:
+                self.workspace.delete_document(stale_path)
         if result.deleted and result.path and result.content_type != "application/pdf":
             self.workspace.delete_document(result.path)
         return result
