@@ -105,6 +105,31 @@ test('link completion loads on demand and matches document paths', async ({
   expect(new URLSearchParams(searches[0]).get('limit')).toBe('25')
 })
 
+test('empty link completion shows recent documents without loading the full list', async ({
+  page,
+  request,
+  seededWorkspace,
+}) => {
+  const title = `Recent link target ${randomUUID().slice(0, 8)}`
+  const response = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { title, content: '# Target', content_type: 'text/markdown' },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+  const requests: string[] = []
+  page.on('request', (entry) => {
+    const url = new URL(entry.url())
+    if (url.pathname === '/api/v1/documents') requests.push(url.search)
+  })
+  await page.locator('.cm-content').click()
+  await page.keyboard.type(' [[')
+  await expect(page.locator('.cm-tooltip-autocomplete li').filter({ hasText: title })).toBeVisible()
+  expect(requests).toEqual(['?limit=25'])
+})
+
 test('link completion uses the full list if it arrives during a name search', async ({
   page,
   request,
