@@ -1,3 +1,4 @@
+import { adoptDocumentInCache } from '../documentCache'
 import { isComposingKey } from '../keyboard'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -25,7 +26,6 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../api'
-import { adoptDocumentInCache } from '../documentCache'
 import { useDocumentSessions } from '../documentSessions'
 import { canSplitActiveGroup } from '../splitPolicy'
 import { findGroup, useWorkbench } from '../workbench'
