@@ -219,6 +219,33 @@ describe('FileExplorerPanel', () => {
     },
   )
 
+  it('submits a new file only once while creation is pending', async () => {
+    state.createDocument.mockReturnValue(new Promise(() => undefined))
+    await renderExplorer()
+    fireEvent.click(screen.getByRole('button', { name: 'New document in workspace' }))
+    const input = screen.getByRole('textbox', { name: 'New document path' })
+    fireEvent.change(input, { target: { value: 'once.md' } })
+    const form = input.closest('form')!
+    act(() => {
+      fireEvent.submit(form)
+      fireEvent.submit(form)
+    })
+    await waitFor(() => expect(state.createDocument).toHaveBeenCalledTimes(1))
+  })
+
+  it('allows a retry after file creation fails', async () => {
+    state.createDocument.mockRejectedValueOnce(new Error('offline'))
+    await renderExplorer()
+    fireEvent.click(screen.getByRole('button', { name: 'New document in workspace' }))
+    const input = screen.getByRole('textbox', { name: 'New document path' })
+    fireEvent.change(input, { target: { value: 'retry.md' } })
+    fireEvent.submit(input.closest('form')!)
+    expect((await screen.findByRole('alert')).textContent).toContain('The item could not be created.')
+    state.createDocument.mockReturnValue(new Promise(() => undefined))
+    fireEvent.submit(input.closest('form')!)
+    await waitFor(() => expect(state.createDocument).toHaveBeenCalledTimes(2))
+  })
+
   it('keeps a folder collapsed after a refetch and after a reload', async () => {
     const { client, unmount } = await renderExplorer()
     fireEvent.click(row('projects'))

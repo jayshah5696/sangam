@@ -178,6 +178,53 @@ test('a warm open inspector does not steal new document writing focus', async ({
   await proveSaved(page, request)
 })
 
+for (const source of ['palette', 'explorer'] as const) {
+  test(`a new ${source} document opens if its detail request fails after creation`, async ({ page }) => {
+    await page.goto('/')
+    await createFromHome(page)
+    await expect(page.locator('.cm-content')).toBeFocused()
+    await openIfClosed(
+      page.getByRole('button', { name: 'Open document inspector', exact: true }),
+      page.getByRole('tab', { name: 'Properties', exact: true }),
+    )
+    let createdId = ''
+    await page.route('**/api/v1/documents**', async (route) => {
+      const request = route.request()
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/documents') {
+        const response = await route.fetch()
+        createdId = documentSchema.parse(await response.json()).document_id
+        await route.fulfill({ response })
+      } else if (
+        request.method() === 'GET' &&
+        new URL(request.url()).pathname === `/api/v1/documents/${createdId}`
+      ) {
+        await route.abort('internetdisconnected')
+      } else await route.continue()
+    })
+    if (source === 'palette') {
+      await page.locator('body').press('ControlOrMeta+k')
+      await page.getByRole('textbox', { name: 'Search workspace and actions' }).fill('New document')
+      await page.getByRole('option', { name: /New document/ }).click()
+    } else {
+      const inspector = page.getByRole('dialog', { name: 'Document inspector', exact: true })
+      if (await inspector.isVisible()) await page.keyboard.press('Escape')
+      await openIfClosed(
+        page.getByRole('button', { name: 'Show workspace sidebar' }),
+        page.locator('#workspace-tab-files'),
+      )
+      await page.locator('#workspace-tab-files').click()
+      await page.getByRole('button', { name: 'New document in workspace' }).click()
+      await page.getByRole('textbox', { name: 'New document path' }).fill(`offline-${crypto.randomUUID()}.md`)
+      await page.locator('.explorer-create').getByRole('button', { name: 'Create' }).click()
+    }
+    await expect.poll(() => createdId).not.toBe('')
+    await expect(page).toHaveURL(new RegExp(`/documents/${createdId}$`))
+    await expect(page.locator('.cm-content')).toBeFocused()
+    await page.keyboard.type('A draft while offline')
+    await expect(page.locator('.cm-content')).toContainText('A draft while offline')
+  })
+}
+
 test('command palette creation from an open inspector keeps focus in the new editor', async ({
   page,
   request,

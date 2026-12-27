@@ -89,6 +89,7 @@ export function FileExplorerPanel() {
   const [metadataPickerOpen, setMetadataPickerOpen] = useState(false)
   const [createMode, setCreateMode] = useState<CreateMode>(null)
   const [createPath, setCreatePath] = useState('')
+  const creatingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [explorerSort, setExplorerSort] = useState<WorkspaceSort>(() => {
     try {
@@ -172,19 +173,22 @@ export function FileExplorerPanel() {
       setCreateMode(null)
       setCreatePath('')
       setError(null)
-      const refreshed = refresh()
-      if (!result.document) await refreshed
+      if (!result.document) await refresh()
       else {
         sessions.openForWriting(result.document)
+        adoptDocumentInCache(queryClient, result.document)
+        await navigate({ to: '/documents/$documentId', params: { documentId: result.document.document_id } })
         workbench.ensureDocumentOpen(
           result.document.document_id,
           result.document.title,
           workbench.activeGroupId,
         )
-        await navigate({ to: '/documents/$documentId', params: { documentId: result.document.document_id } })
       }
     },
     onError: (cause) => setError(writeFailureMessage(cause, 'The item could not be created.')),
+    onSettled: () => {
+      creatingRef.current = false
+    },
   })
 
   const rename = useMutation({
@@ -462,7 +466,10 @@ export function FileExplorerPanel() {
           className="sidebar-inline-form explorer-create"
           onSubmit={(event) => {
             event.preventDefault()
-            if (createPath.trim()) create.mutate({ mode: createMode, path: createPath.trim() })
+            if (createPath.trim() && !creatingRef.current) {
+              creatingRef.current = true
+              create.mutate({ mode: createMode, path: createPath.trim() })
+            }
           }}
         >
           <input
