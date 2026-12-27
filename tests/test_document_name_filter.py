@@ -64,6 +64,22 @@ def test_name_filter_applies_before_the_page_limit(client: TestClient) -> None:
     assert len(titles(client, "")) == 4
 
 
+def test_name_filter_matches_existing_palette_order(client: TestClient) -> None:
+    for index in range(12):
+        create(client, f"Note {index}", f"team/{index}.md")
+    create(client, "Other", "team/note.md")
+    response = client.get("/api/v1/documents", params={"limit": 200})
+    assert response.status_code == 200
+    documents = response.json()
+    for name in ("note", "team/", "other team/"):
+        expected = [
+            document["title"]
+            for document in documents
+            if name in f"{document['title']} {document['path'] or ''}".lower()
+        ][:8]
+        assert titles(client, name, limit=8) == expected
+
+
 def test_name_filter_keeps_token_path_scope_and_audit(client: TestClient) -> None:
     create(client, "Secret shared name", "private/secret.md")
     create(client, "Secret draft name")
