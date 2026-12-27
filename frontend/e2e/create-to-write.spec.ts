@@ -186,6 +186,56 @@ test('a new workspace document appears in the sidebar and on Home without reload
   await expect(page.getByRole('region', { name: 'Recent' }).getByRole('link', { name })).toBeVisible()
 })
 
+test('a failed workspace creation shows an error and can be retried', async ({ page }) => {
+  await page.goto('/')
+  await openIfClosed(
+    page.getByRole('button', { name: 'Show workspace sidebar' }),
+    page.locator('#workspace-tab-files'),
+  )
+  await page.locator('#workspace-tab-files').click()
+  await page.getByRole('button', { name: 'New document in workspace' }).click()
+  await page.getByRole('textbox', { name: 'New document path' }).fill(`retry-${crypto.randomUUID()}.md`)
+  await page.route('**/api/v1/documents', async (route) => {
+    if (route.request().method() === 'POST') await route.fulfill({ status: 500, json: { detail: 'Failed' } })
+    else await route.continue()
+  })
+  await page.locator('.explorer-create').getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByRole('alert')).toContainText('The item could not be created.')
+  await page.unroute('**/api/v1/documents')
+  await page.locator('.explorer-create').getByRole('button', { name: 'Create' }).click()
+  await expect(page.locator('.cm-content')).toBeFocused()
+})
+
+test('a double click creates one workspace document', async ({ page, request }) => {
+  await page.goto('/')
+  await openIfClosed(
+    page.getByRole('button', { name: 'Show workspace sidebar' }),
+    page.locator('#workspace-tab-files'),
+  )
+  await page.locator('#workspace-tab-files').click()
+  const path = `double-${crypto.randomUUID()}.md`
+  await page.getByRole('button', { name: 'New document in workspace' }).click()
+  await page.getByRole('textbox', { name: 'New document path' }).fill(path)
+  let posts = 0
+  let release = () => undefined
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/v1/documents', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    posts++
+    await held
+    await route.continue()
+  })
+  await page.locator('.explorer-create').getByRole('button', { name: 'Create' }).dblclick()
+  await expect.poll(() => posts).toBe(1)
+  release()
+  await expect(page.locator('.cm-content')).toBeFocused()
+  const response = await request.get('/api/v1/documents?limit=200')
+  expect(response.ok()).toBe(true)
+  const documents = await response.json()
+  expect(documents.filter((document: { path: string | null }) => document.path === path)).toHaveLength(1)
+  expect(posts).toBe(1)
+})
+
 test('a warm open inspector does not steal new document writing focus', async ({ page, request }) => {
   await page.goto('/')
   await createFromHome(page)
