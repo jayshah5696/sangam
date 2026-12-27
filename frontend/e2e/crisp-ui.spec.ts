@@ -806,9 +806,13 @@ test('large search remains bounded and exposes the next result page', async ({ p
       await showMore.click()
       await expect(matchingResults).toHaveCount(count)
     }
-    const shown = await page.locator('.search-result a.file-link').evaluateAll((links) =>
-      links.map((link) => new URL(link.getAttribute('href') ?? '', location.origin).pathname.split('/').pop()),
-    )
+    const shown = await page
+      .locator('.search-result a.file-link')
+      .evaluateAll((links) =>
+        links.map((link) =>
+          new URL(link.getAttribute('href') ?? '', location.origin).pathname.split('/').pop(),
+        ),
+      )
     expect(shown).toEqual(firstMainPage.map((document) => document.document_id))
   }
 })
@@ -819,7 +823,9 @@ test('search reports a dropped connection and recovers', async ({ page, seededWo
   await page.locator('body').press('/')
   const search = page.getByRole('searchbox', { name: 'Search documents', exact: true })
   await search.fill(seededWorkspace.documentTitle)
-  await expect(page.locator('.search-result').filter({ hasText: seededWorkspace.documentTitle })).toHaveCount(1)
+  await expect(page.locator('.search-result').filter({ hasText: seededWorkspace.documentTitle })).toHaveCount(
+    1,
+  )
   await page.context().setOffline(true)
   await search.fill(`${seededWorkspace.documentTitle} offline`)
   await expect(page.getByText('Sangam could not be reached')).toBeVisible({ timeout: 20_000 })
@@ -827,7 +833,9 @@ test('search reports a dropped connection and recovers', async ({ page, seededWo
   await page.context().setOffline(false)
   await expect(page.getByText('No matching documents.')).toBeVisible()
   await search.fill(seededWorkspace.documentTitle)
-  await expect(page.locator('.search-result').filter({ hasText: seededWorkspace.documentTitle })).toHaveCount(1)
+  await expect(page.locator('.search-result').filter({ hasText: seededWorkspace.documentTitle })).toHaveCount(
+    1,
+  )
 })
 
 test('internal link picker keeps documents beyond the first page', async ({
