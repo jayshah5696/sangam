@@ -157,6 +157,32 @@ def test_plan_preflight_rejects_stale_revision_before_any_write(client: TestClie
     )
 
 
+def test_plan_refuses_unindexed_destination_without_partial_moves(
+    client: TestClient, settings
+) -> None:
+    first = create_document(client, title="First", path="inbox/first.md", key="unsafe-first")
+    second = create_document(client, title="Second", path="inbox/second.md", key="unsafe-second")
+    target = settings.workspace_root / "occupied.md"
+    target.write_bytes(b"external bytes\x00")
+
+    response = client.post(
+        "/api/v1/organization/plans",
+        headers=headers("unsafe-plan"),
+        json={
+            "operations": [move_operation(first, "free.md"), move_operation(second, "occupied.md")]
+        },
+    )
+
+    assert response.status_code == 409
+    assert target.read_bytes() == b"external bytes\x00"
+    for document in (first, second):
+        assert (
+            client.get(f"/api/v1/documents/{document['document_id']}").json()["path"]
+            == document["path"]
+        )
+        assert (settings.workspace_root / str(document["path"])).exists()
+
+
 def test_plan_retry_recovers_commit_before_progress_record(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

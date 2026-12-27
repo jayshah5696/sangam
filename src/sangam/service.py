@@ -19,6 +19,7 @@ from sangam.authorization import add_document_path_filter
 from sangam.db import Database, utc_now
 from sangam.errors import (
     ConflictError,
+    InvalidPathError,
     MaterializationError,
     NotFoundError,
     ValidationError,
@@ -682,10 +683,21 @@ class DocumentService:
             return f"Destination path conflicts with a folder: {path}"
         return None
 
-    def _claim_path(self, connection: sqlite3.Connection, path: str, *, document_id: str) -> None:
+    def _check_workspace_target(self, path: str, content_hash: str) -> None:
+        """Allow an existing file only when it already has the intended bytes."""
+        if (
+            self.workspace.is_document_file(path)
+            and self.workspace.binary_hash(path) != content_hash
+        ):
+            raise ConflictError(f"A different workspace file already exists at that path: {path}")
+
+    def _claim_path(
+        self, connection: sqlite3.Connection, path: str, *, document_id: str, content_hash: str
+    ) -> None:
         """Reserve a text document's path in its committing transaction."""
         if obstruction := self.path_obstruction(connection, path, document_id=document_id):
             raise ValidationError(obstruction)
+        self._check_workspace_target(path, content_hash)
         self.organization.ensure_document_folder_hierarchy(connection, path)
 
     @staticmethod
@@ -820,7 +832,9 @@ class DocumentService:
             content_hash = _content_hash(content)
             size_bytes = len(content.encode("utf-8"))
             if normalized_path:
-                self._claim_path(connection, normalized_path, document_id=document_id)
+                self._claim_path(
+                    connection, normalized_path, document_id=document_id, content_hash=content_hash
+                )
             connection.execute(
                 """
                 INSERT INTO documents(
@@ -1003,7 +1017,12 @@ class DocumentService:
                     state = "pending"
                     file_hash = current.file_hash if current.path == next_path else None
                 if next_path and (current.path != next_path or current.deleted):
-                    self._claim_path(connection, next_path, document_id=document_id)
+                    self._claim_path(
+                        connection,
+                        next_path,
+                        document_id=document_id,
+                        content_hash=_content_hash(next_content),
+                    )
                 elif next_path:
                     self.organization.ensure_document_folder_hierarchy(connection, next_path)
                 revision_id = self._insert_revision(
@@ -1814,7 +1833,7 @@ class DocumentService:
                 prepare=prepare,
             )
 
-    def _finish_materialization(self, document: Document) -> None:
+    def _finish_materialization(self, document: Document, *, overwrite: bool = False) -> None:
         if document.deleted or not document.path:
             return
         with (
@@ -1824,7 +1843,7 @@ class DocumentService:
             with self.database.connection() as connection:
                 latest = connection.execute(
                     """
-                    SELECT current_revision_id, materialization_state, path, deleted
+                    SELECT current_revision_id, materialization_state, path, deleted, file_hash
                     FROM documents WHERE document_id = ?
                     """,
                     (document.document_id,),
@@ -1837,7 +1856,18 @@ class DocumentService:
             ):
                 return
             try:
-                file_hash = self.workspace.write_atomic(document.path, document.content)
+                if overwrite or latest["file_hash"] is not None:
+                    file_hash = self.workspace.write_atomic(document.path, document.content)
+                else:
+                    try:
+                        file_hash = self.workspace.write_atomic_bytes(
+                            document.path, document.content.encode("utf-8"), overwrite=False
+                        )
+                    except InvalidPathError:
+                        self._check_workspace_target(document.path, document.content_hash)
+                        if not self.workspace.is_document_file(document.path):
+                            raise
+                        file_hash = document.content_hash
             except Exception as error:
                 raise MaterializationError(
                     "The revision was committed, but its workspace file is still pending",
@@ -1864,7 +1894,7 @@ class DocumentService:
                         path=document.path,
                     )
 
-    def rematerialize_document(self, document_id: str) -> Document:
+    def rematerialize_document(self, document_id: str, *, overwrite: bool = False) -> Document:
         """Rewrite a materialized document from the canonical database head."""
         with self.mutations.document(document_id):
             document = self.get_document(document_id)
@@ -1872,7 +1902,7 @@ class DocumentService:
                 raise ValidationError(
                     "Missing PDF bytes must be restored from backup; they are not stored in SQLite"
                 )
-            self._finish_materialization(document)
+            self._finish_materialization(document, overwrite=overwrite)
             return self.get_document(document_id)
 
     def _require_text_document(self, document_id: str, message: str) -> Document:

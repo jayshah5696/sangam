@@ -49,7 +49,7 @@ from sangam.schemas import (
     UpdateDocumentMetadata,
 )
 from sangam.security import Principal, path_matches
-from sangam.service import default_duplicate_path
+from sangam.service import _content_hash, default_duplicate_path
 from sangam.workspace import canonicalize_document_path
 
 logger = logging.getLogger(__name__)
@@ -601,6 +601,9 @@ class OrganizationAccess(FolderAccess):
                 self.policy.require(principal, Capability.MOVE, document.path)
                 self.policy.require(principal, Capability.MOVE, normalized_destination)
                 require_free(normalized_destination, operation.document_id)
+                self.documents._check_workspace_target(
+                    normalized_destination, document.content_hash
+                )
                 destination = normalized_destination
             elif isinstance(operation, OrganizationMaterializeDocument):
                 document = self.documents.find_document_summary(operation.document_id)
@@ -631,6 +634,9 @@ class OrganizationAccess(FolderAccess):
                 self.policy.require(principal, Capability.MOVE, None)
                 self.policy.require(principal, Capability.MOVE, normalized_destination)
                 require_free(normalized_destination, operation.document_id)
+                self.documents._check_workspace_target(
+                    normalized_destination, document.content_hash
+                )
                 destination = normalized_destination
             elif isinstance(operation, OrganizationTrashDocument):
                 document = self.documents.find_document_summary(operation.document_id)
@@ -694,10 +700,18 @@ class OrganizationAccess(FolderAccess):
                             "Immutable PDF source bytes cannot be restored as text revisions"
                         )
                 else:
-                    self.documents.revision_content(operation.document_id, operation.revision_id)
+                    restored_content = self.documents.revision_content(
+                        operation.document_id, operation.revision_id
+                    )
                 destination = ""
                 if document.deleted and document.path:
                     require_free(document.path, operation.document_id)
+                    restored_hash = (
+                        document.content_hash
+                        if document.content_type == "application/pdf"
+                        else _content_hash(restored_content)
+                    )
+                    self.documents._check_workspace_target(document.path, restored_hash)
                     destination = document.path
             elif isinstance(operation, OrganizationDuplicateDocument):
                 document = self.documents.find_document_summary(operation.document_id)
@@ -718,6 +732,7 @@ class OrganizationAccess(FolderAccess):
                     destination = self.documents.normalize_document_path(target)
                     self.documents._validate_path_type(destination, document.content_type)
                     require_free(destination)
+                    self.documents._check_workspace_target(destination, document.content_hash)
                 self.policy.require(principal, Capability.CREATE, destination or None)
             elif isinstance(operation, OrganizationMoveFolder):
                 folder = self.organization.find_folder(operation.folder_id)
