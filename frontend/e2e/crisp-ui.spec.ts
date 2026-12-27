@@ -388,7 +388,10 @@ test('workspace switchboard searches documents and action-only mode', async ({ p
   await expect(page.getByText('Documents', { exact: true })).toHaveCount(0)
 })
 
-test('workspace switchboard reports a lost connection during a document search', async ({ page, context }) => {
+test('workspace switchboard reports a lost connection during a document search', async ({
+  page,
+  context,
+}) => {
   await page.goto('/')
   await page.locator('body').press('ControlOrMeta+k')
   const switchboard = page.getByRole('textbox', { name: 'Search workspace and actions' })

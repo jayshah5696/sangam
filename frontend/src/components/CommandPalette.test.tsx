@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api'
 import { queryKeys } from '../queryKeys'
@@ -81,8 +81,8 @@ describe('CommandPalette documents', () => {
     await waitFor(() => expect(mocks.findDocumentsByName.mock.lastCall?.[0]).toBe('first'))
     type(input, 'second')
     expect(await screen.findByText('Second note')).toBeTruthy()
-    finishFirst([document('First note')])
-    await waitFor(() => expect(screen.getByText('Second note')).toBeTruthy())
+    await act(async () => finishFirst([document('First note')]))
+    expect(screen.getByText('Second note')).toBeTruthy()
     expect(screen.queryByText('First note')).toBeNull()
   })
 
