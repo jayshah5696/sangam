@@ -559,8 +559,7 @@ test('invalid storage is visible and preserved rather than replaced by an empty 
   request,
 }) => {
   const draft = await create(request, '# Draft')
-  await page.goto('/')
-  await page.evaluate(() => localStorage.setItem('sangam-workspace-evidence', '[{"selectedText":42}]'))
+  await page.addInitScript(() => localStorage.setItem('sangam-workspace-evidence', '[{"selectedText":42}]'))
   await page.goto(`/documents/${draft.document_id}`)
   await research(page)
   await expect(page.getByRole('alert').filter({ hasText: 'The evidence could not be saved' })).toBeVisible()
