@@ -384,14 +384,35 @@ test('settings badge follows token creation and revocation', async ({ page, requ
   await expect(page.locator('.token-row').filter({ hasText: name })).toContainText('Revoked')
 })
 
-test('settings remains usable when access health fails and while offline', async ({ page }) => {
-  await page.route('**/api/v1/activity/summary?**', (route) => route.abort())
+test('settings recovers access health after a dropped connection', async ({ page, request }) => {
+  await createActivity(request)
+  const full = await request.get('/api/v1/activity/summary')
+  expect(full.ok()).toBeTruthy()
+  const expected: { access_health: { attention_count: number } } = await full.json()
+  expect(expected.access_health.attention_count).toBeGreaterThan(0)
+  let attempts = 0
+  await page.route('**/api/v1/activity/summary?**', (route) => {
+    attempts += 1
+    return route.abort()
+  })
   await page.goto('/settings?category=agents')
+  await expect.poll(() => attempts).toBeGreaterThan(0)
   await expect(page.getByRole('button', { name: 'Create access token' })).toBeEnabled()
   await page.context().setOffline(true)
   expect(await page.evaluate(() => navigator.onLine)).toBe(false)
   await expect(page.getByRole('button', { name: 'Create access token' })).toBeEnabled()
+  await page.unroute('**/api/v1/activity/summary?**')
+  const recovered = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/activity/summary' && response.ok(),
+  )
   await page.context().setOffline(false)
+  await recovered
+  if (page.viewportSize()!.width <= 1100) {
+    await page.getByRole('button', { name: 'Show settings sidebar' }).click()
+  }
+  await expect(page.locator('.settings-attention-badge:visible')).toHaveText(
+    String(expected.access_health.attention_count),
+  )
 })
 
 test('settings presents access health and one activity handoff', async ({ page, request }) => {
