@@ -293,8 +293,9 @@ class DiskWorkspaceFilesystem:
             except FileNotFoundError:
                 same_file = False
             if same_file:
-                source.rename(destination)
-                if source.name != destination.name:
+                if not source.parent.samefile(destination.parent):
+                    source.unlink()
+                elif source.name != destination.name:
                     names = {entry.name for entry in source.parent.iterdir()}
                     if source.name in names and destination.name in names:
                         source.unlink()

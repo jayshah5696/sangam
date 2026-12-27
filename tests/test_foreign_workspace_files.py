@@ -61,6 +61,16 @@ def test_foreign_file_refuses_new_document_path(
             assert (settings.workspace_root / "source.md").read_text() == "database content"
 
 
+def test_create_adopts_an_identical_existing_file(client: TestClient, settings) -> None:
+    target = settings.workspace_root / "source.md"
+    target.write_bytes(b"database content")
+    inode = target.stat().st_ino
+    created = create(client)
+    assert created["materialization_state"] == "clean"
+    assert target.read_bytes() == b"database content"
+    assert target.stat().st_ino == inode
+
+
 def test_folder_move_refuses_foreign_file(client: TestClient, settings) -> None:
     folder = client.post(
         "/api/v1/folders", json={"path": "folder"}, headers=headers("folder")
