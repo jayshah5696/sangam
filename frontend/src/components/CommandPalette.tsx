@@ -1,3 +1,4 @@
+import { adoptDocumentInCache } from '../documentCache'
 import { isComposingKey } from '../keyboard'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -86,9 +87,9 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
     onSuccess: async (document) => {
       createKeyRef.current = null
       sessions.openForWriting(document)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.documents.root })
-      workbench.ensureDocumentOpen(document.document_id, document.title, workbench.activeGroupId)
+      adoptDocumentInCache(queryClient, document)
       await navigate({ to: '/documents/$documentId', params: { documentId: document.document_id } })
+      workbench.ensureDocumentOpen(document.document_id, document.title, workbench.activeGroupId)
     },
   })
 
