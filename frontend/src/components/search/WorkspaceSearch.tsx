@@ -173,13 +173,16 @@ export function WorkspaceSearch() {
       )}
       <div className="search-results">
         <span className="visually-hidden" role="status">
-          {filters !== deferredFilters || results.isFetching
-            ? 'Searching documents'
-            : !results.isError && results.data
-              ? `Showing ${documents.length} ${documents.length === 1 ? 'result' : 'results'}`
-              : ''}
+          {results.isPaused
+            ? ''
+            : filters !== deferredFilters || results.isFetching
+              ? 'Searching documents'
+              : !results.isError && results.data
+                ? `Showing ${documents.length} ${documents.length === 1 ? 'result' : 'results'}`
+                : ''}
         </span>
-        {results.isError && (
+        {results.isPaused && <StateMessage compact kind="offline" title="Sangam could not be reached" />}
+        {results.isError && !results.isPaused && (
           <StateMessage
             compact
             kind="error"
@@ -199,13 +202,13 @@ export function WorkspaceSearch() {
           <button
             className="secondary-action search-load-more"
             type="button"
-            disabled={results.isFetchingNextPage}
+            disabled={results.isFetchingNextPage || results.isPaused}
             onClick={() => void results.fetchNextPage()}
           >
             Show more
           </button>
         )}
-        {!results.isFetching && !results.isError && documents.length === 0 && (
+        {!results.isFetching && !results.isPaused && !results.isError && documents.length === 0 && (
           <p className="sidebar-message">No matching documents.</p>
         )}
       </div>
