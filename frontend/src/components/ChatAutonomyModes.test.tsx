@@ -39,7 +39,7 @@ vi.mock('../api', () => ({
       reasoning_effort: 'low',
       autonomy_mode: state.modes.length > 1 ? state.modes.shift() : state.modes[0],
     }),
-    listChatProposals: async () => [],
+    listOpenChatProposals: async () => [],
     listChatEffects: async () => state.effects,
     getChatEffectsSummary: async () => undefined,
     decideChatEffect: state.decide,

@@ -36,7 +36,7 @@ export async function refreshReviewQueries(queryClient: ReviewQueryClient, docum
 export function ReviewInbox() {
   const proposals = useQuery({
     queryKey: queryKeys.chat.workspaceReviewProposals,
-    queryFn: () => api.listChatProposals(),
+    queryFn: () => api.listOpenChatProposals(),
   })
   const documents = useQuery({ queryKey: queryKeys.documents.all, queryFn: api.listDocuments })
   const reviewable = reviewableProposals(proposals.data ?? [])

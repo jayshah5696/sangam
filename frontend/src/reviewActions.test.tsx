@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   refreshProposal: vi.fn(),
   proposalAssignments: vi.fn(),
-  listChatProposals: vi.fn(),
+  listOpenChatProposals: vi.fn(),
   applyChatProposal: vi.fn(),
 }))
 
@@ -42,7 +42,7 @@ let client: QueryClient
 
 beforeEach(() => {
   vi.resetAllMocks()
-  mocks.listChatProposals.mockResolvedValue([proposal])
+  mocks.listOpenChatProposals.mockResolvedValue([proposal])
   mocks.proposalAssignments.mockResolvedValue([])
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 })
@@ -112,7 +112,7 @@ it('refreshes the inbox once per completed assignment', async () => {
   const completed = (id: string) => ({ assignment_id: id, status: 'completed' })
   mocks.proposalAssignments.mockResolvedValue([completed('one')])
   await openRevisionPrompt()
-  await waitFor(() => expect(mocks.listChatProposals).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(mocks.listOpenChatProposals).toHaveBeenCalledTimes(2))
   const refetchAssignments = () =>
     act(() => client.refetchQueries({ predicate: (query) => query.state.data !== undefined }))
 

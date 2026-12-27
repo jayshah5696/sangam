@@ -431,7 +431,7 @@ class ChatEvidenceRepository:
 
     def list_run_sources(self, run_id: str) -> list[ChatProposalSource]:
         """List bounded retrieved sources for a run."""
-        with self.database.transaction() as connection:
+        with self.database.connection() as connection:
             rows = connection.execute(
                 """
                 SELECT document_id, revision_id, page_number, title, path
