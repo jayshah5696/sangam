@@ -435,11 +435,11 @@ class ProjectService:
                     AND (ct.document_id IS NULL OR td.deleted=0)
                     THEN ct.thread_id ELSE NULL END AS active_thread_id,
                 p.created_by,p.created_at,p.updated_at,
-                (SELECT MAX(d.updated_at) FROM project_documents pd JOIN documents d
+                (SELECT MAX(d.updated_at) FROM project_documents pd CROSS JOIN documents d
                     ON d.document_id=pd.document_id AND d.deleted=0
                     WHERE pd.project_id=p.project_id
                     AND d.document_id IS NOT p.brief_document_id) AS last_worked_at,
-                (SELECT COUNT(*) FROM project_documents pd JOIN documents d
+                (SELECT COUNT(*) FROM project_documents pd CROSS JOIN documents d
                     ON d.document_id=pd.document_id AND d.deleted=0
                     WHERE pd.project_id=p.project_id) AS document_count,
                 (SELECT COUNT(*) FROM project_threads pt JOIN chat_threads t
