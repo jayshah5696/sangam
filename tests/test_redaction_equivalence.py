@@ -208,6 +208,10 @@ RULE_REPLACEMENTS = {
     "_SECRET_ASSIGNMENT_PATTERN": r"\1=[REDACTED]",
 }
 
+RULE_SUBSTITUTES = {
+    "_SECRET_ASSIGNMENT_PATTERN": "c0de6e75c1d6ac79ab6a2b901fb356af979b63e71b5a98f6b74bfd1bb0cec7c5"
+}
+
 RULE_SAMPLES = {
     "_PRIVATE_PEM": (PEM, PEM.replace("RSA ", ""), PEM.replace("END RSA", "END EC")),
     "_TOKEN_PATTERN": tuple(TOKENS.values()),
@@ -228,6 +232,16 @@ def assert_redaction_rules_reviewed() -> None:
         actual = hashlib.sha256(rule.pattern.pattern.encode()).hexdigest(), rule.pattern.flags
         assert actual == (digest, flags), f"{rule.name} changed: review its gate"
         assert rule.replacement == RULE_REPLACEMENTS[rule.name], f"{rule.name} replacement changed"
+        expected_substitute = RULE_SUBSTITUTES.get(rule.name)
+        assert (rule.substitute is None) == (expected_substitute is None), (
+            f"{rule.name} changed: review its substitute"
+        )
+        if rule.substitute is not None:
+            source = textwrap.dedent(inspect.getsource(rule.substitute))
+            tree = ast.dump(ast.parse(source), include_attributes=False)
+            assert hashlib.sha256(tree.encode()).hexdigest() == expected_substitute, (
+                f"{rule.name} changed: review its substitute"
+            )
         samples = RULE_SAMPLES[rule.name]
         assert samples and any(rule.pattern.search(sample) for sample in samples)
         for sample in samples:
@@ -303,6 +317,25 @@ def test_new_rule_without_gate_redacts_but_requires_samples(
     monkeypatch.setattr(security, "_REDACTION_RULES", (*security._REDACTION_RULES, extra))
     assert security.sanitize_sensitive_text("ZZZZ_NEW_12345678") == "[REDACTED]"
     with pytest.raises(AssertionError, match="needs reviewed samples"):
+        assert_redaction_rules_reviewed()
+
+
+def test_unreviewed_substitute_cannot_hide_another_detector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def changed(value: str) -> str:
+        if "key=" in value:
+            value = re.sub(r"zzzz_new_[a-z0-9]{8}", "[REDACTED]", value, flags=re.IGNORECASE)
+        return security._redact_secret_assignments(value)
+
+    rules = security._REDACTION_RULES
+    rule = next(rule for rule in rules if rule.name == "_SECRET_ASSIGNMENT_PATTERN")
+    monkeypatch.setattr(
+        security,
+        "_REDACTION_RULES",
+        tuple(replace(item, substitute=changed) if item is rule else item for item in rules),
+    )
+    with pytest.raises(AssertionError, match="review its substitute"):
         assert_redaction_rules_reviewed()
 
 
