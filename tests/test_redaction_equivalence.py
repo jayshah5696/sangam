@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import ast
 import hashlib
+import inspect
 import random
 import re
 import sys
+import textwrap
+from dataclasses import replace
 
 import pytest
 
@@ -196,32 +200,131 @@ def test_edge_cases_match_the_plain_patterns(text: str) -> None:
         assert security.sanitize_sensitive_text(variant) == plain_sanitize(variant)
 
 
-def assert_redaction_patterns_reviewed() -> None:
-    for name, (digest, flags) in PATTERN_CONTRACTS.items():
-        pattern = getattr(security, name)
-        actual = hashlib.sha256(pattern.pattern.encode()).hexdigest(), pattern.flags
-        assert actual == (digest, flags), (
-            f"{name} changed: review its gate and update the equivalence cases"
-        )
+RULE_REPLACEMENTS = {
+    "_PRIVATE_PEM": "[REDACTED]",
+    "_TOKEN_PATTERN": "[REDACTED]",
+    "_URI_CREDENTIAL_PATTERN": r"\1[REDACTED]:[REDACTED]\4",
+    "_BEARER_PATTERN": "Bearer [REDACTED]",
+    "_SECRET_ASSIGNMENT_PATTERN": r"\1=[REDACTED]",
+}
+
+RULE_SAMPLES = {
+    "_PRIVATE_PEM": (PEM, PEM.replace("RSA ", ""), PEM.replace("END RSA", "END EC")),
+    "_TOKEN_PATTERN": tuple(TOKENS.values()),
+    "_URI_CREDENTIAL_PATTERN": ("https://user:password@host", "x://a:b@c", "://a:b@c"),
+    "_BEARER_PATTERN": ("Bearer abc", "BEARER\r\nabc", "forbearer abc"),
+    "_SECRET_ASSIGNMENT_PATTERN": tuple(f"{name}=value" for name in SECRET_NAMES) + EDGE_CASES,
+}
 
 
-def test_pattern_changes_require_a_gate_review() -> None:
-    assert_redaction_patterns_reviewed()
+def assert_redaction_rules_reviewed() -> None:
+    names = [rule.name for rule in security._REDACTION_RULES]
+    assert len(names) == len(set(names)), "redaction rule names must be unique"
+    assert set(names) == set(PATTERN_CONTRACTS) == set(RULE_SAMPLES) == set(RULE_REPLACEMENTS), (
+        "every redaction rule needs reviewed samples and a pattern contract"
+    )
+    for rule in security._REDACTION_RULES:
+        digest, flags = PATTERN_CONTRACTS[rule.name]
+        actual = hashlib.sha256(rule.pattern.pattern.encode()).hexdigest(), rule.pattern.flags
+        assert actual == (digest, flags), f"{rule.name} changed: review its gate"
+        assert rule.replacement == RULE_REPLACEMENTS[rule.name], f"{rule.name} replacement changed"
+        samples = RULE_SAMPLES[rule.name]
+        assert samples and any(rule.pattern.search(sample) for sample in samples)
+        for sample in samples:
+            for text in (sample, f"prefix {sample}\r\nsuffix", sparse(sample)):
+                assert rule.apply(text) == rule.pattern.sub(rule.replacement, text), (
+                    rule.name,
+                    text,
+                )
+
+
+def assert_table_only_pipeline(source: str) -> None:
+    function = ast.parse(source).body[0]
+    assert isinstance(function, ast.FunctionDef)
+    body = function.body[1:] if ast.get_docstring(function) else function.body
+    expected = ast.parse(
+        "for rule in _REDACTION_RULES:\n    value = rule.apply(value)\nreturn value\n"
+    ).body
+    assert ast.dump(ast.Module(body=body, type_ignores=[])) == ast.dump(
+        ast.Module(body=expected, type_ignores=[])
+    ), "all redaction detectors must be registered as rules"
+
+
+def assert_rule_applies_only_its_own_pattern(source: str) -> None:
+    function = ast.parse(textwrap.dedent(source)).body[0]
+    assert isinstance(function, ast.FunctionDef)
+    body = function.body[1:] if ast.get_docstring(function) else function.body
+    expected = ast.parse(
+        "if self.gate is not None and not self.gate(value):\n"
+        "    return value\n"
+        "if self.substitute is not None:\n"
+        "    return self.substitute(value)\n"
+        "return self.pattern.sub(self.replacement, value)\n"
+    ).body
+    assert ast.dump(ast.Module(body=body, type_ignores=[])) == ast.dump(
+        ast.Module(body=expected, type_ignores=[])
+    ), "a gate must apply only its own redaction rule"
+
+
+def test_all_redaction_rules_are_reviewed() -> None:
+    assert_redaction_rules_reviewed()
+    assert_table_only_pipeline(inspect.getsource(security.sanitize_sensitive_text))
+    assert_rule_applies_only_its_own_pattern(inspect.getsource(security._RedactionRule.apply))
+
+
+def test_unregistered_detector_cannot_hide_under_an_existing_gate() -> None:
+    mutated = (
+        "def sanitize_sensitive_text(value):\n"
+        "    for rule in _REDACTION_RULES:\n"
+        "        if rule.gate and rule.gate(value):\n"
+        "            value = NEW_PATTERN.sub('[REDACTED]', value)\n"
+        "        value = rule.apply(value)\n"
+        "    return value\n"
+    )
+    with pytest.raises(AssertionError, match="registered as rules"):
+        assert_table_only_pipeline(mutated)
+    mutated_apply = (
+        "def apply(self, value):\n"
+        "    if self.gate is not None and not self.gate(value):\n"
+        "        return value\n"
+        "    value = NEW_PATTERN.sub('[REDACTED]', value)\n"
+        "    return self.pattern.sub(self.replacement, value)\n"
+    )
+    with pytest.raises(AssertionError, match="only its own redaction rule"):
+        assert_rule_applies_only_its_own_pattern(mutated_apply)
+
+
+def test_new_rule_without_gate_redacts_but_requires_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    extra = security._RedactionRule(
+        "new_detector", re.compile(r"zzzz_new_[a-z0-9]{8}", re.IGNORECASE), "[REDACTED]"
+    )
+    monkeypatch.setattr(security, "_REDACTION_RULES", (*security._REDACTION_RULES, extra))
+    assert security.sanitize_sensitive_text("ZZZZ_NEW_12345678") == "[REDACTED]"
+    with pytest.raises(AssertionError, match="needs reviewed samples"):
+        assert_redaction_rules_reviewed()
 
 
 @pytest.mark.parametrize("change", ["alternative", "flags"])
 def test_pattern_guard_rejects_an_unreviewed_change(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    original = security._TOKEN_PATTERN
+    rules = security._REDACTION_RULES
+    rule = next(rule for rule in rules if rule.name == "_TOKEN_PATTERN")
+    original = rule.pattern
     changed = (
         re.compile(original.pattern + "|new_credential")
         if change == "alternative"
         else re.compile(original.pattern, re.IGNORECASE)
     )
-    monkeypatch.setattr(security, "_TOKEN_PATTERN", changed)
+    monkeypatch.setattr(
+        security,
+        "_REDACTION_RULES",
+        tuple(replace(item, pattern=changed) if item is rule else item for item in rules),
+    )
     with pytest.raises(AssertionError, match="review its gate"):
-        assert_redaction_patterns_reviewed()
+        assert_redaction_rules_reviewed()
 
 
 @pytest.mark.parametrize("token", TOKENS.values(), ids=TOKENS.keys())

@@ -8,7 +8,7 @@ import re
 import secrets
 import sqlite3
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
@@ -320,17 +320,56 @@ def _redact_secret_assignments(value: str) -> str:
     return "".join(parts)
 
 
+@dataclass(frozen=True)
+class _RedactionRule:
+    name: str
+    pattern: re.Pattern[str]
+    replacement: str
+    gate: Callable[[str], bool] | None = None
+    substitute: Callable[[str], str] | None = None
+
+    def apply(self, value: str) -> str:
+        if self.gate is not None and not self.gate(value):
+            return value
+        if self.substitute is not None:
+            return self.substitute(value)
+        return self.pattern.sub(self.replacement, value)
+
+
+_REDACTION_RULES = (
+    _RedactionRule("_PRIVATE_PEM", _PRIVATE_PEM, "[REDACTED]", lambda text: "-----BEGIN " in text),
+    _RedactionRule(
+        "_TOKEN_PATTERN",
+        _TOKEN_PATTERN,
+        "[REDACTED]",
+        lambda text: any(gate.search(text) for gate in _TOKEN_GATES),
+    ),
+    _RedactionRule(
+        "_URI_CREDENTIAL_PATTERN",
+        _URI_CREDENTIAL_PATTERN,
+        r"\1[REDACTED]:[REDACTED]\4",
+        lambda text: "://" in text,
+    ),
+    _RedactionRule(
+        "_BEARER_PATTERN",
+        _BEARER_PATTERN,
+        "Bearer [REDACTED]",
+        lambda text: "bearer" in text.lower(),
+    ),
+    _RedactionRule(
+        "_SECRET_ASSIGNMENT_PATTERN",
+        _SECRET_ASSIGNMENT_PATTERN,
+        r"\1=[REDACTED]",
+        substitute=_redact_secret_assignments,
+    ),
+)
+
+
 def sanitize_sensitive_text(value: str) -> str:
     """Redact secrets, running each pattern only where the text could match it."""
-    if "-----BEGIN " in value:
-        value = _PRIVATE_PEM.sub("[REDACTED]", value)
-    if any(gate.search(value) for gate in _TOKEN_GATES):
-        value = _TOKEN_PATTERN.sub("[REDACTED]", value)
-    if "://" in value:
-        value = _URI_CREDENTIAL_PATTERN.sub(r"\1[REDACTED]:[REDACTED]\4", value)
-    if "bearer" in value.lower():
-        value = _BEARER_PATTERN.sub("Bearer [REDACTED]", value)
-    return _redact_secret_assignments(value)
+    for rule in _REDACTION_RULES:
+        value = rule.apply(value)
+    return value
 
 
 def sanitize_headers(headers: Mapping[str, str] | Iterable[tuple[str, str]]) -> dict[str, str]:
