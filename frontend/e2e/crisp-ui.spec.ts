@@ -745,7 +745,6 @@ test('Home uses workspace search to find and open a document', async ({ page, se
 })
 
 test('large search remains bounded and exposes the next result page', async ({ page, request }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-desktop', 'large workspace measurement uses desktop only')
   test.setTimeout(120_000)
   const token = `progressivesearch${randomUUID().slice(0, 8)}`
   const totalDocuments = 1005
@@ -783,18 +782,74 @@ test('large search remains bounded and exposes the next result page', async ({ p
   const search = page.getByRole('searchbox', { name: 'Search documents', exact: true })
   await search.fill(token)
   const matchingResults = page.locator('.search-result').filter({ hasText: token })
-  await expect(matchingResults).toHaveCount(200, { timeout: 15_000 })
+  await expect(matchingResults).toHaveCount(25, { timeout: 15_000 })
+  await expect(page.getByRole('status').filter({ hasText: 'Showing 25 results' })).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Show more' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('search-first-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(1)
-  expect(searchRequests[0]).toContain('limit=200')
+  expect(searchRequests[0]).toContain('limit=25')
   expect(searchRequests[0]).toContain('offset=0')
 
-  await page.getByRole('button', { name: 'Show more' }).click()
-  await expect(matchingResults).toHaveCount(400)
+  const showMore = page.getByRole('button', { name: 'Show more' })
+  if (testInfo.project.name === 'chromium-touch-mobile') {
+    await showMore.click()
+  } else {
+    await showMore.focus()
+    await page.keyboard.press('Enter')
+  }
+  await expect(matchingResults).toHaveCount(50)
+  await expect(page.getByRole('status').filter({ hasText: 'Showing 50 results' })).toHaveCount(1)
   await page.screenshot({ path: testInfo.outputPath('search-second-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(2)
-  expect(searchRequests[1]).toContain('offset=200')
+  expect(searchRequests[1]).toContain('offset=25')
+
+  if (testInfo.project.name === 'chromium-desktop') {
+    const response = await request.get('/api/v1/search', {
+      params: { q: token, sort: 'relevance', offset: 0, limit: 200 },
+    })
+    expect(response.ok()).toBeTruthy()
+    // SAFETY: The search API returns document summaries with document_id fields.
+    const firstMainPage = (await response.json()) as { document_id: string }[]
+    await page.context().setOffline(true)
+    await showMore.click()
+    await expect(page.getByText('Sangam could not be reached')).toBeVisible()
+    await expect(matchingResults).toHaveCount(50)
+    await page.context().setOffline(false)
+    await expect(matchingResults).toHaveCount(75)
+    for (let count = 100; count <= 200; count += 25) {
+      await showMore.click()
+      await expect(matchingResults).toHaveCount(count)
+    }
+    const shown = await page
+      .locator('.search-result a.file-link')
+      .evaluateAll((links) =>
+        links.map((link) =>
+          new URL(link.getAttribute('href') ?? '', location.origin).pathname.split('/').pop(),
+        ),
+      )
+    expect(shown).toEqual(firstMainPage.map((document) => document.document_id))
+  }
+})
+
+test('search reports a dropped connection and recovers', async ({ page, seededWorkspace }) => {
+  test.setTimeout(60_000)
+  await page.goto('/')
+  await page.locator('body').press('/')
+  const search = page.getByRole('searchbox', { name: 'Search documents', exact: true })
+  await search.fill(seededWorkspace.documentTitle)
+  await expect(page.locator('.search-result').filter({ hasText: seededWorkspace.documentTitle })).toHaveCount(
+    1,
+  )
+  await page.context().setOffline(true)
+  await search.fill(`${seededWorkspace.documentTitle} offline`)
+  await expect(page.getByText('Sangam could not be reached')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText('No matching documents.')).toHaveCount(0)
+  await page.context().setOffline(false)
+  await expect(page.getByText('No matching documents.')).toBeVisible()
+  await search.fill(seededWorkspace.documentTitle)
+  await expect(page.locator('.search-result').filter({ hasText: seededWorkspace.documentTitle })).toHaveCount(
+    1,
+  )
 })
 
 test('internal link picker keeps documents beyond the first page', async ({
