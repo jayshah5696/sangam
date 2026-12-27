@@ -295,8 +295,9 @@ precedence. Sangam never scans filesystem instruction files.
 
 Open **Chat context -> Active task** to inspect or correct the thread's
 compacted task summary and jump to its original messages. Compaction runs
-automatically inside the current request (with no tools) once history exceeds
-`SANGAM_CHAT_MAX_CONTEXT_MESSAGES`. It maintains up to 12 typed fields (each up
+automatically inside the current request (with no tools) when a message that the
+summary has not read is older than the last `SANGAM_CHAT_MAX_CONTEXT_MESSAGES`
+items. Those items are sent in full, so most turns need no compaction. It maintains up to 12 typed fields (each up
 to 600 characters with up to 4 source IDs) across at most 4 batches of 12
 bounded excerpts per request. When older history exceeds that budget, the UI
 flags incomplete coverage and the model can use history tools to read older
@@ -304,7 +305,8 @@ turns. Compaction token usage is included in the run's totals.
 
 Corrections are versioned and preserve drafts on conflicts. Submitting empty
 text dismisses a field key (up to 12 dismissed keys per thread) so compaction
-will not recreate it. Source edits or deletion invalidate the summary for
+will not recreate it. Only a message sent after a correction can replace the
+corrected field. Source edits or deletion invalidate the summary for
 rebuilding on the next turn without deleting original transcripts.
 
 `search_chat_history` returns at most 10 owner-scoped excerpts (up to 1,200

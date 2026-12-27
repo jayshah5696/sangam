@@ -59,6 +59,20 @@ export type EvidenceReference = {
   textLocator?: TextLocator
 }
 
+let lastRendered: { content: string; contentType: string; text: string } | undefined
+
+/**
+ * The text a reader sees for one source. Callers locate many passages in the same source,
+ * so the last result is kept. Only one entry is held, so memory stays bounded.
+ */
+function renderedSourceText(content: string, contentType: string): string {
+  if (lastRendered?.content === content && lastRendered.contentType === contentType) return lastRendered.text
+  const html = contentType === 'text/markdown' ? markdownText.render(content) : content
+  const text = evidenceSourceText(html, 'text/html')
+  lastRendered = { content, contentType, text }
+  return text
+}
+
 export function locateEvidencePassage(
   content: string,
   contentType: string,
@@ -67,22 +81,14 @@ export function locateEvidencePassage(
 ): TextLocator | undefined {
   const source = contentType === 'text/html' ? undefined : locatePassage(content, exact, occurrence)
   if (source) return source
-  const rendered = evidenceSourceText(
-    contentType === 'text/markdown' ? markdownText.render(content) : content,
-    'text/html',
-  )
+  const rendered = renderedSourceText(content, contentType)
   const locator = locatePassage(rendered, exact, occurrence)
   if (locator) return { ...locator, representation: 'rendered' }
   return locatePassage(content, exact, occurrence)
 }
 
 export function evidenceTextForLocator(content: string, contentType: string, locator?: TextLocator) {
-  return locator?.representation === 'rendered'
-    ? evidenceSourceText(
-        contentType === 'text/markdown' ? markdownText.render(content) : content,
-        'text/html',
-      )
-    : content
+  return locator?.representation === 'rendered' ? renderedSourceText(content, contentType) : content
 }
 
 export function remapEvidencePassage(

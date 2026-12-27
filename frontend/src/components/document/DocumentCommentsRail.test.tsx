@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import MarkdownIt from 'markdown-it'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Document, type DocumentComment } from '../../api'
 import { CITATION_NAVIGATION_EVENT } from '../../citationNavigation'
@@ -178,5 +179,64 @@ describe('DocumentCommentsRail', () => {
     expect(event.detail.textLocator.exact).toBe('current text')
 
     window.removeEventListener(CITATION_NAVIGATION_EVENT, navListener)
+  })
+
+  describe('with a long document', () => {
+    const filler = 'Plain words in a long paragraph.\n\n'.repeat(1000)
+    const older = (id: string, exact: string): DocumentComment => ({
+      ...mockComments[1]!,
+      comment_id: id,
+      exact,
+      body: `About ${exact}`,
+    })
+    const rail = (content: string, doc = mockDocument) => (
+      <QueryClientProvider client={queryClient}>
+        <DocumentCommentsRail document={doc} content={content} />
+      </QueryClientProvider>
+    )
+
+    it('renders the Markdown once per settled edit, not per comment, scroll or keystroke', async () => {
+      const content = `Some **bold** words. More *slanted* words.\n\n${filler}`
+      vi.mocked(api.listComments).mockResolvedValue([
+        older('a', 'Some bold words'),
+        older('b', 'More slanted words'),
+        older('c', 'never written'),
+      ])
+      const renders = vi.spyOn(MarkdownIt.prototype, 'render')
+      const view = render(rail(content))
+      await screen.findByText('About never written')
+      expect(screen.getAllByText('Passage changed')).toHaveLength(1)
+      expect(renders).toHaveBeenCalledTimes(1)
+
+      vi.useFakeTimers()
+      try {
+        view.rerender(rail(content))
+        view.rerender(rail(`${content}x`))
+        const edited = `${content.replace('**bold**', '**brave**')}x never written`
+        view.rerender(rail(edited))
+        expect(renders).toHaveBeenCalledTimes(1)
+
+        act(() => void vi.advanceTimersByTime(150))
+        expect(renders).toHaveBeenCalledTimes(2)
+        expect(screen.getByRole('button', { name: 'never written' })).toBeTruthy()
+        expect(screen.getByRole('button', { name: 'More slanted words' })).toBeTruthy()
+        expect(screen.queryByRole('button', { name: 'Some bold words' })).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('never looks for a comment in the previously open document', async () => {
+      const second = { ...mockDocument, document_id: 'doc-2' }
+      vi.mocked(api.listComments).mockImplementation((id) =>
+        Promise.resolve([older(id, id === 'doc-1' ? 'first passage' : 'second passage')]),
+      )
+      const view = render(rail(`second passage ${filler}`, second))
+      await screen.findByRole('button', { name: 'second passage' })
+      view.rerender(rail(`first passage ${filler}`))
+      await screen.findByRole('button', { name: 'first passage' })
+      view.rerender(rail(`second passage ${filler}`, second))
+      expect(screen.getByRole('button', { name: 'second passage' })).toBeTruthy()
+    })
   })
 })
