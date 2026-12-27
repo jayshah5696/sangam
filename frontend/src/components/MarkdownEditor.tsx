@@ -462,6 +462,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     return () => {
       reportScroll()
       requestRef.current?.abort()
+      if (linkCompletionActiveRef.current) {
+        linkCompletionActiveRef.current = false
+        onLinkCompletionStateChangeRef.current?.('idle')
+      }
       view.scrollDOM.removeEventListener('scroll', reportScroll)
       view.destroy()
       viewRef.current = null

@@ -160,6 +160,18 @@ describe('MarkdownEditor link completion', () => {
     expect(onLinkCompletionStateChange).toHaveBeenLastCalledWith('idle')
   })
 
+  it('aborts completion and clears its state when the editor closes', async () => {
+    const onLinkCompletionStateChange = vi.fn()
+    mocks.findDocumentsByName.mockReturnValue(new Promise(() => undefined))
+    const { view, unmount } = openEditor({ onLinkCompletionStateChange })
+    type(view, '[[')
+    await waitFor(() => expect(mocks.findDocumentsByName).toHaveBeenCalled())
+    const signal: AbortSignal = mocks.findDocumentsByName.mock.lastCall?.[2]
+    unmount()
+    expect(signal.aborted).toBe(true)
+    expect(onLinkCompletionStateChange).toHaveBeenLastCalledWith('idle')
+  })
+
   it.each(['cursor', 'blur'])('aborts completion on %s', async (event) => {
     const onLinkCompletionStateChange = vi.fn()
     mocks.findDocumentsByName.mockReturnValue(new Promise(() => undefined))
