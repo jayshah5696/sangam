@@ -8,7 +8,7 @@ import re
 import secrets
 import sqlite3
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
@@ -241,12 +241,135 @@ _PRIVATE_PEM = re.compile(
 )
 
 
+def _token_gate(prefix: str, rest: str) -> re.Pattern[str]:
+    """Match whenever one _TOKEN_PATTERN alternative does, literal first to search fast."""
+    return re.compile(rf"{prefix}(?<=\b{prefix}){rest}")
+
+
+_TOKEN_GATES: tuple[re.Pattern[str], ...] = (
+    _token_gate(r"sgm_", r"[a-zA-Z0-9_-]"),
+    _token_gate(r"v1\.", r"[a-zA-Z0-9_-]+\."),
+    _token_gate(r"ey", r"[A-Za-z0-9_-]{10,}\."),
+    _token_gate(r"sk-", r"[a-zA-Z0-9_-]{12}"),
+    _token_gate(r"gh[opusr]_", r"[a-zA-Z0-9_-]{16}"),
+    _token_gate(r"github_pat_", r"[a-zA-Z0-9_-]{16}"),
+    _token_gate(r"A[KS]IA", r"[0-9A-Z]{16}"),
+    _token_gate(r"glpat-", r"[a-zA-Z0-9_-]{16}"),
+    _token_gate(r"xox[a-z]-", r"[a-zA-Z0-9_-]{10}"),
+    _token_gate(r"hf_", r"[a-zA-Z0-9_-]{16}"),
+    _token_gate(r"AIzaSy", r"[a-zA-Z0-9_-]{33}"),
+    _token_gate(r"ya29\.", r"[a-zA-Z0-9_-]"),
+    _token_gate(r"[sr]k_(?:live|test)_", r"[a-zA-Z0-9]{10}"),
+    _token_gate(r"whsec_", r"[a-zA-Z0-9]{10}"),
+    _token_gate(r"sq0(?:idp|atp)-", r"[a-zA-Z0-9_-]{10}"),
+    _token_gate(r"npm_", r"[a-zA-Z0-9]{36}"),
+    _token_gate(r"pypi-", r"[a-zA-Z0-9_-]{30}"),
+    _token_gate(r"SG\.", r"[a-zA-Z0-9_-]{22}\."),
+)
+
+_ASSIGNMENT_SEPARATOR = re.compile(r"[:=]")
+_ASSIGNMENT_NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_-"
+_DENSE_SEPARATOR_SPACING = 32
+_ASSIGNMENT_KEYWORD = re.compile(
+    r"secret|token|pass|key|credential|env_va|dsn|database_url|connection_string|conn_str|cert"
+    r"|signature|jwt|p12|pfx"
+)
+_WORD_BOUNDARY = re.compile(r"\b")
+
+
+def _fold_ignorecase(value: str) -> str:
+    """Lowercase without changing length, folding the non-ASCII letters (?i) treats as ASCII."""
+    for letter, ascii_letter in (
+        ("\u0130", "i"),
+        ("\u0131", "i"),
+        ("\u017f", "s"),
+        ("\u212a", "k"),
+    ):
+        value = value.replace(letter, ascii_letter)
+    return value.lower()
+
+
+def _redact_secret_assignments(value: str) -> str:
+    """Equal _SECRET_ASSIGNMENT_PATTERN.sub, tried only on names before a ':' or '='.
+
+    Text dense with separators uses the plain pattern, which is faster there.
+    """
+    separators = value.count(":") + value.count("=")
+    if separators * _DENSE_SEPARATOR_SPACING > len(value):
+        return _SECRET_ASSIGNMENT_PATTERN.sub(r"\1=[REDACTED]", value)
+    folded = _fold_ignorecase(value)
+    parts: list[str] = []
+    done = 0
+    floor = 0
+    for separator in _ASSIGNMENT_SEPARATOR.finditer(folded):
+        if separator.start() < done:
+            continue
+        before = folded[floor : separator.start()].rstrip()
+        start = floor + len(before.rstrip(_ASSIGNMENT_NAME_CHARS))
+        end = floor + len(before)
+        floor = separator.end()
+        if not _ASSIGNMENT_KEYWORD.search(folded, start, end):
+            continue
+        for boundary in _WORD_BOUNDARY.finditer(value, start, end):
+            match = _SECRET_ASSIGNMENT_PATTERN.match(value, boundary.start())
+            if match:
+                parts += (value[done : match.start()], match[1], "=[REDACTED]")
+                done = floor = match.end()
+                break
+    parts.append(value[done:])
+    return "".join(parts)
+
+
+@dataclass(frozen=True)
+class _RedactionRule:
+    name: str
+    pattern: re.Pattern[str]
+    replacement: str
+    gate: Callable[[str], bool] | None = None
+    substitute: Callable[[str], str] | None = None
+
+    def apply(self, value: str) -> str:
+        if self.gate is not None and not self.gate(value):
+            return value
+        if self.substitute is not None:
+            return self.substitute(value)
+        return self.pattern.sub(self.replacement, value)
+
+
+_REDACTION_RULES = (
+    _RedactionRule("_PRIVATE_PEM", _PRIVATE_PEM, "[REDACTED]", lambda text: "-----BEGIN " in text),
+    _RedactionRule(
+        "_TOKEN_PATTERN",
+        _TOKEN_PATTERN,
+        "[REDACTED]",
+        lambda text: any(gate.search(text) for gate in _TOKEN_GATES),
+    ),
+    _RedactionRule(
+        "_URI_CREDENTIAL_PATTERN",
+        _URI_CREDENTIAL_PATTERN,
+        r"\1[REDACTED]:[REDACTED]\4",
+        lambda text: "://" in text,
+    ),
+    _RedactionRule(
+        "_BEARER_PATTERN",
+        _BEARER_PATTERN,
+        "Bearer [REDACTED]",
+        lambda text: "bearer" in text.lower(),
+    ),
+    _RedactionRule(
+        "_SECRET_ASSIGNMENT_PATTERN",
+        _SECRET_ASSIGNMENT_PATTERN,
+        r"\1=[REDACTED]",
+        substitute=_redact_secret_assignments,
+    ),
+)
+
+
 def sanitize_sensitive_text(value: str) -> str:
-    redacted_pem = _PRIVATE_PEM.sub("[REDACTED]", value)
-    redacted_tokens = _TOKEN_PATTERN.sub("[REDACTED]", redacted_pem)
-    redacted_uris = _URI_CREDENTIAL_PATTERN.sub(r"\1[REDACTED]:[REDACTED]\4", redacted_tokens)
-    redacted_bearer = _BEARER_PATTERN.sub("Bearer [REDACTED]", redacted_uris)
-    return _SECRET_ASSIGNMENT_PATTERN.sub(r"\1=[REDACTED]", redacted_bearer)
+    """Redact secrets, running each pattern only where the text could match it."""
+    for rule in _REDACTION_RULES:
+        value = rule.apply(value)
+    return value
 
 
 def sanitize_headers(headers: Mapping[str, str] | Iterable[tuple[str, str]]) -> dict[str, str]:

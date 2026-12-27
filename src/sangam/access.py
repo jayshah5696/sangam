@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import sqlite3
+from functools import lru_cache
 
 from sangam.access_base import (
     Action,
@@ -221,6 +222,8 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         materialization, or duplicate), requires an expected revision unless HTTP
         conditions are given, and ledgers the change with its diff. A replayed
         idempotency key returns the committed result without running storage again.
+        An attempt that retries with a larger audit budget reuses its diff only while
+        the revision and both contents are unchanged.
         """
         payload = body.model_dump()
         requested: dict[str, object] = {
@@ -230,6 +233,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
         details = dict(requested)
         admitted_bound = self.activity.estimate_payload_bytes(details) + 2048
         locked_document_ids = {document_id}
+        compute_diff_once = lru_cache(maxsize=1)(compute_document_diff)
 
         def store(expected_revision_id: str) -> Document:
             return self._store_document_write(
@@ -280,7 +284,7 @@ class WorkspaceAccessService(PdfAccess, CommentAccess, PublicationAccess, Organi
                         content = body.content
                     else:
                         content = current.content
-                    diff, added, removed, meta = compute_document_diff(
+                    diff, added, removed, meta = compute_diff_once(
                         "" if action == "duplicate" else current.content,
                         content,
                         fromfile=current.current_revision_id,
