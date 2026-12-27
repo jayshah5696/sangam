@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 
 import pytest
@@ -59,6 +60,24 @@ def test_foreign_file_refuses_new_document_path(
         assert current["path"] == source["path"]
         if operation != "materialize":
             assert (settings.workspace_root / "source.md").read_text() == "database content"
+
+
+def test_create_and_move_when_hard_links_are_not_supported(
+    client: TestClient, settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unsupported(*_args, **_kwargs) -> None:
+        raise OSError(errno.EPERM, "hard links unsupported")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    source = create(client)
+    response = client.post(
+        f"/api/v1/documents/{source['document_id']}/move",
+        json={"expected_revision_id": source["current_revision_id"], "path": "moved.md"},
+        headers=headers("unsupported-link-move"),
+    )
+    assert response.status_code == 200, response.text
+    assert (settings.workspace_root / "moved.md").read_bytes() == b"database content"
+    assert not (settings.workspace_root / "source.md").exists()
 
 
 def test_create_adopts_an_identical_existing_file(client: TestClient, settings) -> None:

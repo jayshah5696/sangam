@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import mimetypes
@@ -239,6 +240,11 @@ class DiskWorkspaceFilesystem:
             raise
 
     def _write_stream_to(self, destination: Path, content: BinaryIO, *, overwrite: bool) -> str:
+        """Write a file, reserving the destination when hard links are unsupported.
+
+        A crash can leave an empty reservation. Another process can replace the
+        reservation after its ownership check and before the final rename.
+        """
         if destination.exists() and not overwrite:
             raise InvalidPathError("A workspace file already exists at that path")
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -273,10 +279,51 @@ class DiskWorkspaceFilesystem:
                     raise InvalidPathError(
                         "A workspace file already exists at that path"
                     ) from error
+                except OSError as error:
+                    if error.errno not in {
+                        errno.EPERM,
+                        errno.ENOTSUP,
+                        errno.EOPNOTSUPP,
+                        errno.ENOSYS,
+                    }:
+                        raise
+                    self._replace_reserved_destination(temporary, destination)
             self._fsync_directory(destination.parent)
         finally:
             temporary.unlink(missing_ok=True)
         return expected_hash
+
+    @staticmethod
+    def _replace_reserved_destination(temporary: Path, destination: Path) -> None:
+        try:
+            descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError as error:
+            raise InvalidPathError("A workspace file already exists at that path") from error
+        try:
+            reservation = os.fstat(descriptor)
+
+            def unchanged_reservation() -> bool:
+                current = destination.stat(follow_symlinks=False)
+                return (
+                    os.path.samestat(reservation, current)
+                    and current.st_size == 0
+                    and current.st_mtime_ns == reservation.st_mtime_ns
+                    and current.st_ctime_ns == reservation.st_ctime_ns
+                )
+
+            try:
+                if not unchanged_reservation():
+                    raise InvalidPathError("Workspace file reservation was replaced")
+                os.replace(temporary, destination)
+            except Exception:
+                try:
+                    if unchanged_reservation():
+                        destination.unlink()
+                except FileNotFoundError:
+                    pass
+                raise
+        finally:
+            os.close(descriptor)
 
     def delete_document(self, path: str) -> None:
         document = self._document_path(path)

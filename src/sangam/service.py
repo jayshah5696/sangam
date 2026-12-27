@@ -102,11 +102,17 @@ def _decode_revision_cursor(cursor: str, document_id: str) -> tuple[str, str]:
 
 
 @dataclass(frozen=True)
+class StalePath:
+    path: str
+    expected_hash: str | None
+
+
+@dataclass(frozen=True)
 class Written:
     """The revision one write committed, and workspace files it left stale."""
 
     revision_id: str
-    stale_paths: tuple[str, ...] = ()
+    stale_paths: tuple[StalePath, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -926,7 +932,7 @@ class DocumentService:
                     )
             if file_step is not None:
                 file_step.apply()
-        stale_paths: tuple[str, ...] = ()
+        stale_paths: tuple[StalePath, ...] = ()
         try:
             with self.database.transaction() as connection:
                 self.actors.require_known(connection, actor_id)
@@ -951,6 +957,21 @@ class DocumentService:
                     )
                 else:
                     document_id, revision_id = replayed
+                    if operation == "delete":
+                        old = connection.execute(
+                            """
+                            SELECT d.path, parent.content_hash FROM documents d
+                            JOIN revisions deleted_revision
+                                ON deleted_revision.revision_id = d.current_revision_id
+                            JOIN revisions parent
+                                ON parent.revision_id = deleted_revision.parent_revision_id
+                            WHERE d.document_id = ? AND d.current_revision_id = ?
+                                AND d.deleted = 1 AND d.content_type != 'application/pdf'
+                            """,
+                            (document_id, revision_id),
+                        ).fetchone()
+                        if old and old["path"]:
+                            stale_paths = (StalePath(old["path"], old["content_hash"]),)
                 path_row = connection.execute(
                     "SELECT path FROM documents WHERE document_id = ?", (document_id,)
                 ).fetchone()
@@ -974,12 +995,17 @@ class DocumentService:
         self._finish_if_current(document_id, revision_id)
         result = self.get_document(document_id, include_deleted=True)
         for stale_path in stale_paths:
-            if result.path:
-                self.workspace.discard_moved_document(stale_path, result.path)
+            if stale_path.expected_hash is not None:
+                try:
+                    disk_hash = self.workspace.binary_hash(stale_path.path)
+                except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                    continue
+                if disk_hash != stale_path.expected_hash:
+                    continue
+            if result.path and not result.deleted:
+                self.workspace.discard_moved_document(stale_path.path, result.path)
             else:
-                self.workspace.delete_document(stale_path)
-        if result.deleted and result.path and result.content_type != "application/pdf":
-            self.workspace.delete_document(result.path)
+                self.workspace.delete_document(stale_path.path)
         return result
 
     @_serialize_document
@@ -1063,8 +1089,13 @@ class DocumentService:
                     self._close_conflicts(connection, document_id)
                 if next_deleted:
                     self._revoke_reader_tokens(connection, document_id)
-                moved_from = current.path if current.path and current.path != next_path else None
-                return Written(revision_id, (moved_from,) if moved_from else ())
+                stale_path = None
+                if current.path and (next_deleted or current.path != next_path):
+                    stale_path = StalePath(
+                        current.path,
+                        None if current.file_hash is not None else current.content_hash,
+                    )
+                return Written(revision_id, (stale_path,) if stale_path else ())
 
             return self._commit(
                 document_id=document_id,

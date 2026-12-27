@@ -22,7 +22,8 @@ Sangam indexes Markdown, HTML, PDF pages, and annotations in SQLite FTS5, stores
 
 2. **PDF import reconciliation and background extraction (`pdf_research.py`, `pdf_runtime.py`)**
    - If a PDF import was interrupted after the durable file rename on disk but before SQLite committed, retry adopts the existing file only when its SHA-256 matches the caller's exact bytes; a different file remains a validation conflict.
-   - For text documents, a null `file_hash` means the current path has no confirmed Sangam write. New paths use no-overwrite materialization and adopt an existing file only when its hash matches the intended revision. A different file leaves the committed revision pending for reconciliation. Explicitly restoring database content may overwrite it.
+   - For text documents, a null `file_hash` means the current path has no confirmed Sangam write. New paths use no-overwrite materialization and adopt an existing file only when its hash matches the intended revision. A different file leaves the committed revision pending for reconciliation. Cleanup of an unconfirmed old path removes it only if its hash matches the previous revision. Explicitly restoring database content may overwrite it.
+   - When hard links are unavailable, no-overwrite materialization reserves the destination with exclusive creation before replacing it. A crash can leave an empty reservation, and an external replacement between the reservation check and the rename can be overwritten.
    - Background extraction atomically claims a pending PDF row in SQLite before spawning the parser subprocess so concurrent workers never double-parse the same document.
    - Parser subprocess stderr/stdout diagnostics are redirected to a temporary file (`parser.log`) rather than an in-memory pipe so noisy corrupt PDFs cannot exhaust memory.
    - Every parser failure (including plugin errors) is persisted in SQLite so the UI can surface status and offer retry.

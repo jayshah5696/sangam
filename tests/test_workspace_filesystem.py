@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -148,6 +149,113 @@ def test_write_atomic_bytes_cleanup_on_hash_mismatch_failure(
 
     temp_files = [f for f in workspace.root.glob("*") if ".sangam-" in f.name]
     assert temp_files == []
+
+
+@pytest.mark.parametrize("error_number", [errno.EPERM, errno.ENOTSUP, errno.ENOSYS])
+def test_no_overwrite_write_without_hard_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_number: int
+) -> None:
+    workspace = DiskWorkspaceFilesystem(tmp_path / "workspace")
+
+    def unsupported(*_args, **_kwargs) -> None:
+        raise OSError(error_number, "hard links unsupported")
+
+    monkeypatch.setattr(workspace_module.os, "link", unsupported)
+    assert workspace.write_atomic_bytes("new.md", b"new") == hashlib.sha256(b"new").hexdigest()
+    assert (workspace.root / "new.md").read_bytes() == b"new"
+    assert sorted(path.name for path in workspace.root.iterdir()) == ["new.md"]
+
+
+def test_no_hard_link_fallback_refuses_file_appearing_before_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = DiskWorkspaceFilesystem(tmp_path / "workspace")
+    target = workspace.root / "occupied.md"
+
+    def arrive(*_args, **_kwargs) -> None:
+        target.write_bytes(b"foreign")
+        raise OSError(errno.EPERM, "hard links unsupported")
+
+    monkeypatch.setattr(workspace_module.os, "link", arrive)
+    with pytest.raises(InvalidPathError):
+        workspace.write_atomic_bytes("occupied.md", b"new")
+    assert target.read_bytes() == b"foreign"
+    assert sorted(path.name for path in workspace.root.iterdir()) == ["occupied.md"]
+
+
+def test_no_hard_link_fallback_removes_reservation_when_replace_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = DiskWorkspaceFilesystem(tmp_path / "workspace")
+
+    def unsupported(*_args, **_kwargs) -> None:
+        raise OSError(errno.ENOTSUP, "hard links unsupported")
+
+    def fail_replace(*_args, **_kwargs) -> None:
+        raise OSError(errno.EIO, "injected replace failure")
+
+    monkeypatch.setattr(workspace_module.os, "link", unsupported)
+    monkeypatch.setattr(workspace_module.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="injected replace failure"):
+        workspace.write_atomic_bytes("new.md", b"new")
+    assert list(workspace.root.iterdir()) == []
+
+
+def test_fallback_failure_does_not_remove_replaced_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = DiskWorkspaceFilesystem(tmp_path / "workspace")
+    target = workspace.root / "new.md"
+
+    def unsupported(*_args, **_kwargs) -> None:
+        raise OSError(errno.EPERM, "hard links unsupported")
+
+    def replace_reservation(*_args, **_kwargs) -> None:
+        target.unlink()
+        target.write_bytes(b"foreign")
+        raise OSError(errno.EIO, "injected failure")
+
+    monkeypatch.setattr(workspace_module.os, "link", unsupported)
+    monkeypatch.setattr(workspace_module.os, "replace", replace_reservation)
+    with pytest.raises(OSError, match="injected failure"):
+        workspace.write_atomic_bytes("new.md", b"new")
+    assert target.read_bytes() == b"foreign"
+    assert sorted(path.name for path in workspace.root.iterdir()) == ["new.md"]
+
+
+def test_fallback_failure_does_not_remove_modified_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = DiskWorkspaceFilesystem(tmp_path / "workspace")
+    target = workspace.root / "new.md"
+
+    def unsupported(*_args, **_kwargs) -> None:
+        raise OSError(errno.EPERM, "hard links unsupported")
+
+    def modify_reservation(*_args, **_kwargs) -> None:
+        target.write_bytes(b"foreign")
+        raise OSError(errno.EIO, "injected failure")
+
+    monkeypatch.setattr(workspace_module.os, "link", unsupported)
+    monkeypatch.setattr(workspace_module.os, "replace", modify_reservation)
+    with pytest.raises(OSError, match="injected failure"):
+        workspace.write_atomic_bytes("new.md", b"new")
+    assert target.read_bytes() == b"foreign"
+    assert sorted(path.name for path in workspace.root.iterdir()) == ["new.md"]
+
+
+def test_no_overwrite_write_does_not_fallback_on_unrelated_link_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = DiskWorkspaceFilesystem(tmp_path / "workspace")
+
+    def failure(*_args, **_kwargs) -> None:
+        raise OSError(errno.EIO, "injected link failure")
+
+    monkeypatch.setattr(workspace_module.os, "link", failure)
+    with pytest.raises(OSError, match="injected link failure"):
+        workspace.write_atomic_bytes("new.md", b"new")
+    assert list(workspace.root.iterdir()) == []
 
 
 def test_concurrent_write_atomic_does_not_unlink_destination(tmp_path: Path) -> None:
