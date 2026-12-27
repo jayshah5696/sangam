@@ -79,19 +79,53 @@ test('link completion loads on demand and matches document paths', async ({
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
+  const searches: string[] = []
   await page.route('**/api/v1/documents?*', async (route) => {
-    await gate
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('name')?.includes(`pathonly-${suffix}`)) {
+      searches.push(url.search)
+      await gate
+    }
     await route.continue()
   })
   const editor = page.locator('.cm-content')
   await editor.click()
   await page.keyboard.type(` [[pathonly-${suffix}`)
-  await expect(page.getByText('Loading documents', { exact: true })).toBeVisible()
+  await expect(page.getByText('Searching documents', { exact: true })).toBeVisible()
   release()
   const suggestion = page.locator('.cm-tooltip-autocomplete li').filter({ hasText: targetTitle })
   await expect(suggestion).toBeVisible()
   await suggestion.click()
   await expect(editor).toContainText(`sangam://document/${target.document_id}`)
+  expect(searches).toHaveLength(1)
+  expect(new URLSearchParams(searches[0]).get('limit')).toBe('25')
+})
+
+test('link completion reports offline and server errors and recovers on typing', async ({
+  page,
+  seededWorkspace,
+}) => {
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+  let mode: 'offline' | 'error' | 'online' = 'offline'
+  await page.route('**/api/v1/documents?*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('limit') !== '25') return route.continue()
+    if (mode === 'offline') await route.abort('internetdisconnected')
+    else if (mode === 'error') await route.fulfill({ status: 503, body: 'unavailable' })
+    else await route.continue()
+  })
+  await page.locator('.cm-content').click()
+  await page.keyboard.type(' [[no-such-document')
+  await expect(page.getByText('Sangam could not be reached. Type to try again.')).toBeVisible()
+  mode = 'error'
+  await page.keyboard.type('x')
+  await expect(page.getByText('Documents could not be searched. Type to try again.')).toBeVisible()
+  mode = 'online'
+  await page.keyboard.type('y')
+  await expect(page.getByText('Documents could not be searched. Type to try again.')).toHaveCount(0)
+  await expect(page.getByText('Searching documents', { exact: true })).toHaveCount(0)
 })
 
 test('link picker reports a failed document list and retries', async ({ page, request, seededWorkspace }) => {

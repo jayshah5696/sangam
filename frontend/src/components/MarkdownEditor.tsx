@@ -12,7 +12,8 @@ import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react'
 
-import { SUPPORTED_IMAGE_TYPES, type DocumentSummary } from '../api'
+import { ApiError, SUPPORTED_IMAGE_TYPES, type DocumentSummary } from '../api'
+import { findDocumentsAfterPause } from '../documentNameSearch'
 import { internalDocumentMarkdown } from '../internalLinks'
 import { linkSelection, toggleInlineMarker, type TextEdit } from '../markdownFormatting'
 
@@ -29,6 +30,7 @@ export type EditorViewState = {
 }
 
 export type MarkdownFormat = 'bold' | 'italic' | 'code' | 'link'
+export type LinkCompletionState = 'idle' | 'loading' | 'offline' | 'error'
 
 /** A settled, non-empty editor selection and where it sits on screen. */
 export type EditorSelectionAnchor = {
@@ -57,7 +59,7 @@ type MarkdownEditorProps = {
   onFocused?: () => void
   onReady?: () => () => void
   availableDocuments?: DocumentSummary[]
-  onLinkCompletionChange?: (active: boolean) => void
+  onLinkCompletionStateChange?: (state: LinkCompletionState) => void
   currentDocumentId?: string
   /** Called with pasted or dropped image files; the caller uploads and inserts them. */
   onImageFiles?: (files: File[]) => void
@@ -108,50 +110,70 @@ function settledSelection(view: EditorView): EditorSelectionAnchor | null {
 }
 
 const LINK_QUERY = /\[\[([^\]]*)$/
+const LINK_RESULTS = 25
 
-/** Suggest documents after `[[`. Report each start and end of a link so the caller can load the list. */
 function createDocumentLinkCompletionSource(
   availableDocumentsRef: React.MutableRefObject<DocumentSummary[] | undefined>,
   currentDocumentIdRef: React.MutableRefObject<string | undefined>,
   linkCompletionActiveRef: React.MutableRefObject<boolean>,
-  onLinkCompletionChangeRef: React.MutableRefObject<((active: boolean) => void) | undefined>,
+  requestRef: React.MutableRefObject<AbortController | null>,
+  onStateChangeRef: React.MutableRefObject<((state: LinkCompletionState) => void) | undefined>,
 ) {
-  return (context: CompletionContext): CompletionResult | null => {
+  return (context: CompletionContext): CompletionResult | null | Promise<CompletionResult | null> => {
     const word = context.matchBefore(LINK_QUERY)
-    linkCompletionActiveRef.current = Boolean(word)
-    onLinkCompletionChangeRef.current?.(Boolean(word))
     if (!word) return null
-    if (word.from === word.to && !context.explicit) return null
-
+    linkCompletionActiveRef.current = true
     const query = word.text.slice(2).trim().toLowerCase()
-    const docs = availableDocumentsRef.current
-    if (!docs) return null
-    const currentId = currentDocumentIdRef.current
-    const candidates = currentId ? docs.filter((doc) => doc.document_id !== currentId) : docs
-
-    const matches = query
-      ? candidates.filter(
-          (doc) =>
-            doc.title.toLowerCase().includes(query) || (doc.path && doc.path.toLowerCase().includes(query)),
-        )
-      : candidates
-
-    return {
+    const result = (docs: DocumentSummary[]): CompletionResult => ({
       from: word.from,
       filter: false,
-      options: matches.slice(0, 25).map((doc) => ({
-        label: doc.title || (doc.path ?? 'Untitled'),
-        detail: doc.path ?? 'Saved draft',
-        type: 'text',
-        apply: (view, _completion, from) => {
-          const markdown = internalDocumentMarkdown(doc)
-          view.dispatch({
-            changes: { from, to: context.pos, insert: markdown },
-            selection: { anchor: from + markdown.length },
-          })
-        },
-      })),
+      options: docs
+        .filter(
+          (doc) =>
+            doc.document_id !== currentDocumentIdRef.current &&
+            (!query || doc.title.toLowerCase().includes(query) || doc.path?.toLowerCase().includes(query)),
+        )
+        .slice(0, LINK_RESULTS)
+        .map((doc) => ({
+          label: doc.title || (doc.path ?? 'Untitled'),
+          detail: doc.path ?? 'Saved draft',
+          type: 'text',
+          apply: (view, _completion, from) => {
+            const markdown = internalDocumentMarkdown(doc)
+            view.dispatch({
+              changes: { from, to: context.pos, insert: markdown },
+              selection: { anchor: from + markdown.length },
+            })
+          },
+        })),
+    })
+    requestRef.current?.abort()
+    const cached = availableDocumentsRef.current
+    if (cached) {
+      requestRef.current = null
+      onStateChangeRef.current?.('idle')
+      return result(cached)
     }
+    const controller = new AbortController()
+    requestRef.current = controller
+    context.addEventListener('abort', () => controller.abort(), { onDocChange: true })
+    onStateChangeRef.current?.('loading')
+    return findDocumentsAfterPause(query, LINK_RESULTS, controller.signal).then(
+      (documents) => {
+        if (controller.signal.aborted || context.aborted) return null
+        requestRef.current = null
+        onStateChangeRef.current?.('idle')
+        return result(documents)
+      },
+      (error: Error) => {
+        if (controller.signal.aborted || context.aborted) return null
+        requestRef.current = null
+        onStateChangeRef.current?.(
+          error instanceof ApiError && error.kind === 'offline' ? 'offline' : 'error',
+        )
+        return null
+      },
+    )
   }
 }
 
@@ -168,7 +190,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     onFocused,
     onReady,
     availableDocuments,
-    onLinkCompletionChange,
+    onLinkCompletionStateChange,
     currentDocumentId,
     onImageFiles,
     onSelectionSettled,
@@ -187,7 +209,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
   const availableDocumentsRef = useRef(availableDocuments)
   const currentDocumentIdRef = useRef(currentDocumentId)
   const linkCompletionActiveRef = useRef(false)
-  const onLinkCompletionChangeRef = useRef(onLinkCompletionChange)
+  const linkCompletionRequestRef = useRef<AbortController | null>(null)
+  const onLinkCompletionStateChangeRef = useRef(onLinkCompletionStateChange)
   const onImageFilesRef = useRef(onImageFiles)
   const onSelectionSettledRef = useRef(onSelectionSettled)
 
@@ -211,13 +234,14 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     currentDocumentIdRef.current = currentDocumentId
     const view = viewRef.current
     if (!availableDocuments || !view?.hasFocus || !linkCompletionActiveRef.current) return
+    linkCompletionRequestRef.current?.abort()
     const { from, head } = view.state.selection.main
     if (LINK_QUERY.test(view.state.sliceDoc(view.state.doc.lineAt(from).from, head))) startCompletion(view)
   }, [availableDocuments, currentDocumentId])
 
   useEffect(() => {
-    onLinkCompletionChangeRef.current = onLinkCompletionChange
-  }, [onLinkCompletionChange])
+    onLinkCompletionStateChangeRef.current = onLinkCompletionStateChange
+  }, [onLinkCompletionStateChange])
 
   useEffect(() => {
     onChangeRef.current = onChange
@@ -276,6 +300,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
 
   useEffect(() => {
     if (!hostRef.current) return
+    const requestRef = linkCompletionRequestRef
     const view = new EditorView({
       parent: hostRef.current,
       state: EditorState.create({
@@ -297,12 +322,14 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           contentType === 'text/html' ? html() : contentType === 'text/markdown' ? markdown() : [],
           contentType === 'text/markdown'
             ? autocompletion({
+                activateOnTypingDelay: 0,
                 override: [
                   createDocumentLinkCompletionSource(
                     availableDocumentsRef,
                     currentDocumentIdRef,
                     linkCompletionActiveRef,
-                    onLinkCompletionChangeRef,
+                    linkCompletionRequestRef,
+                    onLinkCompletionStateChangeRef,
                   ),
                 ],
               })
@@ -330,13 +357,15 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
                   keydown: (event) => {
                     if (event.key === 'Escape' && linkCompletionActiveRef.current) {
                       linkCompletionActiveRef.current = false
-                      onLinkCompletionChangeRef.current?.(false)
+                      linkCompletionRequestRef.current?.abort()
+                      onLinkCompletionStateChangeRef.current?.('idle')
                     }
                   },
                   blur: () => {
                     if (linkCompletionActiveRef.current) {
                       linkCompletionActiveRef.current = false
-                      onLinkCompletionChangeRef.current?.(false)
+                      linkCompletionRequestRef.current?.abort()
+                      onLinkCompletionStateChangeRef.current?.('idle')
                     }
                   },
                 }),
@@ -387,7 +416,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
                 !LINK_QUERY.test(update.state.sliceDoc(line.from, selection.head))
               ) {
                 linkCompletionActiveRef.current = false
-                onLinkCompletionChangeRef.current?.(false)
+                linkCompletionRequestRef.current?.abort()
+                onLinkCompletionStateChangeRef.current?.('idle')
               }
               onSelectionChangeRef.current?.({
                 line: line.number,
@@ -428,6 +458,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     }
     return () => {
       reportScroll()
+      requestRef.current?.abort()
       view.scrollDOM.removeEventListener('scroll', reportScroll)
       view.destroy()
       viewRef.current = null

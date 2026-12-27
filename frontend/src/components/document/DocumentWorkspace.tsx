@@ -54,7 +54,7 @@ import { canSplitActiveGroup } from '../../splitPolicy'
 import { initialDocumentMode, saveLabel } from '../../documentWorkspaceState'
 import { DocumentLocationControl } from './DocumentLocationControl'
 import { ActionDialog } from '../ActionMenu'
-import type { MarkdownEditorHandle } from '../MarkdownEditor'
+import type { LinkCompletionState, MarkdownEditorHandle } from '../MarkdownEditor'
 import { PublicationStatusBadge } from './PublicationStatusBadge'
 import { ConflictRecoveryNotice } from './ConflictRecoveryNotice'
 import { DraftRecoveryNotice, offlineRecoveryMessage } from './DraftRecoveryNotice'
@@ -109,7 +109,8 @@ export function DocumentWorkspace({
   const { evidence, replaceEvidenceRevision } = useWorkspaceEvidence()
   const [linkTarget, setLinkTarget] = useState('')
   const [linkPickerActive, setLinkPickerActive] = useState(false)
-  const [linkCompletionActive, setLinkCompletionActive] = useState(false)
+  const [linkPickerHovered, setLinkPickerHovered] = useState(false)
+  const [linkCompletionState, setLinkCompletionState] = useState<LinkCompletionState>('idle')
   const draftCitations = useMemo(
     () =>
       document.content_type === 'application/pdf' ? [] : extractDraftCitations(settledContent, documentId),
@@ -122,7 +123,7 @@ export function DocumentWorkspace({
     queryKey: queryKeys.documents.all,
     queryFn: api.listDocuments,
     staleTime: 60_000,
-    enabled: linkPickerActive || linkCompletionActive || citesSources,
+    enabled: linkPickerActive || linkPickerHovered || citesSources,
   })
   const linkOptions = useMemo(
     () =>
@@ -646,7 +647,7 @@ export function DocumentWorkspace({
               value={content}
               contentType={document.content_type}
               availableDocuments={documentsQuery.data}
-              onLinkCompletionChange={setLinkCompletionActive}
+              onLinkCompletionStateChange={setLinkCompletionState}
               currentDocumentId={documentId}
               onChange={handleEditorChange}
               onSelectionChange={(nextSelection) =>
@@ -697,8 +698,14 @@ export function DocumentWorkspace({
           action={<button onClick={() => void documentsQuery.refetch()}>Try again</button>}
         />
       )}
-      {linkCompletionActive && documentsQuery.isFetching && !documentsQuery.data && (
-        <StateMessage compact kind="loading" title="Loading documents" />
+      {linkCompletionState === 'loading' && (
+        <StateMessage compact kind="loading" title="Searching documents" />
+      )}
+      {linkCompletionState === 'offline' && (
+        <StateMessage compact kind="offline" title="Sangam could not be reached. Type to try again." />
+      )}
+      {linkCompletionState === 'error' && (
+        <StateMessage compact kind="error" title="Documents could not be searched. Type to try again." />
       )}
       {document.content_type !== 'application/pdf' && mode !== 'preview' && (
         <div className="editor-tools">
@@ -707,6 +714,8 @@ export function DocumentWorkspace({
             <select
               aria-label="Link to a document"
               value={linkTarget}
+              onPointerEnter={() => setLinkPickerHovered(true)}
+              onPointerLeave={() => setLinkPickerHovered(false)}
               onPointerDown={() => setLinkPickerActive(true)}
               onFocus={() => setLinkPickerActive(true)}
               onBlur={() => setLinkPickerActive(false)}

@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 
-import { currentCompletions } from '@codemirror/autocomplete'
+import { acceptCompletion, currentCompletions } from '@codemirror/autocomplete'
 import { EditorView } from '@codemirror/view'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DocumentSummary } from '../api'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, type DocumentSummary } from '../api'
 import { MarkdownEditor } from './MarkdownEditor'
+
+const mocks = vi.hoisted(() => ({ findDocumentsByName: vi.fn() }))
+vi.mock('../api', async (original) => ({ ...(await original<object>()), api: mocks }))
 
 const firstDocument: DocumentSummary = {
   document_id: 'doc-1',
@@ -35,97 +38,109 @@ const firstDocument: DocumentSummary = {
   pdf_extraction_error: null,
   supersedes_document_id: null,
 }
+const secondDocument = { ...firstDocument, document_id: 'doc-2', title: 'Second', path: 'private/unique.md' }
 
-afterEach(cleanup)
+function openEditor(props: Partial<React.ComponentProps<typeof MarkdownEditor>> = {}) {
+  const result = render(<MarkdownEditor value="" onChange={() => undefined} {...props} />)
+  const view = EditorView.findFromDOM(result.container.querySelector<HTMLElement>('.cm-editor')!)!
+  view.focus()
+  return { ...result, view }
+}
+function type(view: EditorView, text: string) {
+  const pos = view.state.selection.main.head
+  view.dispatch({
+    changes: { from: pos, insert: text },
+    selection: { anchor: pos + text.length },
+    userEvent: 'input.type',
+  })
+}
+const labels = (view: EditorView) => currentCompletions(view.state).map((option) => option.label)
 
-describe('MarkdownEditor', () => {
-  it('renders markdown editor without error', () => {
-    const onChange = vi.fn()
-    const { container } = render(
-      <MarkdownEditor value="# Test" onChange={onChange} availableDocuments={[firstDocument]} />,
-    )
+beforeEach(() => mocks.findDocumentsByName.mockResolvedValue([]))
+afterEach(() => {
+  cleanup()
+  vi.resetAllMocks()
+})
 
-    expect(container.querySelector('.cm-editor')).not.toBeNull()
+describe('MarkdownEditor link completion', () => {
+  it('requests recent documents at [[, excludes the current document, and inserts the selected link', async () => {
+    mocks.findDocumentsByName.mockResolvedValue([firstDocument, secondDocument])
+    const { view } = openEditor({ currentDocumentId: firstDocument.document_id })
+    type(view, '[[')
+    await waitFor(() => expect(labels(view)).toEqual(['Second']))
+    expect(mocks.findDocumentsByName).toHaveBeenCalledWith('', 25, expect.any(AbortSignal))
+    await waitFor(() => expect(acceptCompletion(view)).toBe(true))
+    expect(view.state.doc.toString()).toContain('sangam://document/doc-2')
   })
 
-  it('asks for documents at [[ and suggests them once the list arrives', async () => {
-    const onLinkCompletionChange = vi.fn()
-    const editor = (documents?: DocumentSummary[]) => (
-      <MarkdownEditor
-        value=""
-        onChange={() => undefined}
-        availableDocuments={documents}
-        onLinkCompletionChange={onLinkCompletionChange}
-      />
-    )
-    const { container, rerender } = render(editor())
-    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
-    const type = (text: string) =>
-      view.dispatch({
-        changes: { from: view.state.doc.length, insert: text },
-        selection: { anchor: view.state.doc.length + text.length },
-        userEvent: 'input.type',
-      })
-    view.focus()
-    type('[[fir')
-    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(true))
-    expect(currentCompletions(view.state)).toEqual([])
-
-    rerender(editor([firstDocument]))
-    await waitFor(() =>
-      expect(currentCompletions(view.state).map((option) => option.label)).toEqual(['First Document']),
-    )
-
-    type(']] done')
-    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false))
+  it('matches paths from the full list cache without searching the server', async () => {
+    const { view } = openEditor({
+      availableDocuments: [firstDocument, secondDocument],
+      currentDocumentId: 'doc-1',
+    })
+    type(view, '[[unique')
+    await waitFor(() => expect(labels(view)).toEqual(['Second']))
+    expect(mocks.findDocumentsByName).not.toHaveBeenCalled()
   })
 
-  it('stops needing the list when completion is dismissed before it arrives', async () => {
-    const onLinkCompletionChange = vi.fn()
-    const editor = (documents?: DocumentSummary[]) => (
-      <MarkdownEditor
-        value=""
-        onChange={() => undefined}
-        availableDocuments={documents}
-        onLinkCompletionChange={onLinkCompletionChange}
-      />
-    )
-    const { container, rerender } = render(editor())
-    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
-    view.focus()
-    view.dispatch({ changes: { from: 0, insert: '[[' }, selection: { anchor: 2 }, userEvent: 'input.type' })
-    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(true))
+  it('cancels old searches and ignores an older response that arrives late', async () => {
+    let finishFirst: (documents: DocumentSummary[]) => void = () => undefined
+    mocks.findDocumentsByName.mockImplementation((name: string) => {
+      if (name === 'first')
+        return new Promise((resolve) => {
+          finishFirst = resolve
+        })
+      if (name === 'second') return Promise.resolve([secondDocument])
+      return Promise.resolve([])
+    })
+    const { view } = openEditor()
+    type(view, '[[first')
+    await waitFor(() => expect(mocks.findDocumentsByName.mock.lastCall?.[0]).toBe('first'))
+    const signal: AbortSignal = mocks.findDocumentsByName.mock.lastCall?.[2]
+    view.dispatch({
+      changes: { from: 2, to: 7, insert: 'second' },
+      selection: { anchor: 8 },
+      userEvent: 'input.type',
+    })
+    await waitFor(() => expect(signal.aborted).toBe(true))
+    await waitFor(() => expect(labels(view)).toEqual(['Second']))
+    await act(async () => finishFirst([firstDocument]))
+    expect(labels(view)).toEqual(['Second'])
+  })
 
+  it.each([
+    [new ApiError(0, 'offline', 'Offline', {}), 'offline'],
+    [new ApiError(500, 'server', 'Failed', {}), 'error'],
+  ])('reports loading and a failed name search', async (error, state) => {
+    const onLinkCompletionStateChange = vi.fn()
+    mocks.findDocumentsByName.mockRejectedValue(error)
+    const { view } = openEditor({ onLinkCompletionStateChange })
+    type(view, '[[missing')
+    await waitFor(() => expect(onLinkCompletionStateChange).toHaveBeenCalledWith('loading'))
+    await waitFor(() => expect(onLinkCompletionStateChange).toHaveBeenLastCalledWith(state))
+  })
+
+  it('aborts completion when Escape is pressed before the request finishes', async () => {
+    const onLinkCompletionStateChange = vi.fn()
+    mocks.findDocumentsByName.mockReturnValue(new Promise(() => undefined))
+    const { view } = openEditor({ onLinkCompletionStateChange })
+    type(view, '[[')
+    await waitFor(() => expect(mocks.findDocumentsByName).toHaveBeenCalled())
+    const signal: AbortSignal = mocks.findDocumentsByName.mock.lastCall?.[2]
     fireEvent.keyDown(view.contentDOM, { key: 'Escape' })
-    expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false)
-    rerender(editor([firstDocument]))
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    expect(currentCompletions(view.state)).toEqual([])
+    expect(signal.aborted).toBe(true)
+    expect(onLinkCompletionStateChange).toHaveBeenLastCalledWith('idle')
   })
 
-  it('stops needing the list when the cursor leaves the link', async () => {
-    const onLinkCompletionChange = vi.fn()
-    const { container } = render(
-      <MarkdownEditor value="" onChange={() => undefined} onLinkCompletionChange={onLinkCompletionChange} />,
-    )
-    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
-    view.focus()
-    view.dispatch({ changes: { from: 0, insert: '[[' }, selection: { anchor: 2 }, userEvent: 'input.type' })
-    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(true))
+  it('aborts completion when the cursor leaves the link or the editor loses focus', async () => {
+    const onLinkCompletionStateChange = vi.fn()
+    mocks.findDocumentsByName.mockReturnValue(new Promise(() => undefined))
+    const { view } = openEditor({ onLinkCompletionStateChange })
+    type(view, '[[')
+    await waitFor(() => expect(mocks.findDocumentsByName).toHaveBeenCalled())
+    const signal: AbortSignal = mocks.findDocumentsByName.mock.lastCall?.[2]
     view.dispatch({ selection: { anchor: 0 } })
-    expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false)
-  })
-
-  it('stops needing the list when the editor loses focus', async () => {
-    const onLinkCompletionChange = vi.fn()
-    const { container } = render(
-      <MarkdownEditor value="" onChange={() => undefined} onLinkCompletionChange={onLinkCompletionChange} />,
-    )
-    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
-    view.focus()
-    view.dispatch({ changes: { from: 0, insert: '[[' }, selection: { anchor: 2 }, userEvent: 'input.type' })
-    await waitFor(() => expect(onLinkCompletionChange).toHaveBeenLastCalledWith(true))
-    fireEvent.blur(view.contentDOM)
-    expect(onLinkCompletionChange).toHaveBeenLastCalledWith(false)
+    expect(signal.aborted).toBe(true)
+    expect(onLinkCompletionStateChange).toHaveBeenLastCalledWith('idle')
   })
 })

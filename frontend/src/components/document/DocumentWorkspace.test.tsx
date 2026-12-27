@@ -224,6 +224,17 @@ it('loads the document list and its options only while the link picker needs the
   expect(mocks.listDocuments).toHaveBeenCalledTimes(1)
 })
 
+it('starts loading the picker on pointer enter without rendering its options', async () => {
+  mocks.listDocuments.mockResolvedValue([documentAt('rev-2', '', { document_id: 'doc-2' })])
+  await openDocument()
+  const picker = screen.getByLabelText<HTMLSelectElement>('Link to a document')
+  fireEvent.pointerEnter(picker)
+  await waitFor(() => expect(mocks.listDocuments).toHaveBeenCalledOnce())
+  await waitFor(() => expect(picker.options.length).toBe(1))
+  fireEvent.focus(picker)
+  await waitFor(() => expect(picker.options.length).toBe(2))
+})
+
 it('loads the document list at once when the document cites a source, and flags a changed source', async () => {
   mocks.listDocuments.mockResolvedValue([documentAt('rev-9', '', { document_id: 'doc-2' })])
   await openDocument('A claim. [Source: Two](/documents/doc-2?revision=rev-1)')
