@@ -25,11 +25,15 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react'
-import { api } from '../api'
+import { api, ApiError, type DocumentSummary } from '../api'
 import { useDocumentSessions } from '../documentSessions'
 import { canSplitActiveGroup } from '../splitPolicy'
 import { findGroup, useWorkbench } from '../workbench'
 import { queryKeys } from '../queryKeys'
+import { StateMessage } from './ui/StateMessage'
+
+const DOCUMENT_RESULTS = 8
+const TYPING_PAUSE_MS = 100
 
 type Command = {
   id: string
@@ -57,10 +61,14 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const activeGroup = findGroup(workbench.root, workbench.activeGroupId)
   const activeDocumentId = activeGroup?.activeTabId
+  const actionsOnly = query.startsWith('>')
+  const normalizedQuery = (actionsOnly ? query.slice(1) : query).trim().toLowerCase()
+  const loadedDocuments = queryClient.getQueryData<DocumentSummary[]>(queryKeys.documents.all)
   const documents = useQuery({
-    queryKey: queryKeys.documents.all,
-    queryFn: api.listDocuments,
-    enabled: open,
+    queryKey: queryKeys.documents.names(normalizedQuery),
+    queryFn: ({ signal }) => findDocumentsAfterPause(normalizedQuery, signal),
+    enabled: open && !actionsOnly,
+    placeholderData: (previous) => loadedDocuments ?? previous,
   })
   const createKeyRef = useRef<string | null>(null)
   const { mutate: createNewDocument } = useMutation({
@@ -252,11 +260,9 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
     ],
     [activeDocumentId, createNewDocument, navigate, onFiles, onSearch, workbench],
   )
-  const actionsOnly = query.startsWith('>')
-  const normalizedQuery = (actionsOnly ? query.slice(1) : query).trim().toLowerCase()
-  const documentCommands = (documents.data ?? [])
+  const documentCommands = (actionsOnly ? [] : (documents.data ?? loadedDocuments ?? []))
     .filter((document) => `${document.title} ${document.path ?? ''}`.toLowerCase().includes(normalizedQuery))
-    .slice(0, 8)
+    .slice(0, DOCUMENT_RESULTS)
     .map<Command>((document) => ({
       id: `document.${document.document_id}`,
       label: document.title,
@@ -277,6 +283,11 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       `${command.label} ${command.keywords} ${command.id}`.toLowerCase().includes(normalizedQuery),
   )
   const results = actionsOnly ? actionCommands : [...documentCommands, ...actionCommands]
+  const searching = !actionsOnly && (documents.isPending || documents.isPlaceholderData)
+  const unreachable =
+    (searching && documents.isPaused) ||
+    (documents.error instanceof ApiError && documents.error.kind === 'offline')
+  const searchFailed = !actionsOnly && (unreachable || documents.isError)
   const effectiveSelectedIndex = Math.min(selectedIndex, Math.max(0, results.length - 1))
   const selectedCommand = results[effectiveSelectedIndex]
 
@@ -401,11 +412,32 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
               </button>
             </div>
           ))}
-          {results.length === 0 && <p>No matches.</p>}
+          {results.length === 0 && !searching && !searchFailed && <p>No matches.</p>}
         </div>
+        {searchFailed && (
+          <StateMessage
+            compact
+            kind={unreachable ? 'offline' : 'error'}
+            title={
+              unreachable
+                ? 'Sangam could not be reached. Some documents may be missing.'
+                : 'Documents could not be searched. Try again.'
+            }
+          />
+        )}
+        {searching && !searchFailed && documentCommands.length === 0 && (
+          <StateMessage compact kind="loading" title="Searching documents" />
+        )}
       </section>
     </dialog>
   )
+}
+
+/** Wait for a pause in typing, so that each key does not send a request. */
+async function findDocumentsAfterPause(name: string, signal: AbortSignal) {
+  if (name) await new Promise((resolve) => setTimeout(resolve, TYPING_PAUSE_MS))
+  signal.throwIfAborted()
+  return api.findDocumentsByName(name, DOCUMENT_RESULTS, signal)
 }
 
 function dispatchExplorerCommand(openFiles: () => void, eventName: string) {

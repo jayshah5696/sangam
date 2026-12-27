@@ -296,11 +296,11 @@ def test_plan_uses_folders_created_and_moved_earlier_without_a_full_load(
     assert paths == ["made/0.md", "renamed/1.md"]
 
 
-def test_preflight_judges_paths_by_the_index_not_by_files_on_disk(
+def test_preflight_refuses_unindexed_file_with_different_content(
     client: TestClient, preflight: Preflight
 ) -> None:
     document = create_document(client, title="Doc", path="in/doc.md", key="doc")
     root = client.app.state.services.workspace_access.documents.workspace.root
     (root / "in" / "stray.md").write_text("not indexed")
 
-    assert preflight(move_operation(document, "in/stray.md")) is None
+    assert refused(preflight(move_operation(document, "in/stray.md")), "workspace file")

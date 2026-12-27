@@ -5,6 +5,10 @@ All notable changes to Sangam are documented in this file. Releases follow
 
 ## [Unreleased]
 
+### Changed
+
+- Find documents in the command palette without first loading the whole document list. `GET /api/v1/documents` has a new `name` filter for this.
+
 ## [0.17.0] - 2026-12-25
 
 ### Added

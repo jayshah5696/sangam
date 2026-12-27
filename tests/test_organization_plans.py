@@ -157,6 +157,114 @@ def test_plan_preflight_rejects_stale_revision_before_any_write(client: TestClie
     )
 
 
+def test_plan_refuses_unindexed_destination_without_partial_moves(
+    client: TestClient, settings
+) -> None:
+    first = create_document(client, title="First", path="inbox/first.md", key="unsafe-first")
+    second = create_document(client, title="Second", path="inbox/second.md", key="unsafe-second")
+    target = settings.workspace_root / "occupied.md"
+    target.write_bytes(b"external bytes\x00")
+
+    response = client.post(
+        "/api/v1/organization/plans",
+        headers=headers("unsafe-plan"),
+        json={
+            "operations": [move_operation(first, "free.md"), move_operation(second, "occupied.md")]
+        },
+    )
+
+    assert response.status_code == 409
+    assert target.read_bytes() == b"external bytes\x00"
+    for document in (first, second):
+        assert (
+            client.get(f"/api/v1/documents/{document['document_id']}").json()["path"]
+            == document["path"]
+        )
+        assert (settings.workspace_root / str(document["path"])).exists()
+
+
+@pytest.mark.parametrize(
+    "kind", ["duplicate_document", "materialize_document", "restore_document", "create_folder"]
+)
+def test_plan_checks_each_foreign_destination_before_any_moves(
+    client: TestClient, settings, kind: str
+) -> None:
+    first = create_document(client, title="First", path="first.md", key="plan-first")
+    if kind == "materialize_document":
+        source = client.post(
+            "/api/v1/documents",
+            json={"title": "Draft", "content": "draft", "path": None},
+            headers=headers("plan-draft"),
+        ).json()
+    else:
+        source = create_document(client, title="Second", path="second.md", key="plan-second")
+    if kind == "restore_document":
+        response = client.request(
+            "DELETE",
+            f"/api/v1/documents/{source['document_id']}",
+            json={"expected_revision_id": source["current_revision_id"]},
+            headers=headers("plan-trash"),
+        )
+        assert response.status_code == 200
+        source = response.json()
+        target = "second.md"
+    else:
+        target = "occupied" if kind == "create_folder" else "occupied.md"
+    (settings.workspace_root / target).write_bytes(b"foreign")
+    if kind == "create_folder":
+        operation = {"kind": kind, "path": target, "category": None, "tag_ids": []}
+    else:
+        operation = {
+            "kind": kind,
+            "document_id": source["document_id"],
+            "expected_revision_id": source["current_revision_id"],
+        }
+        if kind == "restore_document":
+            operation["revision_id"] = source["current_revision_id"]
+        else:
+            operation["destination_path"] = target
+    response = client.post(
+        "/api/v1/organization/plans",
+        headers=headers("plan-target"),
+        json={"operations": [move_operation(first, "moved.md"), operation]},
+    )
+    assert response.status_code == 409, response.text
+    assert (settings.workspace_root / target).read_bytes() == b"foreign"
+    assert (settings.workspace_root / "first.md").read_text() == "# First"
+    assert not (settings.workspace_root / "moved.md").exists()
+
+
+def test_plan_refuses_foreign_folder_destination_before_any_moves(
+    client: TestClient, settings
+) -> None:
+    document = create_document(client, title="First", path="first.md", key="folder-preflight-doc")
+    folder = client.post(
+        "/api/v1/folders", json={"path": "source"}, headers=headers("folder-preflight-source")
+    ).json()
+    target = settings.workspace_root / "occupied"
+    target.write_bytes(b"foreign")
+    response = client.post(
+        "/api/v1/organization/plans",
+        headers=headers("folder-preflight-plan"),
+        json={
+            "operations": [
+                move_operation(document, "moved.md"),
+                {
+                    "kind": "move_folder",
+                    "folder_id": folder["folder_id"],
+                    "expected_source_path": "source",
+                    "expected_descendant_documents": 0,
+                    "destination_path": "occupied",
+                },
+            ]
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert target.read_bytes() == b"foreign"
+    assert (settings.workspace_root / "first.md").read_text() == "# First"
+    assert (settings.workspace_root / "source").is_dir()
+
+
 def test_plan_retry_recovers_commit_before_progress_record(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
