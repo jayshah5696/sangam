@@ -1,5 +1,6 @@
 import {
   autocompletion,
+  closeCompletion,
   startCompletion,
   type CompletionContext,
   type CompletionResult,
@@ -235,6 +236,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     const view = viewRef.current
     if (!availableDocuments || !view?.hasFocus || !linkCompletionActiveRef.current) return
     linkCompletionRequestRef.current?.abort()
+    closeCompletion(view)
+    view.dispatch({ selection: view.state.selection })
     const { from, head } = view.state.selection.main
     if (LINK_QUERY.test(view.state.sliceDoc(view.state.doc.lineAt(from).from, head))) startCompletion(view)
   }, [availableDocuments, currentDocumentId])

@@ -83,6 +83,34 @@ describe('MarkdownEditor link completion', () => {
     expect(mocks.findDocumentsByName).not.toHaveBeenCalled()
   })
 
+  it('cancels the typing pause for intermediate queries', async () => {
+    mocks.findDocumentsByName.mockResolvedValue([firstDocument])
+    const { view } = openEditor()
+    type(view, '[[f')
+    type(view, 'i')
+    type(view, 'r')
+    await waitFor(() => expect(labels(view)).toEqual(['First Document']))
+    expect(mocks.findDocumentsByName.mock.calls.map(([name]) => name)).toEqual(['fir'])
+  })
+
+  it('switches to a newly cached full list while a name search is pending', async () => {
+    mocks.findDocumentsByName.mockImplementation(
+      (_name: string, _limit: number, signal: AbortSignal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+        ),
+    )
+    const onChange = vi.fn()
+    const { view, rerender } = openEditor({ onChange })
+    type(view, '[[fir')
+    await waitFor(() => expect(mocks.findDocumentsByName).toHaveBeenCalled())
+    const signal: AbortSignal = mocks.findDocumentsByName.mock.lastCall?.[2]
+    expect(view.hasFocus).toBe(true)
+    rerender(<MarkdownEditor value="[[fir" onChange={onChange} availableDocuments={[firstDocument]} />)
+    expect(signal.aborted).toBe(true)
+    await waitFor(() => expect(labels(view)).toEqual(['First Document']))
+  })
+
   it('cancels old searches and ignores an older response that arrives late', async () => {
     let finishFirst: (documents: DocumentSummary[]) => void = () => undefined
     mocks.findDocumentsByName.mockImplementation((name: string) => {
@@ -132,14 +160,15 @@ describe('MarkdownEditor link completion', () => {
     expect(onLinkCompletionStateChange).toHaveBeenLastCalledWith('idle')
   })
 
-  it('aborts completion when the cursor leaves the link or the editor loses focus', async () => {
+  it.each(['cursor', 'blur'])('aborts completion on %s', async (event) => {
     const onLinkCompletionStateChange = vi.fn()
     mocks.findDocumentsByName.mockReturnValue(new Promise(() => undefined))
     const { view } = openEditor({ onLinkCompletionStateChange })
     type(view, '[[')
     await waitFor(() => expect(mocks.findDocumentsByName).toHaveBeenCalled())
     const signal: AbortSignal = mocks.findDocumentsByName.mock.lastCall?.[2]
-    view.dispatch({ selection: { anchor: 0 } })
+    if (event === 'cursor') view.dispatch({ selection: { anchor: 0 } })
+    else fireEvent.blur(view.contentDOM)
     expect(signal.aborted).toBe(true)
     expect(onLinkCompletionStateChange).toHaveBeenLastCalledWith('idle')
   })

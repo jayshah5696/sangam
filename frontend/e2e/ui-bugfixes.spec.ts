@@ -101,6 +101,38 @@ test('link completion loads on demand and matches document paths', async ({
   expect(new URLSearchParams(searches[0]).get('limit')).toBe('25')
 })
 
+test('link completion uses the full list if it arrives during a name search', async ({
+  page,
+  request,
+  seededWorkspace,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const title = `Cached target ${suffix}`
+  const response = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { title, content: '# Target', content_type: 'text/markdown' },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/v1/documents?*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('limit') === '25') await gate
+    await route.continue()
+  })
+  await page.locator('.cm-content').click()
+  await page.keyboard.type(` [[${title}`)
+  await expect(page.getByText('Searching documents', { exact: true })).toBeVisible()
+  await page.getByLabel('Link to a document').hover()
+  await expect(page.locator('.cm-tooltip-autocomplete li').filter({ hasText: title })).toBeVisible()
+  release()
+})
+
 test('link completion reports offline and server errors and recovers on typing', async ({
   page,
   seededWorkspace,
