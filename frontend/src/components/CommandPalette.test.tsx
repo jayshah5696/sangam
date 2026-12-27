@@ -69,6 +69,33 @@ describe('CommandPalette documents', () => {
     await waitFor(() => expect(signal.aborted).toBe(true))
   })
 
+  it('keeps the latest results when an older response arrives later', async () => {
+    let finishFirst: (value: ReturnType<typeof document>[]) => void = () => undefined
+    mocks.findDocumentsByName.mockImplementation((name: string) => {
+      if (name === 'first') return new Promise((resolve) => (finishFirst = resolve))
+      if (name === 'second') return Promise.resolve([document('Second note')])
+      return Promise.resolve([])
+    })
+    const input = openPalette()
+    type(input, 'first')
+    await waitFor(() => expect(mocks.findDocumentsByName.mock.lastCall?.[0]).toBe('first'))
+    type(input, 'second')
+    expect(await screen.findByText('Second note')).toBeTruthy()
+    finishFirst([document('First note')])
+    await waitFor(() => expect(screen.getByText('Second note')).toBeTruthy())
+    expect(screen.queryByText('First note')).toBeNull()
+  })
+
+  it('shows the server ordered documents on an empty query', async () => {
+    mocks.findDocumentsByName.mockResolvedValue([document('Recent note'), document('Older note')])
+    openPalette()
+    await screen.findByText('Recent note')
+    const labels = screen.getAllByRole('option').map((option) => option.textContent)
+    expect(labels.findIndex((label) => label?.includes('Recent note'))).toBeLessThan(
+      labels.findIndex((label) => label?.includes('Older note')),
+    )
+  })
+
   it.each([
     [new ApiError(0, 'offline', 'Sangam could not be reached.', {}), /could not be reached/],
     [new ApiError(500, 'server', 'Failed', {}), /could not be searched/],
