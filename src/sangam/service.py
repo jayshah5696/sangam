@@ -19,6 +19,7 @@ from sangam.authorization import add_document_path_filter
 from sangam.db import Database, utc_now
 from sangam.errors import (
     ConflictError,
+    InvalidPathError,
     MaterializationError,
     NotFoundError,
     ValidationError,
@@ -101,11 +102,17 @@ def _decode_revision_cursor(cursor: str, document_id: str) -> tuple[str, str]:
 
 
 @dataclass(frozen=True)
+class StalePath:
+    path: str
+    expected_hash: str | None
+
+
+@dataclass(frozen=True)
 class Written:
     """The revision one write committed, and workspace files it left stale."""
 
     revision_id: str
-    stale_paths: tuple[str, ...] = ()
+    stale_paths: tuple[StalePath, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -682,10 +689,23 @@ class DocumentService:
             return f"Destination path conflicts with a folder: {path}"
         return None
 
-    def _claim_path(self, connection: sqlite3.Connection, path: str, *, document_id: str) -> None:
+    def _check_workspace_target(self, path: str, content_hash: str) -> None:
+        """Allow an existing file only when it already has the intended bytes."""
+        if self.workspace.is_document_file(path):
+            if self.workspace.binary_hash(path) != content_hash:
+                raise ConflictError(
+                    f"A different workspace file already exists at that path: {path}"
+                )
+        elif self.workspace.folder_path_exists(path):
+            raise ConflictError(f"A workspace folder already exists at that path: {path}")
+
+    def _claim_path(
+        self, connection: sqlite3.Connection, path: str, *, document_id: str, content_hash: str
+    ) -> None:
         """Reserve a text document's path in its committing transaction."""
         if obstruction := self.path_obstruction(connection, path, document_id=document_id):
             raise ValidationError(obstruction)
+        self._check_workspace_target(path, content_hash)
         self.organization.ensure_document_folder_hierarchy(connection, path)
 
     @staticmethod
@@ -820,7 +840,9 @@ class DocumentService:
             content_hash = _content_hash(content)
             size_bytes = len(content.encode("utf-8"))
             if normalized_path:
-                self._claim_path(connection, normalized_path, document_id=document_id)
+                self._claim_path(
+                    connection, normalized_path, document_id=document_id, content_hash=content_hash
+                )
             connection.execute(
                 """
                 INSERT INTO documents(
@@ -910,7 +932,7 @@ class DocumentService:
                     )
             if file_step is not None:
                 file_step.apply()
-        stale_paths: tuple[str, ...] = ()
+        stale_paths: tuple[StalePath, ...] = ()
         try:
             with self.database.transaction() as connection:
                 self.actors.require_known(connection, actor_id)
@@ -935,6 +957,21 @@ class DocumentService:
                     )
                 else:
                     document_id, revision_id = replayed
+                    if operation == "delete":
+                        old = connection.execute(
+                            """
+                            SELECT d.path, parent.content_hash FROM documents d
+                            JOIN revisions deleted_revision
+                                ON deleted_revision.revision_id = d.current_revision_id
+                            JOIN revisions parent
+                                ON parent.revision_id = deleted_revision.parent_revision_id
+                            WHERE d.document_id = ? AND d.current_revision_id = ?
+                                AND d.deleted = 1 AND d.content_type != 'application/pdf'
+                            """,
+                            (document_id, revision_id),
+                        ).fetchone()
+                        if old and old["path"]:
+                            stale_paths = (StalePath(old["path"], old["content_hash"]),)
                 path_row = connection.execute(
                     "SELECT path FROM documents WHERE document_id = ?", (document_id,)
                 ).fetchone()
@@ -956,11 +993,19 @@ class DocumentService:
                 raise ValidationError("A document already uses that path") from error
             raise
         self._finish_if_current(document_id, revision_id)
-        for stale_path in stale_paths:
-            self.workspace.delete_document(stale_path)
         result = self.get_document(document_id, include_deleted=True)
-        if result.deleted and result.path and result.content_type != "application/pdf":
-            self.workspace.delete_document(result.path)
+        for stale_path in stale_paths:
+            if stale_path.expected_hash is not None:
+                try:
+                    disk_hash = self.workspace.binary_hash(stale_path.path)
+                except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                    continue
+                if disk_hash != stale_path.expected_hash:
+                    continue
+            if result.path and not result.deleted:
+                self.workspace.discard_moved_document(stale_path.path, result.path)
+            else:
+                self.workspace.delete_document(stale_path.path)
         return result
 
     @_serialize_document
@@ -1003,7 +1048,12 @@ class DocumentService:
                     state = "pending"
                     file_hash = current.file_hash if current.path == next_path else None
                 if next_path and (current.path != next_path or current.deleted):
-                    self._claim_path(connection, next_path, document_id=document_id)
+                    self._claim_path(
+                        connection,
+                        next_path,
+                        document_id=document_id,
+                        content_hash=_content_hash(next_content),
+                    )
                 elif next_path:
                     self.organization.ensure_document_folder_hierarchy(connection, next_path)
                 revision_id = self._insert_revision(
@@ -1039,8 +1089,13 @@ class DocumentService:
                     self._close_conflicts(connection, document_id)
                 if next_deleted:
                     self._revoke_reader_tokens(connection, document_id)
-                moved_from = current.path if current.path and current.path != next_path else None
-                return Written(revision_id, (moved_from,) if moved_from else ())
+                stale_path = None
+                if current.path and (next_deleted or current.path != next_path):
+                    stale_path = StalePath(
+                        current.path,
+                        None if current.file_hash is not None else current.content_hash,
+                    )
+                return Written(revision_id, (stale_path,) if stale_path else ())
 
             return self._commit(
                 document_id=document_id,
@@ -1814,7 +1869,7 @@ class DocumentService:
                 prepare=prepare,
             )
 
-    def _finish_materialization(self, document: Document) -> None:
+    def _finish_materialization(self, document: Document, *, overwrite: bool = False) -> None:
         if document.deleted or not document.path:
             return
         with (
@@ -1824,7 +1879,7 @@ class DocumentService:
             with self.database.connection() as connection:
                 latest = connection.execute(
                     """
-                    SELECT current_revision_id, materialization_state, path, deleted
+                    SELECT current_revision_id, materialization_state, path, deleted, file_hash
                     FROM documents WHERE document_id = ?
                     """,
                     (document.document_id,),
@@ -1837,7 +1892,18 @@ class DocumentService:
             ):
                 return
             try:
-                file_hash = self.workspace.write_atomic(document.path, document.content)
+                if overwrite or latest["file_hash"] is not None:
+                    file_hash = self.workspace.write_atomic(document.path, document.content)
+                else:
+                    try:
+                        file_hash = self.workspace.write_atomic_bytes(
+                            document.path, document.content.encode("utf-8"), overwrite=False
+                        )
+                    except InvalidPathError:
+                        self._check_workspace_target(document.path, document.content_hash)
+                        if not self.workspace.is_document_file(document.path):
+                            raise
+                        file_hash = document.content_hash
             except Exception as error:
                 raise MaterializationError(
                     "The revision was committed, but its workspace file is still pending",
@@ -1864,7 +1930,7 @@ class DocumentService:
                         path=document.path,
                     )
 
-    def rematerialize_document(self, document_id: str) -> Document:
+    def rematerialize_document(self, document_id: str, *, overwrite: bool = False) -> Document:
         """Rewrite a materialized document from the canonical database head."""
         with self.mutations.document(document_id):
             document = self.get_document(document_id)
@@ -1872,7 +1938,7 @@ class DocumentService:
                 raise ValidationError(
                     "Missing PDF bytes must be restored from backup; they are not stored in SQLite"
                 )
-            self._finish_materialization(document)
+            self._finish_materialization(document, overwrite=overwrite)
             return self.get_document(document_id)
 
     def _require_text_document(self, document_id: str, message: str) -> Document:

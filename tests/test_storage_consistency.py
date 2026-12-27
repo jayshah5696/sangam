@@ -246,17 +246,17 @@ def test_move_finishes_before_stale_update_and_backup(
     created = _create_text(client, path="move-race/before.md")
     service: DocumentService = client.app.state.services.documents
     manager = client.app.state.services.backups.manager
-    original_write = service.workspace.write_atomic
+    original_write = service.workspace.write_atomic_bytes
     move_writing = threading.Event()
     release_move = threading.Event()
     backup_waiting = threading.Event()
     original_backup = manager.mutations.backup
 
-    def paused_write(path: str, content: str) -> str:
+    def paused_write(path: str, content: bytes, *, overwrite: bool = False) -> str:
         if path == "move-race/after.md":
             move_writing.set()
             assert release_move.wait(timeout=10)
-        return original_write(path, content)
+        return original_write(path, content, overwrite=overwrite)
 
     @contextmanager
     def observed_backup():
@@ -264,7 +264,7 @@ def test_move_finishes_before_stale_update_and_backup(
         with original_backup():
             yield
 
-    monkeypatch.setattr(service.workspace, "write_atomic", paused_write)
+    monkeypatch.setattr(service.workspace, "write_atomic_bytes", paused_write)
     monkeypatch.setattr(manager.mutations, "backup", observed_backup)
     with ThreadPoolExecutor(max_workers=3) as executor:
         move = executor.submit(
@@ -368,17 +368,17 @@ def test_create_pipeline_blocks_an_update_until_materialization_finishes(
     client: TestClient, settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service: DocumentService = client.app.state.services.documents
-    original_write = service.workspace.write_atomic
+    original_write = service.workspace.write_atomic_bytes
     create_write_started = threading.Event()
     release_create_write = threading.Event()
 
-    def delayed_write(path: str, content: str) -> str:
-        if content == "created":
+    def delayed_write(path: str, content: bytes, *, overwrite: bool = False) -> str:
+        if content == b"created":
             create_write_started.set()
             assert release_create_write.wait(timeout=5)
-        return original_write(path, content)
+        return original_write(path, content, overwrite=overwrite)
 
-    monkeypatch.setattr(service.workspace, "write_atomic", delayed_write)
+    monkeypatch.setattr(service.workspace, "write_atomic_bytes", delayed_write)
     with ThreadPoolExecutor(max_workers=2) as executor:
         create_future = executor.submit(
             client.post,
@@ -420,19 +420,19 @@ def test_restore_and_move_pipelines_block_followup_updates(
         headers=headers(f"middle-{operation}"),
     ).json()
     service: DocumentService = client.app.state.services.documents
-    original_write = service.workspace.write_atomic
+    original_write = service.workspace.write_atomic_bytes
     pipeline_write_started = threading.Event()
     release_pipeline_write = threading.Event()
 
-    def delayed_write(path: str, content: str) -> str:
-        if (operation == "restore" and content == "base") or (
+    def delayed_write(path: str, content: bytes, *, overwrite: bool = False) -> str:
+        if (operation == "restore" and content == b"base") or (
             operation == "move" and path == "pipeline-moved.md"
         ):
             pipeline_write_started.set()
             assert release_pipeline_write.wait(timeout=5)
-        return original_write(path, content)
+        return original_write(path, content, overwrite=overwrite)
 
-    monkeypatch.setattr(service.workspace, "write_atomic", delayed_write)
+    monkeypatch.setattr(service.workspace, "write_atomic_bytes", delayed_write)
     with ThreadPoolExecutor(max_workers=2) as executor:
         if operation == "restore":
             pipeline_future = executor.submit(
