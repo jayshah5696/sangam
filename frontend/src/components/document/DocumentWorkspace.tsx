@@ -689,6 +689,17 @@ export function DocumentWorkspace({
           <SelectableHtmlText content={settledContent} />
         )}
       </div>
+      {documentsQuery.isError && !documentsQuery.data && (
+        <StateMessage
+          compact
+          kind="error"
+          title="Documents could not be loaded"
+          action={<button onClick={() => void documentsQuery.refetch()}>Try again</button>}
+        />
+      )}
+      {linkCompletionActive && documentsQuery.isFetching && !documentsQuery.data && (
+        <StateMessage compact kind="loading" title="Loading documents" />
+      )}
       {document.content_type !== 'application/pdf' && mode !== 'preview' && (
         <div className="editor-tools">
           <label>

@@ -230,3 +230,13 @@ it('loads the document list at once when the document cites a source, and flags 
   await screen.findByText(/changed|updated/i)
   expect(mocks.listDocuments).toHaveBeenCalledTimes(1)
 })
+
+it('reports a failed list request and lets the user retry', async () => {
+  mocks.listDocuments.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce([])
+  await openDocument()
+  fireEvent.focus(screen.getByLabelText('Link to a document'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Documents could not be loaded')
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(mocks.listDocuments).toHaveBeenCalledTimes(2)
+})
