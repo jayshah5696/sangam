@@ -70,6 +70,25 @@ test('PDF reader uses one research inspector without starving the page', async (
   }
 })
 
+test('PDF research document picker opens a selected draft beside the PDF', async ({
+  page,
+  request,
+  seededWorkspace,
+}) => {
+  test.skip(page.viewportSize()?.width !== 1440, 'side-by-side picker uses desktop only')
+  const document = await importSamplePdf(request)
+  await page.goto(`/documents/${document.document_id}`)
+  await page.getByRole('button', { name: 'Open document inspector' }).click()
+  await page.getByRole('tab', { name: 'research' }).click()
+  const research = page.getByRole('region', { name: 'PDF research' })
+  const picker = research.getByRole('combobox', { name: 'Document', exact: true })
+  await expect(picker.locator(`option[value="${seededWorkspace.documentId}"]`)).toHaveCount(1)
+  await picker.selectOption(seededWorkspace.documentId)
+  await research.getByRole('button', { name: 'Open side by side' }).click()
+  await expect(page).toHaveURL(new RegExp(`/documents/${seededWorkspace.documentId}`))
+  await expect(page.getByRole('heading', { name: seededWorkspace.documentTitle })).toBeVisible()
+})
+
 test('PDF highlights and long quotes use the research inspector hierarchy', async ({ page, request }) => {
   test.skip(page.viewportSize()?.width !== 1440, 'desktop project only')
   const document = await importSamplePdf(request)
