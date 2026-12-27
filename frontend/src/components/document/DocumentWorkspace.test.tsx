@@ -14,11 +14,12 @@ const mocks = vi.hoisted(() => ({
   moveDocument: vi.fn(),
   attachDocumentAsset: vi.fn(),
   insertText: vi.fn(),
+  listDocuments: vi.fn(),
 }))
 
 vi.mock('../../api', async (original) => ({
   ...(await original<typeof import('../../api')>()),
-  api: { ...mocks, listDocuments: async () => [], documentAssetUrl: () => '' },
+  api: { ...mocks, documentAssetUrl: () => '' },
 }))
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => () => Promise.resolve(),
@@ -103,6 +104,7 @@ const storage: DraftStorage = {
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.insertText.mockReturnValue(true)
+  mocks.listDocuments.mockResolvedValue([])
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined }))
 })
 afterEach(() => {
@@ -110,12 +112,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function openDocument() {
+async function openDocument(content = 'Original') {
   const view = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <DocumentSessionsProvider storage={storage}>
         <DocumentWorkspace
-          initialDocument={documentAt('rev-1', 'Original')}
+          initialDocument={documentAt('rev-1', content)}
           canCloseGroup={false}
           onSplit={() => undefined}
           onCloseGroup={() => undefined}
@@ -196,4 +198,56 @@ it('says so when an uploaded image could not be inserted', async () => {
   chooseImages(1)
   expect(await screen.findByText(/editor closed before it could be inserted/)).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Image' })).toHaveProperty('disabled', false)
+})
+
+it('loads the document list and its options only while the link picker needs them', async () => {
+  mocks.listDocuments.mockResolvedValue([
+    documentAt('rev-1', 'Original'),
+    documentAt('rev-2', '', { document_id: 'doc-2', path: 'notes/two.md' }),
+    documentAt('rev-3', '', { document_id: 'doc-3', path: 'notes/three.md' }),
+  ])
+  await openDocument()
+  const picker = screen.getByLabelText<HTMLSelectElement>('Link to a document')
+  const labels = () => [...picker.options].map((option) => option.label)
+  expect(mocks.listDocuments).not.toHaveBeenCalled()
+
+  fireEvent.focus(picker)
+  expect(labels()).toEqual(['Choose a document…', 'Loading documents…'])
+  await waitFor(() => expect(labels()).toEqual(['Choose a document…', 'notes/two.md', 'notes/three.md']))
+
+  fireEvent.change(picker, { target: { value: 'doc-3' } })
+  fireEvent.blur(picker)
+  expect(labels()).toEqual(['Choose a document…', 'notes/three.md'])
+  expect(picker.value).toBe('doc-3')
+  fireEvent.click(screen.getByRole('button', { name: 'Insert link' }))
+  expect(mocks.insertText).toHaveBeenCalledWith(expect.stringContaining('doc-3'))
+  expect(mocks.listDocuments).toHaveBeenCalledTimes(1)
+})
+
+it('starts loading the picker on pointer enter without rendering its options', async () => {
+  mocks.listDocuments.mockResolvedValue([documentAt('rev-2', '', { document_id: 'doc-2' })])
+  await openDocument()
+  const picker = screen.getByLabelText<HTMLSelectElement>('Link to a document')
+  fireEvent.pointerEnter(picker)
+  await waitFor(() => expect(mocks.listDocuments).toHaveBeenCalledOnce())
+  await waitFor(() => expect(picker.options.length).toBe(1))
+  fireEvent.focus(picker)
+  await waitFor(() => expect(picker.options.length).toBe(2))
+})
+
+it('loads the document list at once when the document cites a source, and flags a changed source', async () => {
+  mocks.listDocuments.mockResolvedValue([documentAt('rev-9', '', { document_id: 'doc-2' })])
+  await openDocument('A claim. [Source: Two](/documents/doc-2?revision=rev-1)')
+  await screen.findByText(/changed|updated/i)
+  expect(mocks.listDocuments).toHaveBeenCalledTimes(1)
+})
+
+it('reports a failed list request and lets the user retry', async () => {
+  mocks.listDocuments.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce([])
+  await openDocument()
+  fireEvent.focus(screen.getByLabelText('Link to a document'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Documents could not be loaded')
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(mocks.listDocuments).toHaveBeenCalledTimes(2)
 })

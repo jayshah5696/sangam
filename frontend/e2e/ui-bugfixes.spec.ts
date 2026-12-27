@@ -57,6 +57,163 @@ async function expectNoHorizontalOverflow(page: Page) {
   ).toBeLessThanOrEqual(1)
 }
 
+test('link completion loads on demand and matches document paths', async ({
+  page,
+  request,
+  seededWorkspace,
+}, testInfo) => {
+  const suffix = randomUUID().slice(0, 8)
+  const targetTitle = `Completion target ${suffix}`
+  const targetPath = `e2e/pathonly-${suffix}.md`
+  const response = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { title: targetTitle, path: targetPath, content: '# Target', content_type: 'text/markdown' },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const target = documentIdentity.parse(await response.json())
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const searches: string[] = []
+  await page.route('**/api/v1/documents?*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('name')?.includes(`pathonly-${suffix}`)) {
+      searches.push(url.search)
+      await gate
+    }
+    await route.continue()
+  })
+  const editor = page.locator('.cm-content')
+  await editor.click()
+  await page.keyboard.type(` [[pathonly-${suffix}`)
+  await expect(page.getByText('Searching documents', { exact: true })).toBeVisible()
+  release()
+  const suggestion = page.locator('.cm-tooltip-autocomplete li').filter({ hasText: targetTitle })
+  await expect(suggestion).toBeVisible()
+  if (testInfo.project.use.hasTouch) await suggestion.click()
+  else {
+    await page.waitForTimeout(150)
+    await page.keyboard.press('Enter')
+  }
+  await expect(editor).toContainText(`sangam://document/${target.document_id}`)
+  expect(searches).toHaveLength(1)
+  expect(new URLSearchParams(searches[0]).get('limit')).toBe('25')
+})
+
+test('empty link completion shows recent documents without loading the full list', async ({
+  page,
+  request,
+  seededWorkspace,
+}) => {
+  const title = `Recent link target ${randomUUID().slice(0, 8)}`
+  const response = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { title, content: '# Target', content_type: 'text/markdown' },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+  const requests: string[] = []
+  page.on('request', (entry) => {
+    const url = new URL(entry.url())
+    if (url.pathname === '/api/v1/documents') requests.push(url.search)
+  })
+  await page.locator('.cm-content').click()
+  await page.keyboard.type(' [[')
+  await expect(page.locator('.cm-tooltip-autocomplete li').filter({ hasText: title })).toBeVisible()
+  expect(requests).toEqual(['?limit=25'])
+})
+
+test('link completion uses the full list if it arrives during a name search', async ({
+  page,
+  request,
+  seededWorkspace,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const title = `Cached target ${suffix}`
+  const response = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { title, content: '# Target', content_type: 'text/markdown' },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/v1/documents?*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('limit') === '25') await gate
+    await route.continue()
+  })
+  await page.locator('.cm-content').click()
+  await page.keyboard.type(` [[${title}`)
+  await expect(page.getByText('Searching documents', { exact: true })).toBeVisible()
+  await page.getByLabel('Link to a document').hover()
+  await expect(page.locator('.cm-tooltip-autocomplete li').filter({ hasText: title })).toBeVisible()
+  release()
+})
+
+test('link completion reports offline and server errors and recovers on typing', async ({
+  page,
+  seededWorkspace,
+}) => {
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+  let mode: 'offline' | 'error' | 'online' = 'offline'
+  await page.route('**/api/v1/documents?*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('limit') !== '25') return route.continue()
+    if (mode === 'offline') await route.abort('internetdisconnected')
+    else if (mode === 'error') await route.fulfill({ status: 503, body: 'unavailable' })
+    else await route.continue()
+  })
+  await page.locator('.cm-content').click()
+  await page.keyboard.type(' [[no-such-document')
+  await expect(page.getByText('Sangam could not be reached. Type to try again.')).toBeVisible()
+  mode = 'error'
+  await page.keyboard.type('x')
+  await expect(page.getByText('Documents could not be searched. Type to try again.')).toBeVisible()
+  mode = 'online'
+  await page.keyboard.type('y')
+  await expect(page.getByText('Documents could not be searched. Type to try again.')).toHaveCount(0)
+  await expect(page.getByText('Searching documents', { exact: true })).toHaveCount(0)
+})
+
+test('link picker reports a failed document list and retries', async ({ page, request, seededWorkspace }) => {
+  const title = `Retry target ${randomUUID().slice(0, 8)}`
+  const response = await request.post('/api/v1/documents', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { title, content: '# Target', content_type: 'text/markdown' },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.goto(`/documents/${seededWorkspace.documentId}`)
+  await page.getByRole('radio', { name: 'Edit', exact: true }).click()
+  await page.waitForLoadState('networkidle')
+  let fail = true
+  await page.route('**/api/v1/documents?*', async (route) => {
+    if (fail) await route.fulfill({ status: 503, body: 'offline' })
+    else await route.continue()
+  })
+  const picker = page.getByLabel('Link to a document')
+  await picker.focus()
+  await expect(page.getByRole('alert').filter({ hasText: 'Documents could not be loaded' })).toBeVisible()
+  fail = false
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Documents could not be loaded' })).toHaveCount(0)
+  await picker.focus()
+  await expect(picker.locator('option', { hasText: title })).toHaveCount(1)
+})
+
 test('composing Enter keeps document titles in the editor', async ({ page, seededWorkspace, request }) => {
   const url = `/documents/${seededWorkspace.documentId}`
   await page.goto(url)

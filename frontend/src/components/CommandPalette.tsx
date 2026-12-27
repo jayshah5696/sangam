@@ -31,9 +31,9 @@ import { canSplitActiveGroup } from '../splitPolicy'
 import { findGroup, useWorkbench } from '../workbench'
 import { queryKeys } from '../queryKeys'
 import { StateMessage } from './ui/StateMessage'
+import { findDocumentsAfterPause } from '../documentNameSearch'
 
 const DOCUMENT_RESULTS = 8
-const TYPING_PAUSE_MS = 100
 
 type Command = {
   id: string
@@ -66,7 +66,7 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
   const loadedDocuments = queryClient.getQueryData<DocumentSummary[]>(queryKeys.documents.all)
   const documents = useQuery({
     queryKey: queryKeys.documents.names(normalizedQuery),
-    queryFn: ({ signal }) => findDocumentsAfterPause(normalizedQuery, signal),
+    queryFn: ({ signal }) => findDocumentsAfterPause(normalizedQuery, DOCUMENT_RESULTS, signal),
     enabled: open && !actionsOnly,
     placeholderData: (previous) => loadedDocuments ?? previous,
   })
@@ -431,13 +431,6 @@ export function CommandPalette({ onFiles, onSearch }: { onFiles: () => void; onS
       </section>
     </dialog>
   )
-}
-
-/** Wait for a pause in typing, so that each key does not send a request. */
-async function findDocumentsAfterPause(name: string, signal: AbortSignal) {
-  if (name) await new Promise((resolve) => setTimeout(resolve, TYPING_PAUSE_MS))
-  signal.throwIfAborted()
-  return api.findDocumentsByName(name, DOCUMENT_RESULTS, signal)
 }
 
 function dispatchExplorerCommand(openFiles: () => void, eventName: string) {

@@ -54,7 +54,7 @@ import { canSplitActiveGroup } from '../../splitPolicy'
 import { initialDocumentMode, saveLabel } from '../../documentWorkspaceState'
 import { DocumentLocationControl } from './DocumentLocationControl'
 import { ActionDialog } from '../ActionMenu'
-import type { MarkdownEditorHandle } from '../MarkdownEditor'
+import type { LinkCompletionState, MarkdownEditorHandle } from '../MarkdownEditor'
 import { PublicationStatusBadge } from './PublicationStatusBadge'
 import { ConflictRecoveryNotice } from './ConflictRecoveryNotice'
 import { DraftRecoveryNotice, offlineRecoveryMessage } from './DraftRecoveryNotice'
@@ -106,28 +106,45 @@ export function DocumentWorkspace({
   const mode = session.mode
   const selection = session.selection
   const settledContent = useSettledContent(content)
+  const { evidence, replaceEvidenceRevision } = useWorkspaceEvidence()
+  const [linkTarget, setLinkTarget] = useState('')
+  const [linkPickerActive, setLinkPickerActive] = useState(false)
+  const [linkPickerHovered, setLinkPickerHovered] = useState(false)
+  const [linkCompletionState, setLinkCompletionState] = useState<LinkCompletionState>('idle')
+  const draftCitations = useMemo(
+    () =>
+      document.content_type === 'application/pdf' ? [] : extractDraftCitations(settledContent, documentId),
+    [document.content_type, documentId, settledContent],
+  )
+  const citesSources =
+    document.content_type !== 'application/pdf' &&
+    (draftCitations.length > 0 || evidence.some((item) => item.claimTarget?.documentId === documentId))
   const documentsQuery = useQuery({
     queryKey: queryKeys.documents.all,
     queryFn: api.listDocuments,
     staleTime: 60_000,
+    enabled: linkPickerActive || linkPickerHovered || citesSources,
   })
   const linkOptions = useMemo(
     () =>
       documentsQuery.data
-        ?.filter((candidate) => candidate.document_id !== documentId)
+        ?.filter(
+          (candidate) =>
+            candidate.document_id !== documentId &&
+            (linkPickerActive || candidate.document_id === linkTarget),
+        )
         .map((candidate) => (
           <option key={candidate.document_id} value={candidate.document_id}>
             {candidate.path ?? candidate.title}
           </option>
         )),
-    [documentsQuery.data, documentId],
+    [documentsQuery.data, documentId, linkPickerActive, linkTarget],
   )
   const htmlJavascript = useQuery({
     queryKey: queryKeys.htmlJavascriptSettings.root,
     queryFn: api.getHtmlJavascriptSettings,
     enabled: document.content_type === 'text/html',
   })
-  const [linkTarget, setLinkTarget] = useState('')
   const [imageUpload, setImageUpload] = useState<{ pending: number; error: string | null }>({
     pending: 0,
     error: null,
@@ -290,12 +307,10 @@ export function DocumentWorkspace({
     return () => window.removeEventListener('beforeunload', warn)
   }, [content, document.content])
 
-  const { evidence, replaceEvidenceRevision } = useWorkspaceEvidence()
   const [recheckComparisonItem, setRecheckComparisonItem] = useState<SourceComparisonTarget | null>(null)
 
   const staleDraftCitations = useMemo(() => {
     if (document.content_type === 'application/pdf') return []
-    const allCitations = extractDraftCitations(settledContent, documentId)
     const docs = documentsQuery.data ?? []
 
     const staleList: Array<{
@@ -304,7 +319,7 @@ export function DocumentWorkspace({
       matchingEvidence?: (typeof evidence)[number]
     }> = []
 
-    for (const cite of allCitations) {
+    for (const cite of draftCitations) {
       const sourceDoc = docs.find((d) => d.document_id === cite.sourceDocumentId)
       if (!sourceDoc) continue
       const change = checkSourceChanged(sourceDoc, cite.pinnedRevisionId)
@@ -348,7 +363,7 @@ export function DocumentWorkspace({
     }
 
     return staleList
-  }, [settledContent, document.content_type, documentId, documentsQuery.data, evidence])
+  }, [draftCitations, document.content_type, documentId, documentsQuery.data, evidence])
 
   const handleUpdateDraftCitationRevision = async (newRevisionId: string, newContent: string) => {
     if (!recheckComparisonItem) return
@@ -632,6 +647,7 @@ export function DocumentWorkspace({
               value={content}
               contentType={document.content_type}
               availableDocuments={documentsQuery.data}
+              onLinkCompletionStateChange={setLinkCompletionState}
               currentDocumentId={documentId}
               onChange={handleEditorChange}
               onSelectionChange={(nextSelection) =>
@@ -674,6 +690,23 @@ export function DocumentWorkspace({
           <SelectableHtmlText content={settledContent} />
         )}
       </div>
+      {documentsQuery.isError && !documentsQuery.data && (
+        <StateMessage
+          compact
+          kind="error"
+          title="Documents could not be loaded"
+          action={<button onClick={() => void documentsQuery.refetch()}>Try again</button>}
+        />
+      )}
+      {linkCompletionState === 'loading' && (
+        <StateMessage compact kind="loading" title="Searching documents" />
+      )}
+      {linkCompletionState === 'offline' && (
+        <StateMessage compact kind="offline" title="Sangam could not be reached. Type to try again." />
+      )}
+      {linkCompletionState === 'error' && (
+        <StateMessage compact kind="error" title="Documents could not be searched. Type to try again." />
+      )}
       {document.content_type !== 'application/pdf' && mode !== 'preview' && (
         <div className="editor-tools">
           <label>
@@ -681,10 +714,20 @@ export function DocumentWorkspace({
             <select
               aria-label="Link to a document"
               value={linkTarget}
+              onPointerEnter={() => setLinkPickerHovered(true)}
+              onPointerLeave={() => setLinkPickerHovered(false)}
+              onPointerDown={() => setLinkPickerActive(true)}
+              onFocus={() => setLinkPickerActive(true)}
+              onBlur={() => setLinkPickerActive(false)}
               onChange={(event) => setLinkTarget(event.target.value)}
             >
               <option value="">Choose a document…</option>
               {linkOptions}
+              {linkPickerActive && !documentsQuery.data && (
+                <option disabled>
+                  {documentsQuery.isError ? 'Documents could not be loaded' : 'Loading documents…'}
+                </option>
+              )}
             </select>
           </label>
           <button type="button" disabled={!linkTarget} onClick={insertLink}>
