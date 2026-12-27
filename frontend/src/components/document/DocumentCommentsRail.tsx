@@ -5,6 +5,7 @@ import { announceCitationNavigation, type TextLocator } from '../../citationNavi
 import { remapEvidencePassage } from '../../evidenceCitation'
 import { StateMessage } from '../ui/StateMessage'
 import { queryKeys } from '../../queryKeys'
+import { useSettledContent } from '../../useSettledContent'
 import { activateTabFromKeyboard } from '../tabKeyboard'
 
 type CommentFilter = 'open' | 'resolved' | 'all'
@@ -112,6 +113,10 @@ export function DocumentCommentsRail({ document, content }: { document: Document
   )
 }
 
+/**
+ * Settling the content here, not in the inspector, ties it to one comment. A switch to another
+ * document mounts new cards, so they never look for their passage in the previous document.
+ */
 function CommentCard({
   comment,
   document,
@@ -125,6 +130,7 @@ function CommentCard({
   onResolve: (resolved: boolean) => void
   isResolving: boolean
 }) {
+  const settledContent = useSettledContent(content)
   const isCurrent = comment.revision_id === document.current_revision_id
   const originalLocator: TextLocator = {
     exact: comment.exact,
@@ -138,7 +144,7 @@ function CommentCard({
   let isDetached = false
 
   if (!isCurrent) {
-    const remapped = remapEvidencePassage(content, {
+    const remapped = remapEvidencePassage(settledContent, {
       sourceContentType: document.content_type,
       selectedText: comment.exact,
       textLocator: originalLocator,
