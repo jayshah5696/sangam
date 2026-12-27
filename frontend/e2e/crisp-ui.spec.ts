@@ -731,7 +731,6 @@ test('Home uses workspace search to find and open a document', async ({ page, se
 })
 
 test('large search remains bounded and exposes the next result page', async ({ page, request }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-desktop', 'large workspace measurement uses desktop only')
   test.setTimeout(120_000)
   const token = `progressivesearch${randomUUID().slice(0, 8)}`
   const totalDocuments = 1005
@@ -770,6 +769,7 @@ test('large search remains bounded and exposes the next result page', async ({ p
   await search.fill(token)
   const matchingResults = page.locator('.search-result').filter({ hasText: token })
   await expect(matchingResults).toHaveCount(25, { timeout: 15_000 })
+  await expect(page.getByRole('status').filter({ hasText: 'Showing 25 results' })).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Show more' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('search-first-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(1)
@@ -778,6 +778,7 @@ test('large search remains bounded and exposes the next result page', async ({ p
 
   await page.getByRole('button', { name: 'Show more' }).click()
   await expect(matchingResults).toHaveCount(50)
+  await expect(page.getByRole('status').filter({ hasText: 'Showing 50 results' })).toHaveCount(1)
   await page.screenshot({ path: testInfo.outputPath('search-second-page.png'), fullPage: true })
   expect(searchRequests).toHaveLength(2)
   expect(searchRequests[1]).toContain('offset=25')

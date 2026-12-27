@@ -172,6 +172,13 @@ export function WorkspaceSearch() {
         />
       )}
       <div className="search-results">
+        <span className="visually-hidden" role="status">
+          {filters !== deferredFilters || results.isFetching
+            ? 'Searching documents'
+            : !results.isError && results.data
+              ? `Showing ${documents.length} results`
+              : ''}
+        </span>
         {results.isError && (
           <StateMessage
             compact

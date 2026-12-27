@@ -94,12 +94,15 @@ it('loads a small first page and reaches every result through Show more', async 
   renderSearch()
 
   await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(25))
+  expect(screen.getByRole('status').textContent).toBe('Showing 25 results')
   fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
   await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(50))
+  expect(screen.getByRole('status').textContent).toBe('Showing 50 results')
   fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
   await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(TOTAL_RESULTS))
 
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  expect(screen.getByRole('status').textContent).toBe('Showing 60 results')
   expect(searches.map(({ limit, offset }) => ({ limit, offset }))).toEqual([
     { limit: 25, offset: 0 },
     { limit: 25, offset: 25 },
