@@ -13,6 +13,7 @@ Chat runs, MCP tool executions, background assignments, and asynchronous assista
 1. **Live authority refresh across long-lived runs (`chat.py`, `chat_continuity.py`, `mcp_server.py`, `mcp_events.py`, `assistant_requests.py`)**
    - Every chat entry point, tool call, effect decision, and MCP execution after a wait refreshes the principal's current token grants rather than trusting the principal captured at request entry.
    - Continuity history queries re-check current document and project authority per row and exclude inaccessible excerpts when access narrowed after the conversation was created.
+   - Every message must reach the model through the verbatim window or the task summary. A turn compacts only when a message older than its window is unread by the summary (`has_uncovered`). The summary can therefore lag the window, so a corrected field yields only to a message sent after the correction.
    - MCP event subscriptions close the stream immediately on token expiry, revocation, deletion, or access loss rather than sending stale state under the original grant.
    - In `assistant_requests.py`, an incomplete source inventory cannot prove a narrowed read grant is sufficient, so it requires full workspace read authority.
 
