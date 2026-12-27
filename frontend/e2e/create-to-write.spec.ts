@@ -164,6 +164,28 @@ test('creating a workspace file opens it ready to write', async ({ page, request
   await proveSaved(page, request)
 })
 
+test('a new workspace document appears in the sidebar and on Home without reloading', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('sangam.home-project', ''))
+  await page.goto('/')
+  await openIfClosed(
+    page.getByRole('button', { name: 'Show workspace sidebar' }),
+    page.locator('#workspace-tab-files'),
+  )
+  await page.locator('#workspace-tab-files').click()
+  const name = `new-${crypto.randomUUID()}`
+  await page.getByRole('button', { name: 'New document in workspace' }).click()
+  await page.getByRole('textbox', { name: 'New document path' }).fill(`${name}.md`)
+  await page.locator('.explorer-create').getByRole('button', { name: 'Create' }).click()
+  await expect(page.locator('.cm-content')).toBeFocused()
+  await openIfClosed(
+    page.getByRole('button', { name: 'Show workspace sidebar' }),
+    page.locator('#workspace-tab-files'),
+  )
+  await expect(page.getByRole('treeitem', { name: `${name}.md` })).toBeVisible()
+  await page.getByRole('link', { name: 'Sangam' }).click()
+  await expect(page.getByRole('region', { name: 'Recent' }).getByRole('link', { name })).toBeVisible()
+})
+
 test('a warm open inspector does not steal new document writing focus', async ({ page, request }) => {
   await page.goto('/')
   await createFromHome(page)
@@ -224,6 +246,42 @@ for (const source of ['palette', 'explorer'] as const) {
     await expect(page.locator('.cm-content')).toContainText('A draft while offline')
   })
 }
+
+test('a new document remains editable through a dropped connection and saves after reconnecting', async ({
+  page,
+  context,
+  request,
+}) => {
+  await page.goto('/')
+  await createFromHome(page)
+  await expect(page.locator('.cm-content')).toBeFocused()
+  let createdId = ''
+  await page.route('**/api/v1/documents', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    createdId = documentSchema.parse(await response.json()).document_id
+    await route.fulfill({ response })
+    await context.setOffline(true)
+  })
+  try {
+    await page.locator('body').press('ControlOrMeta+k')
+    await page.getByRole('textbox', { name: 'Search workspace and actions' }).fill('New document')
+    await page.getByRole('option', { name: /New document/ }).click()
+    await expect.poll(() => createdId).not.toBe('')
+    await expect(page).toHaveURL(new RegExp(`/documents/${createdId}$`))
+    await expect(page.locator('.cm-content')).toBeFocused()
+    await page.keyboard.type('Saved after reconnect')
+    await expect(page.locator('.cm-content')).toContainText('Saved after reconnect')
+  } finally {
+    await context.setOffline(false)
+  }
+  await expect
+    .poll(
+      async () =>
+        documentSchema.parse(await (await request.get(`/api/v1/documents/${createdId}`)).json()).content,
+    )
+    .toContain('Saved after reconnect')
+})
 
 test('command palette creation from an open inspector keeps focus in the new editor', async ({
   page,
