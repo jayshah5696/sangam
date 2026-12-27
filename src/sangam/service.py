@@ -479,6 +479,21 @@ class DocumentService:
             ).fetchall()
         return [self._document_summary_from_row(row) for row in rows]
 
+    def find_document_summary(self, document_id: str) -> DocumentSummary | None:
+        """Read one document without its content, trashed or live, or None if it is unknown."""
+        return self._find_summary("d.document_id = ?", document_id)
+
+    def find_path_holder(self, path: str) -> DocumentSummary | None:
+        """Return the one document, trashed or live, that holds exactly this normalized path."""
+        return self._find_summary("d.path = ?", path)
+
+    def _find_summary(self, condition: str, value: str) -> DocumentSummary | None:
+        with self.database.connection() as connection:
+            row = connection.execute(
+                f"{self._document_query(include_content=False)} WHERE {condition}", (value,)
+            ).fetchone()
+        return None if row is None else self._document_summary_from_row(row)
+
     def list_document_summaries(
         self,
         *,

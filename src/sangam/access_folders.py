@@ -117,7 +117,7 @@ class FolderAccess(AccessBoundary):
 
     def _require_folder(self, folder_id: str) -> None:
         """Report a missing folder as a conflict, because the caller's plan is stale."""
-        if all(item.folder_id != folder_id for item in self.organization.list_folders()):
+        if self.organization.find_folder(folder_id) is None:
             raise ConflictError(f"Folder no longer exists: {folder_id}")
 
     def update_folder_metadata(
