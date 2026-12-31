@@ -36,7 +36,7 @@ sangam-monty-worker = "sangam.monty_worker:main"
 
 [dependency-groups]
 dev = [
-  "httpx2>=2.16.0,<3",
+  "httpx2>=2.18.3,<3",
   "mypy>=2.4.0,<3",
   "pytest>=9.1,<10",
   "pytest-cov>=6.2,<7",
